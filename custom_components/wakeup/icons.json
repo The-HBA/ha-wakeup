@@ -1,0 +1,136 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "asleep": {
+        "default": "mdi:sleep",
+        "state": {
+          "off": "mdi:sleep-off"
+        }
+      },
+      "ringing": {
+        "default": "mdi:alarm-off",
+        "state": {
+          "on": "mdi:alarm-light"
+        }
+      }
+    },
+    "sensor": {
+      "alarm_state": {
+        "default": "mdi:alarm",
+        "state": {
+          "idle": "mdi:alarm-off",
+          "ringing": "mdi:alarm-light",
+          "snoozed": "mdi:alarm-snooze"
+        }
+      },
+      "next_alarm": {
+        "default": "mdi:alarm"
+      },
+      "next_fajr_alarm": {
+        "default": "mdi:weather-night"
+      },
+      "next_dhuhr_alarm": {
+        "default": "mdi:weather-sunny"
+      },
+      "snoozes_left": {
+        "default": "mdi:alarm-snooze"
+      },
+      "snoozed_until": {
+        "default": "mdi:alarm-snooze"
+      }
+    },
+    "button": {
+      "stop": {
+        "default": "mdi:alarm-off"
+      },
+      "snooze": {
+        "default": "mdi:alarm-snooze"
+      },
+      "test": {
+        "default": "mdi:alarm-bell"
+      },
+      "new_alarm": {
+        "default": "mdi:alarm-plus"
+      },
+      "alarm_delete": {
+        "default": "mdi:delete"
+      }
+    },
+    "number": {
+      "before_fajr": {
+        "default": "mdi:timer-sand"
+      },
+      "before_dhuhr": {
+        "default": "mdi:timer-sand"
+      },
+      "before_jummah": {
+        "default": "mdi:timer-sand"
+      },
+      "lights_lead": {
+        "default": "mdi:lightbulb-on"
+      },
+      "snooze_minutes": {
+        "default": "mdi:alarm-snooze"
+      },
+      "snooze_limit": {
+        "default": "mdi:counter"
+      }
+    },
+    "select": {
+      "city": {
+        "default": "mdi:city"
+      },
+      "ring_duration": {
+        "default": "mdi:timer"
+      },
+      "ring_device_sound": {
+        "default": "mdi:music-note"
+      },
+      "alarm_sound": {
+        "default": "mdi:music-note"
+      },
+      "alarm_repeat": {
+        "default": "mdi:calendar-week"
+      }
+    },
+    "switch": {
+      "fajr": {
+        "default": "mdi:weather-night"
+      },
+      "dhuhr": {
+        "default": "mdi:weather-sunny"
+      },
+      "jummah": {
+        "default": "mdi:mosque"
+      },
+      "ring_when_unknown": {
+        "default": "mdi:sleep-off"
+      },
+      "use_sensor": {
+        "default": "mdi:sleep"
+      },
+      "ring_device": {
+        "default": "mdi:bell-ring"
+      },
+      "wake_group": {
+        "default": "mdi:lightbulb-group"
+      },
+      "sound": {
+        "default": "mdi:music-note"
+      }
+    },
+    "time": {
+      "alarm_time": {
+        "default": "mdi:clock-outline"
+      }
+    }
+  },
+  "services": {
+    "stop": {
+      "service": "mdi:alarm-off"
+    },
+    "snooze": {
+      "service": "mdi:alarm-snooze"
+    }
+  }
+}

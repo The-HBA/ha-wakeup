@@ -1,0 +1,14 @@
+stop:
+  fields:
+    person:
+      required: true
+      selector:
+        entity:
+          domain: person
+snooze:
+  fields:
+    person:
+      required: true
+      selector:
+        entity:
+          domain: person

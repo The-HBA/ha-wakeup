@@ -1,0 +1,171 @@
+"""Constants for the Wake-up integration."""
+
+from __future__ import annotations
+
+from typing import Final
+
+from homeassistant.const import Platform
+
+DOMAIN: Final = "wakeup"
+NAME: Final = "Wake-up"
+
+PLATFORMS: Final = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.NUMBER,
+    Platform.SELECT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+    Platform.TIME,
+]
+
+PRAYER_DOMAIN: Final = "islamic_prayer_times"
+# Sensor keys of the core Islamic Prayer Times integration (unique ID "<entry_id>-<key>").
+PRAYER_SENSOR_KEYS: Final = {"fajr": "Fajr", "dhuhr": "Dhuhr"}
+
+# Hub options
+CONF_SOUNDS: Final = "sounds"
+CONF_PRAYER_ENTRY: Final = "prayer_entry"
+CONF_HOME_ZONE: Final = "home_zone"
+CONF_RING_SCRIPT: Final = "ring_script"
+CONF_WAKE_SCRIPT: Final = "wake_script"
+
+DEFAULT_HOME_ZONE: Final = "zone.home"
+DEFAULT_RING_SCRIPT: Final = "script.wake_up"
+DEFAULT_WAKE_SCRIPT: Final = "script.wake_lights"
+
+# Person subentry
+SUBENTRY_PERSON: Final = "person"
+CONF_PERSON: Final = "person"
+CONF_ASLEEP_SENSORS: Final = "asleep_sensors"
+CONF_ASLEEP_MODE: Final = "asleep_mode"
+CONF_RING_DEVICES: Final = "ring_devices"
+CONF_RINGING_FLAG: Final = "ringing_flag"
+CONF_SNOOZE_TIMER: Final = "snooze_timer"
+CONF_WAKE_GROUPS: Final = "wake_groups"
+CONF_ALARMS: Final = "alarms"
+
+ASLEEP_ANY: Final = "any"
+ASLEEP_ALL: Final = "all"
+
+# Ring device fields
+DEV_ENTITY: Final = "entity"
+DEV_SOUNDS: Final = "sounds"
+DEV_VOLUME: Final = "volume"
+DEV_REPEAT: Final = "repeat_seconds"
+
+# Wake group fields
+GRP_ID: Final = "id"
+GRP_NAME: Final = "name"
+GRP_LIGHTS: Final = "lights"
+GRP_LIGHT_AREAS: Final = "light_areas"
+GRP_BRIGHTNESS: Final = "brightness_pct"
+GRP_KELVIN: Final = "color_temp_kelvin"
+GRP_TRANSITION: Final = "transition"
+GRP_TURN_OFF: Final = "turn_off"
+GRP_ONLY_WHEN: Final = "only_when"
+
+# Clock alarm fields (subentry)
+ALARM_ID: Final = "id"
+ALARM_NAME: Final = "name"
+ALARM_DAYS: Final = "days"
+
+# Store keys (values set from the dashboard)
+S_CITY: Final = "city"
+S_OFFSET_FAJR: Final = "offset_fajr"
+S_OFFSET_DHUHR: Final = "offset_dhuhr"
+S_OFFSET_JUMMAH: Final = "offset_jummah"
+S_LIGHTS_LEAD: Final = "lights_lead"
+S_PRAYER_FAJR: Final = "prayer_fajr"
+S_PRAYER_DHUHR: Final = "prayer_dhuhr"
+S_PRAYER_JUMMAH: Final = "prayer_jummah"
+S_RING_DURATION: Final = "ring_duration"
+S_SNOOZE_MINUTES: Final = "snooze_minutes"
+S_SNOOZE_LIMIT: Final = "snooze_limit"
+S_USE_SENSOR: Final = "use_sensor"
+S_RING_ON: Final = "ring_on"
+S_RING_SOUND: Final = "ring_sound"
+S_WAKE_ON: Final = "wake_on"
+S_SOUND_ON: Final = "sound_on"
+S_RING_UNKNOWN: Final = "ring_when_unknown"
+S_ALARMS: Final = "alarms"
+S_PLANNED: Final = "planned"
+S_LAST_FIRED: Final = "last_fired"
+S_LIGHTS_DONE: Final = "lights_done"
+S_RING: Final = "ring"
+
+A_ENABLED: Final = "enabled"
+A_TIME: Final = "time"
+A_REPEAT: Final = "repeat"
+A_SOUND: Final = "sound"
+
+SOUND_RANDOM: Final = "random"
+DURATION_INDEFINITE: Final = "indefinite"
+DURATION_OPTIONS: Final = [str(m) for m in range(5, 61, 5)] + [DURATION_INDEFINITE]
+
+REPEAT_OPTIONS: Final = [
+    "every_day",
+    "sun_thu",
+    "fri_sat",
+    "mon_fri",
+    "sat_sun",
+    "once",
+    "custom",
+]
+WEEKDAYS: Final = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+PERSON_DEFAULTS: Final[dict] = {
+    S_CITY: None,
+    S_OFFSET_FAJR: 0,
+    S_OFFSET_DHUHR: 0,
+    S_OFFSET_JUMMAH: 0,
+    S_LIGHTS_LEAD: 5,
+    S_PRAYER_FAJR: False,
+    S_PRAYER_DHUHR: False,
+    S_PRAYER_JUMMAH: False,
+    S_RING_DURATION: "30",
+    S_SNOOZE_MINUTES: 5,
+    S_SNOOZE_LIMIT: 3,
+    S_RING_UNKNOWN: True,
+}
+ALARM_DEFAULTS: Final[dict] = {
+    A_ENABLED: False,
+    A_TIME: "07:00:00",
+    A_REPEAT: "every_day",
+    A_SOUND: SOUND_RANDOM,
+}
+
+# Ringing
+STATE_IDLE: Final = "idle"
+STATE_RINGING: Final = "ringing"
+STATE_SNOOZED: Final = "snoozed"
+KIND_CLOCK: Final = "clock"
+KIND_PRAYER: Final = "prayer"
+KIND_TEST: Final = "test"
+SOURCE_PRAYER_FAJR: Final = "prayer:fajr"
+SOURCE_PRAYER_DHUHR: Final = "prayer:dhuhr"
+TEST_DURATION_MINUTES: Final = 1
+ASSUMED_ASLEEP_MAX_MINUTES: Final = 60
+END_GRACE_SECONDS: Final = 60
+CATCH_UP_MINUTES: Final = 10
+# A stored Indefinite ring is restored after a reload or restart for at most this long.
+RESTORE_INDEFINITE_HOURS: Final = 12
+
+# Events and phone actions
+EVENT_ALARM: Final = "wakeup_alarm"
+EVENT_STOP: Final = "wakeup_stop"
+EVENT_SNOOZE: Final = "wakeup_snooze"
+EVENT_PHONE_ACTION: Final = "mobile_app_notification_action"
+ACTION_STOP: Final = "WAKEUP_STOP"
+ACTION_SNOOZE: Final = "WAKEUP_SNOOZE"
+EVENT_SOURCE: Final = "source"
+SOURCE_SELF: Final = "wakeup"
+
+SERVICE_STOP: Final = "stop"
+SERVICE_SNOOZE: Final = "snooze"
+ATTR_PERSON: Final = "person"
+
+# States that do not count as "active" for a wake group's "only when" entities.
+INACTIVE_STATES: Final = frozenset(
+    {"off", "unavailable", "unknown", "none", "", "idle", "standby", "closed", "not_home"}
+)

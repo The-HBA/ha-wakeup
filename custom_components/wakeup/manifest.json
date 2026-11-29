@@ -1,0 +1,23 @@
+{
+  "domain": "wakeup",
+  "name": "Wake-up",
+  "after_dependencies": [
+    "islamic_prayer_times",
+    "mobile_app",
+    "person",
+    "script",
+    "zone"
+  ],
+  "codeowners": [
+    "@The-HBA"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/The-HBA/ha-wakeup",
+  "integration_type": "hub",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/The-HBA/ha-wakeup/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

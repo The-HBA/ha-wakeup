@@ -1,0 +1,370 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Wake-up",
+        "description": "Settings for the whole home. People are added afterwards with \"Add person\".",
+        "data": {
+          "sounds": "Sounds",
+          "prayer_entry": "Home's prayer-times city",
+          "home_zone": "Home zone",
+          "ring_script": "Ringing script",
+          "wake_script": "Wake-actions script"
+        },
+        "data_description": {
+          "sounds": "Sound names as the phones know them, for example a1.wav. Each person gets a switch per sound; random picks only among those switched on.",
+          "prayer_entry": "The Islamic Prayer Times entry of the home's city. Lights and other wake actions run only for people in this city.",
+          "home_zone": "Wake actions run only while the person is in this zone.",
+          "ring_script": "Started with script.turn_on for every alarm; it does the ringing. The README lists its fields.",
+          "wake_script": "Started with script.turn_on once per wake group at the lights time."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Wake-up is already set up; add people to it instead."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Wake-up",
+        "data": {
+          "sounds": "Sounds",
+          "prayer_entry": "Home's prayer-times city",
+          "home_zone": "Home zone",
+          "ring_script": "Ringing script",
+          "wake_script": "Wake-actions script"
+        },
+        "data_description": {
+          "sounds": "Sound names as the phones know them, for example a1.wav. Each person gets a switch per sound; random picks only among those switched on.",
+          "prayer_entry": "The Islamic Prayer Times entry of the home's city. Lights and other wake actions run only for people in this city.",
+          "home_zone": "Wake actions run only while the person is in this zone.",
+          "ring_script": "Started with script.turn_on for every alarm; it does the ringing. The README lists its fields.",
+          "wake_script": "Started with script.turn_on once per wake group at the lights time."
+        }
+      }
+    }
+  },
+  "config_subentries": {
+    "person": {
+      "entry_type": "Person",
+      "initiate_flow": {
+        "user": "Add person",
+        "reconfigure": "Change person"
+      },
+      "step": {
+        "user": {
+          "title": "Add a person",
+          "description": "Who is woken, what counts as asleep, and which devices ring. Clock alarms are added afterwards with the person's New alarm button; prayer alarms are switched on from the person's entities.",
+          "data": {
+            "person": "Person",
+            "asleep_sensors": "Asleep sensors",
+            "asleep_mode": "Asleep when",
+            "ring_devices": "Ring devices",
+            "ringing_flag": "Alarm-active helper (optional)",
+            "snooze_timer": "Snooze timer helper (optional)"
+          },
+          "data_description": {
+            "asleep_sensors": "Binary sensors that mean asleep: phone Focus, bed occupancy, room occupancy. Each gets a switch. Sensors that cannot be read are left out; with none left the person counts as asleep, so an alarm is never missed.",
+            "asleep_mode": "Any or all of the sensors switched on must be on.",
+            "ring_devices": "The person (their tracked phones), mobile app notify entities or media players. Empty: the person's phones.",
+            "ringing_flag": "An input_boolean the ringing script turns on while the alarm is active (passed as ringing_flag).",
+            "snooze_timer": "A timer the ringing script starts for each snooze (passed as snooze_timer)."
+          }
+        },
+        "reconfigure": {
+          "title": "Change person",
+          "menu_options": {
+            "person": "Asleep sensors, ring devices and helpers",
+            "devices": "Sound, volume and repeat per ring device",
+            "add_group": "Add a wake group",
+            "pick_group": "Change or delete a wake group",
+            "pick_alarm": "Rename a clock alarm, set its custom days, or delete it"
+          }
+        },
+        "person": {
+          "title": "Asleep sensors and ring devices",
+          "data": {
+            "asleep_sensors": "Asleep sensors",
+            "asleep_mode": "Asleep when",
+            "ring_devices": "Ring devices",
+            "ringing_flag": "Alarm-active helper (optional)",
+            "snooze_timer": "Snooze timer helper (optional)"
+          },
+          "data_description": {
+            "asleep_sensors": "Binary sensors that mean asleep: phone Focus, bed occupancy, room occupancy. Each gets a switch. Sensors that cannot be read are left out; with none left the person counts as asleep, so an alarm is never missed.",
+            "asleep_mode": "Any or all of the sensors switched on must be on.",
+            "ring_devices": "The person (their tracked phones), mobile app notify entities or media players. Empty: the person's phones.",
+            "ringing_flag": "An input_boolean the ringing script turns on while the alarm is active (passed as ringing_flag).",
+            "snooze_timer": "A timer the ringing script starts for each snooze (passed as snooze_timer)."
+          }
+        },
+        "devices": {
+          "title": "Ring device {number} of {total}: {device}",
+          "description": "This device's own sound pool (empty: the person's sounds), the iPhone critical volume, and the time between two rings (empty: the script's default; for example 60 s for a media player).",
+          "data": {
+            "sounds": "Sounds of this device",
+            "volume": "Volume",
+            "repeat_seconds": "Repeat every"
+          }
+        },
+        "add_group": {
+          "title": "Add a wake group",
+          "description": "Lights and other entities that run before an alarm, the lights lead earlier, only when the person is home, asleep and in the home's city.",
+          "data": {
+            "name": "Name",
+            "lights": "Lights to turn on",
+            "light_areas": "Areas whose lights turn on",
+            "brightness_pct": "Brightness",
+            "color_temp_kelvin": "Colour temperature",
+            "transition": "Fade-in",
+            "turn_off": "Entities to turn off",
+            "only_when": "Only when these are on",
+            "delete": "Delete this wake group"
+          },
+          "data_description": {
+            "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always."
+          }
+        },
+        "pick_group": {
+          "title": "Wake group",
+          "data": {
+            "choice": "Wake group"
+          }
+        },
+        "edit_group": {
+          "title": "Wake group {group}",
+          "data": {
+            "name": "Name",
+            "lights": "Lights to turn on",
+            "light_areas": "Areas whose lights turn on",
+            "brightness_pct": "Brightness",
+            "color_temp_kelvin": "Colour temperature",
+            "transition": "Fade-in",
+            "turn_off": "Entities to turn off",
+            "only_when": "Only when these are on",
+            "delete": "Delete this wake group"
+          },
+          "data_description": {
+            "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always."
+          }
+        },
+        "pick_alarm": {
+          "title": "Clock alarm",
+          "data": {
+            "choice": "Clock alarm"
+          }
+        },
+        "edit_alarm": {
+          "title": "Clock alarm {alarm}",
+          "description": "Custom days apply when the alarm's repeat is set to Custom days.",
+          "data": {
+            "name": "Name",
+            "days": "Custom days",
+            "delete": "Delete this alarm"
+          }
+        }
+      },
+      "abort": {
+        "already_configured": "This person is already added.",
+        "unknown_item": "It no longer exists."
+      }
+    }
+  },
+  "selector": {
+    "asleep_mode": {
+      "options": {
+        "any": "Any sensor is on",
+        "all": "All sensors are on"
+      }
+    },
+    "weekday": {
+      "options": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "asleep": {
+        "name": "Asleep"
+      },
+      "ringing": {
+        "name": "Ringing"
+      }
+    },
+    "sensor": {
+      "alarm_state": {
+        "name": "Alarm state",
+        "state": {
+          "idle": "Idle",
+          "ringing": "Ringing",
+          "snoozed": "Snoozed"
+        }
+      },
+      "next_alarm": {
+        "name": "Next alarm"
+      },
+      "next_fajr_alarm": {
+        "name": "Next Fajr alarm"
+      },
+      "next_dhuhr_alarm": {
+        "name": "Next Dhuhr alarm"
+      },
+      "snoozes_left": {
+        "name": "Snoozes left"
+      },
+      "snoozed_until": {
+        "name": "Snoozed until"
+      }
+    },
+    "button": {
+      "stop": {
+        "name": "Stop"
+      },
+      "snooze": {
+        "name": "Snooze"
+      },
+      "test": {
+        "name": "Test alarm"
+      },
+      "new_alarm": {
+        "name": "New alarm"
+      },
+      "alarm_delete": {
+        "name": "Delete {alarm}"
+      }
+    },
+    "number": {
+      "before_fajr": {
+        "name": "Minutes before Fajr"
+      },
+      "before_dhuhr": {
+        "name": "Minutes before Dhuhr"
+      },
+      "before_jummah": {
+        "name": "Minutes before Jummah"
+      },
+      "lights_lead": {
+        "name": "Lights lead"
+      },
+      "snooze_minutes": {
+        "name": "Snooze length"
+      },
+      "snooze_limit": {
+        "name": "Snoozes allowed"
+      }
+    },
+    "select": {
+      "city": {
+        "name": "City"
+      },
+      "ring_duration": {
+        "name": "Ring duration",
+        "state": {
+          "5": "5 minutes",
+          "10": "10 minutes",
+          "15": "15 minutes",
+          "20": "20 minutes",
+          "25": "25 minutes",
+          "30": "30 minutes",
+          "35": "35 minutes",
+          "40": "40 minutes",
+          "45": "45 minutes",
+          "50": "50 minutes",
+          "55": "55 minutes",
+          "60": "60 minutes",
+          "indefinite": "Until awake"
+        }
+      },
+      "ring_device_sound": {
+        "name": "{device} sound",
+        "state": {
+          "random": "Random from my sounds"
+        }
+      },
+      "alarm_sound": {
+        "name": "{alarm} sound",
+        "state": {
+          "random": "Random from my sounds"
+        }
+      },
+      "alarm_repeat": {
+        "name": "{alarm} repeat",
+        "state": {
+          "every_day": "Every day",
+          "sun_thu": "Sunday to Thursday",
+          "fri_sat": "Friday and Saturday",
+          "mon_fri": "Monday to Friday",
+          "sat_sun": "Saturday and Sunday",
+          "once": "Once",
+          "custom": "Custom days"
+        }
+      }
+    },
+    "switch": {
+      "fajr": {
+        "name": "Fajr alarm"
+      },
+      "dhuhr": {
+        "name": "Dhuhr alarm"
+      },
+      "jummah": {
+        "name": "Jummah alarm"
+      },
+      "ring_when_unknown": {
+        "name": "Ring when asleep is unknown"
+      },
+      "use_sensor": {
+        "name": "Use {sensor}"
+      },
+      "ring_device": {
+        "name": "Ring {device}"
+      },
+      "wake_group": {
+        "name": "Wake group {group}"
+      },
+      "sound": {
+        "name": "Sound {sound}"
+      }
+    },
+    "time": {
+      "alarm_time": {
+        "name": "{alarm} time"
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_person": {
+      "message": "{person} is not set up in Wake-up."
+    }
+  },
+  "services": {
+    "stop": {
+      "name": "Stop",
+      "description": "Stops the person's ringing or snoozed alarm.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "The person whose alarm stops."
+        }
+      }
+    },
+    "snooze": {
+      "name": "Snooze",
+      "description": "Snoozes the person's ringing alarm, if snoozes are left.",
+      "fields": {
+        "person": {
+          "name": "Person",
+          "description": "The person whose alarm is snoozed."
+        }
+      }
+    }
+  }
+}
