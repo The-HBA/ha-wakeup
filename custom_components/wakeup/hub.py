@@ -208,6 +208,7 @@ class WakeupHub:
             # Each step on its own: a failure must not cost this person's or anyone's alarms.
             for step in (
                 controller.async_resume_ring,
+                controller.async_resume_fades,
                 controller.async_reschedule,
                 lambda: controller.async_catch_up(self._previous_planned.get(sid, {})),
             ):

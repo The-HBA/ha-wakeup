@@ -18,9 +18,10 @@ from homeassistant.const import ATTR_LATITUDE, ATTR_LONGITUDE, STATE_HOME
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
+from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
 from homeassistant.util import dt as dt_util, slugify
 
-from . import engine, ringer, targets as target_lookup, ways
+from . import engine, fade, ringer, targets as target_lookup, ways
 from .const import (
     A_ENABLED,
     A_REPEAT,
@@ -57,6 +58,7 @@ from .const import (
     EVENT_SOURCE,
     EVENT_STOP,
     GRP_BRIGHTNESS,
+    GRP_FADE,
     GRP_ID,
     GRP_KELVIN,
     GRP_LIGHT_AREAS,
@@ -76,6 +78,7 @@ from .const import (
     RESTORE_INDEFINITE_HOURS,
     S_CITY,
     S_CLOCK_ON,
+    S_FADE,
     S_LAST_FIRED,
     S_LIGHTS_DONE,
     S_LIGHTS_LEAD,
@@ -240,6 +243,8 @@ class PersonController:
         self.asleep_assumed = True
         self.ring: RingState | None = None
         self.ring_loop: ringer.RingLoop | None = None
+        # Sunrise fades going on, by wake group ID (stored under S_FADE to survive a restart).
+        self.fades: dict[str, fade.FadeRun] = {}
         # One ring starts at a time: a second alarm in the same minute waits, then supersedes.
         self._ring_lock = asyncio.Lock()
         # Per ring device of the current (or last) ring: label, way, result, rang.
@@ -307,6 +312,9 @@ class PersonController:
         if self.ring_loop:
             self.ring_loop.async_cancel()
             self.ring_loop = None
+        for run in self.fades.values():
+            run.stop()  # the store keeps them: the reload or restart resumes them
+        self.fades.clear()
         if self.ring:
             for unsub in self.ring.unsubs:
                 unsub()
@@ -651,12 +659,15 @@ class PersonController:
             _LOGGER.debug("%s: wake groups skipped (not home, awake or away from the home city)", self.name)
             return
         for group in self.wake_groups:
-            if not self._group_ready(group):
-                continue
-            if (group.get(GRP_WAY) or GRP_WAY_LIGHTS) == GRP_WAY_SCRIPT:
-                await self._run_group_script(group)
-            else:
-                await self._run_group_lights(group)
+            try:  # one group's failure must not cost the others or the alarm (lead 0 runs before it)
+                if not self._group_ready(group):
+                    continue
+                if (group.get(GRP_WAY) or GRP_WAY_LIGHTS) == GRP_WAY_SCRIPT:
+                    await self._run_group_script(group)
+                else:
+                    await self._run_group_lights(group, fire_iso)
+            except Exception:
+                _LOGGER.exception("%s: wake group %s failed", self.name, group.get(GRP_NAME))
 
     async def _run_group_script(self, group: dict[str, Any]) -> None:
         """The v0.1 contract: the group's script with the wake variables."""
@@ -674,14 +685,15 @@ class PersonController:
                 variables[field_key] = group[field_key]
         await self._turn_on_script(script, variables)
 
-    async def _run_group_lights(self, group: dict[str, Any]) -> None:
-        """Wake-up sets the lights itself (the sunrise fade comes in P2.S6)."""
+    async def _run_group_lights(self, group: dict[str, Any], fire_iso: str) -> None:
+        """Wake-up sets the lights itself: one light.turn_on, or the sunrise fade (#26)."""
         calls: list[tuple[str, str, dict[str, Any]]] = []
         if turn_off := list(group.get(GRP_TURN_OFF) or []):
             calls.append(("homeassistant", "turn_off", {"entity_id": turn_off}))
         lights = list(group.get(GRP_LIGHTS) or [])
         areas = list(group.get(GRP_LIGHT_AREAS) or [])
-        if lights or areas:
+        fading = bool(group.get(GRP_FADE))
+        if (lights or areas) and not fading:
             data: dict[str, Any] = {}
             if lights:
                 data["entity_id"] = lights
@@ -699,6 +711,140 @@ class PersonController:
                 await self.hass.services.async_call(domain, service, data, blocking=True)
             except Exception:
                 _LOGGER.exception("%s: wake group %s: %s.%s failed", self.name, group.get(GRP_NAME), domain, service)
+        if fading and (lights or areas) and not self._stopped:
+            # Its own task: the fade's first step never delays the ring that may follow.
+            self.hub.entry.async_create_task(self.hass, self._start_fade(group, fire_iso), "wakeup fade start")
+
+    # ----- sunrise fade -------------------------------------------------------------
+
+    def _group_lights(self, group: dict[str, Any]) -> list[str]:
+        """The group's lights, with the lights of its areas as they are now."""
+        lights = list(group.get(GRP_LIGHTS) or [])
+        areas = list(group.get(GRP_LIGHT_AREAS) or [])
+        if areas:
+            selected = async_extract_referenced_entity_ids(self.hass, TargetSelection({"area_id": areas}))
+            lights += sorted(e for e in selected.indirectly_referenced if e.startswith("light."))
+        return list(dict.fromkeys(lights))
+
+    def _fade_records(self) -> dict[str, dict[str, Any]]:
+        records = self.settings.get(S_FADE)
+        if not isinstance(records, dict):
+            records = self.settings[S_FADE] = {}
+        return records
+
+    async def _start_fade(self, group: dict[str, Any], fire_iso: str) -> None:
+        """Start (or start again) a group's fade, from the lights time on the clock."""
+        try:
+            await self._start_fade_unguarded(group, fire_iso)
+        except Exception:
+            _LOGGER.exception("%s: the sunrise fade of %s could not start", self.name, group.get(GRP_NAME))
+
+    async def _start_fade_unguarded(self, group: dict[str, Any], fire_iso: str) -> None:
+        fire = dt_util.parse_datetime(fire_iso)
+        if fire is None or self._stopped:
+            return
+        lead = max(float(self.setting(S_LIGHTS_LEAD) or 0), 0.0)
+        start = fire - timedelta(minutes=lead)
+        end = start + timedelta(minutes=fade.fade_minutes(group, lead))
+        record = {
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "fire": fire_iso,
+            "lights": self._group_lights(group),
+            "left": [],
+        }
+        self._fade_records()[group[GRP_ID]] = record
+        self.hub.store.async_save()
+        await self._begin_fade(group, record)
+
+    async def _begin_fade(self, group: dict[str, Any], record: dict[str, Any]) -> None:
+        group_id = group[GRP_ID]
+        if old := self.fades.pop(group_id, None):
+            old.stop()
+        start = dt_util.parse_datetime(record["start"])
+        end = dt_util.parse_datetime(record["end"])
+        if start is None or end is None:
+            self._drop_fade(group_id)
+            return
+
+        run: fade.FadeRun
+
+        @callback
+        def _leave(light: str) -> None:
+            if self.fades.get(group_id) is run:
+                record["left"] = list(run.left)
+                self.hub.store.async_save()
+
+        @callback
+        def _done() -> None:
+            if self.fades.get(group_id) is run:
+                self._drop_fade(group_id)
+
+        run = fade.FadeRun(
+            self.hass,
+            self.hub.entry,
+            name=f"{self.name}, {group.get(GRP_NAME) or group_id}",
+            lights=list(record.get("lights") or []),
+            spec=fade.FadeSpec.from_group(group),
+            start=start,
+            end=end,
+            left=list(record.get("left") or []),
+            on_leave=_leave,
+            on_done=_done,
+        )
+        self.fades[group_id] = run
+        await run.async_begin()
+
+    @callback
+    def _drop_fade(self, group_id: str) -> None:
+        if run := self.fades.pop(group_id, None):
+            run.stop()
+        if self._fade_records().pop(group_id, None) is not None:
+            self.hub.store.async_save()
+
+    @callback
+    def _stop_fades(self, until: datetime) -> None:
+        """The ring of these alarms was stopped or ended: their fades stop, the lights stay."""
+        try:
+            for group_id, record in list(self._fade_records().items()):
+                fire = dt_util.parse_datetime(str(record.get("fire"))) if isinstance(record, dict) else None
+                if fire is None or fire <= until:
+                    _LOGGER.debug("%s: sunrise fade of %s stops with the ring", self.name, group_id)
+                    self._drop_fade(group_id)
+        except Exception:
+            _LOGGER.exception("%s: could not stop the sunrise fades", self.name)
+
+    async def async_resume_fades(self) -> None:
+        """After a reload or restart: each stored fade goes on at the progress of the clock."""
+        now = dt_util.now()
+        for group_id, record in list(self._fade_records().items()):
+            if self._stopped:
+                return
+            group = next((g for g in self.wake_groups if g.get(GRP_ID) == group_id), None)
+            end = dt_util.parse_datetime(str(record.get("end"))) if isinstance(record, dict) else None
+            usable = (
+                group is not None
+                and (group.get(GRP_WAY) or GRP_WAY_LIGHTS) == GRP_WAY_LIGHTS
+                and bool(group.get(GRP_FADE))
+                and end is not None
+                and now < end
+            )
+            if not usable:
+                self._drop_fade(group_id)  # done, changed or deleted meanwhile
+                continue
+            if group_id in self.fades:
+                continue
+            _LOGGER.info("%s: the sunrise fade of %s goes on after a reload or restart", self.name, group_id)
+            # Its own task: a slow light must not delay a catch-up ring that follows.
+            self.hub.entry.async_create_task(self.hass, self._resume_fade(group, record), "wakeup fade resume")
+
+    async def _resume_fade(self, group: dict[str, Any], record: dict[str, Any]) -> None:
+        if self._stopped or group[GRP_ID] in self.fades:
+            return
+        try:
+            await self._begin_fade(group, record)
+        except Exception:
+            _LOGGER.exception("%s: the sunrise fade of %s could not go on", self.name, group[GRP_ID])
 
     # ----- ringing ----------------------------------------------------------------
 
@@ -922,6 +1068,8 @@ class PersonController:
             alive = now < ring.started + timedelta(hours=RESTORE_INDEFINITE_HOURS)
         if not alive:
             self.settings[S_RING] = None
+            if ring.kind != KIND_TEST:
+                self._stop_fades(now)  # it ended while Home Assistant was stopped
             self.hub.store.async_save()
             return
         if ring.snoozed_until is not None and ring.snoozed_until <= now:
@@ -995,6 +1143,8 @@ class PersonController:
                 loop.mark_ended()  # nothing rings from now on, before the end task runs
                 minutes = max(round((dt_util.now() - ring.started).total_seconds() / 60), 1)
                 self.hub.entry.async_create_task(self.hass, loop.async_end(reason, minutes), "wakeup ring end")
+            if ring.kind != KIND_TEST:
+                self._stop_fades(dt_util.now())  # after the loop's end: nothing here may keep a ring going
         self._update_asleep()  # "unknown" may count as awake again now
 
     @callback

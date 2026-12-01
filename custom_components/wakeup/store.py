@@ -44,6 +44,7 @@ class SettingsStore:
         values.setdefault(S_DELETED, [])
         values.setdefault("planned", {})
         values.setdefault("last_fired", {})
+        values.setdefault("fade", {})  # sunrise fades going on {group id: {start, end, fire, lights, left}}
         return values
 
     def alarm(self, subentry_id: str, alarm_id: str) -> dict[str, Any]:

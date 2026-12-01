@@ -79,6 +79,18 @@ GRP_ONLY_WHEN: Final = "only_when"
 GRP_WAY: Final = "way"
 GRP_SCRIPT: Final = "script"
 GRP_FADE: Final = "fade"
+GRP_FADE_START_PCT: Final = "fade_start_pct"
+GRP_FADE_END_PCT: Final = "fade_end_pct"
+GRP_FADE_START_KELVIN: Final = "fade_start_kelvin"
+GRP_FADE_END_KELVIN: Final = "fade_end_kelvin"
+GRP_FADE_MINUTES: Final = "fade_minutes"
+# Sunrise fade defaults (#26): warm and dim to cool and bright.
+FADE_DEFAULTS: Final[dict] = {
+    GRP_FADE_START_PCT: 1,
+    GRP_FADE_END_PCT: 100,
+    GRP_FADE_START_KELVIN: 2200,
+    GRP_FADE_END_KELVIN: 5000,
+}
 GRP_WAY_LIGHTS: Final = "lights"
 GRP_WAY_SCRIPT: Final = "script"
 
@@ -110,6 +122,7 @@ S_PLANNED: Final = "planned"
 S_LAST_FIRED: Final = "last_fired"
 S_LIGHTS_DONE: Final = "lights_done"
 S_RING: Final = "ring"
+S_FADE: Final = "fade"
 S_DELETED: Final = "deleted_alarms"
 S_VOLUME: Final = "volume"
 S_CLOCK_ON: Final = "clock_alarms_on"

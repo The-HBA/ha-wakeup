@@ -132,9 +132,9 @@
             "name": "Name",
             "lights": "Lights to turn on",
             "light_areas": "Areas whose lights turn on",
-            "brightness_pct": "Brightness",
-            "color_temp_kelvin": "Colour temperature",
-            "transition": "Fade-in",
+            "brightness_pct": "Brightness (no fade)",
+            "color_temp_kelvin": "Colour temperature (no fade)",
+            "transition": "Fade-in (no fade)",
             "turn_off": "Entities to turn off",
             "only_when": "Only when these are on",
             "delete": "Delete this wake group",
@@ -144,6 +144,24 @@
           "data_description": {
             "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always.",
             "script": "Only for Script: called with the wake variables (name, lights, light_areas, brightness_pct, color_temp_kelvin, transition, turn_off)."
+          },
+          "sections": {
+            "sunrise": {
+              "name": "Sunrise fade",
+              "description": "Wake-up sets the lights every 30 seconds, from the start to the end values over the fade time, starting at the lights time. A light changed by hand leaves the fade; stopping the alarm ends it and the lights stay as they are. Off: the single brightness, colour temperature and fade-in above.",
+              "data": {
+                "fade": "Sunrise fade",
+                "fade_start_pct": "Start brightness",
+                "fade_end_pct": "End brightness",
+                "fade_start_kelvin": "Start colour temperature",
+                "fade_end_kelvin": "End colour temperature",
+                "fade_minutes": "Fade time"
+              },
+              "data_description": {
+                "fade_start_kelvin": "Kept within each light's own range; lights without colour temperature fade brightness only.",
+                "fade_minutes": "Empty: the person's lights lead."
+              }
+            }
           }
         },
         "pick_group": {
@@ -158,9 +176,9 @@
             "name": "Name",
             "lights": "Lights to turn on",
             "light_areas": "Areas whose lights turn on",
-            "brightness_pct": "Brightness",
-            "color_temp_kelvin": "Colour temperature",
-            "transition": "Fade-in",
+            "brightness_pct": "Brightness (no fade)",
+            "color_temp_kelvin": "Colour temperature (no fade)",
+            "transition": "Fade-in (no fade)",
             "turn_off": "Entities to turn off",
             "only_when": "Only when these are on",
             "delete": "Delete this wake group",
@@ -170,6 +188,24 @@
           "data_description": {
             "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always.",
             "script": "Only for Script: called with the wake variables (name, lights, light_areas, brightness_pct, color_temp_kelvin, transition, turn_off)."
+          },
+          "sections": {
+            "sunrise": {
+              "name": "Sunrise fade",
+              "description": "Wake-up sets the lights every 30 seconds, from the start to the end values over the fade time, starting at the lights time. A light changed by hand leaves the fade; stopping the alarm ends it and the lights stay as they are. Off: the single brightness, colour temperature and fade-in above.",
+              "data": {
+                "fade": "Sunrise fade",
+                "fade_start_pct": "Start brightness",
+                "fade_end_pct": "End brightness",
+                "fade_start_kelvin": "Start colour temperature",
+                "fade_end_kelvin": "End colour temperature",
+                "fade_minutes": "Fade time"
+              },
+              "data_description": {
+                "fade_start_kelvin": "Kept within each light's own range; lights without colour temperature fade brightness only.",
+                "fade_minutes": "Empty: the person's lights lead."
+              }
+            }
           }
         },
         "pick_alarm": {

@@ -16,6 +16,7 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 import voluptuous as vol
 
@@ -59,7 +60,14 @@ from .const import (
     DEV_VOLUME,
     DEV_WAY,
     DOMAIN,
+    FADE_DEFAULTS,
     GRP_BRIGHTNESS,
+    GRP_FADE,
+    GRP_FADE_END_KELVIN,
+    GRP_FADE_END_PCT,
+    GRP_FADE_MINUTES,
+    GRP_FADE_START_KELVIN,
+    GRP_FADE_START_PCT,
     GRP_ID,
     GRP_KELVIN,
     GRP_LIGHT_AREAS,
@@ -85,6 +93,7 @@ from .ways import ALEXA_ANNOUNCE, ALEXA_TTS, OPEN_SOUND, OPEN_SOUND_VIEW, ways_f
 
 CHOICE = "choice"
 DELETE = "delete"
+SECTION_FADE = "sunrise"
 
 
 def _hub_schema(options: dict[str, Any]) -> vol.Schema:
@@ -322,9 +331,65 @@ def _group_schema(group: dict[str, Any], *, with_delete: bool) -> vol.Schema:
             selector.EntitySelectorConfig(multiple=True)
         ),
     }
+    # Optional with an empty default: a form sent without the section takes the group's own values.
+    fields[vol.Optional(SECTION_FADE, default={})] = section(_fade_schema(group), {"collapsed": not group.get(GRP_FADE, True)})
     if with_delete:
         fields[vol.Optional(DELETE, default=False)] = selector.BooleanSelector()
     return vol.Schema(fields)
+
+
+def _fade_schema(group: dict[str, Any]) -> vol.Schema:
+    """The sunrise fade (#26); a new group fades, a v0.1 group keeps its single values."""
+
+    def kept(key: str) -> Any:
+        value = group.get(key)
+        return FADE_DEFAULTS[key] if value in (None, "") else value
+
+    def percent() -> selector.NumberSelector:
+        return selector.NumberSelector(
+            selector.NumberSelectorConfig(min=1, max=100, step=1, unit_of_measurement="%", mode=selector.NumberSelectorMode.SLIDER)
+        )
+
+    def kelvin() -> selector.ColorTempSelector:
+        return selector.ColorTempSelector(
+            selector.ColorTempSelectorConfig(unit=selector.ColorTempSelectorUnit.KELVIN, min=2000, max=6500)
+        )
+
+    minutes = group.get(GRP_FADE_MINUTES)
+    return vol.Schema(
+        {
+            vol.Required(GRP_FADE, default=bool(group.get(GRP_FADE, True))): selector.BooleanSelector(),
+            vol.Required(GRP_FADE_START_PCT, default=kept(GRP_FADE_START_PCT)): percent(),
+            vol.Required(GRP_FADE_END_PCT, default=kept(GRP_FADE_END_PCT)): percent(),
+            vol.Required(GRP_FADE_START_KELVIN, default=kept(GRP_FADE_START_KELVIN)): kelvin(),
+            vol.Required(GRP_FADE_END_KELVIN, default=kept(GRP_FADE_END_KELVIN)): kelvin(),
+            vol.Optional(
+                GRP_FADE_MINUTES,
+                description={"suggested_value": minutes} if minutes not in (None, "") else {},
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0, max=120, step=1, unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX)
+            ),
+        }
+    )
+
+
+def _clean_fade(user_input: dict[str, Any]) -> dict[str, Any]:
+    """The fade fields from the form's section (filled with the group's values by the schema)."""
+    values = user_input.get(SECTION_FADE) or {}
+
+    def number(key: str) -> int:
+        value = values.get(key)
+        return int(value) if value not in (None, "") else FADE_DEFAULTS[key]
+
+    minutes = values.get(GRP_FADE_MINUTES)
+    return {
+        GRP_FADE: bool(values.get(GRP_FADE)),
+        GRP_FADE_START_PCT: number(GRP_FADE_START_PCT),
+        GRP_FADE_END_PCT: number(GRP_FADE_END_PCT),
+        GRP_FADE_START_KELVIN: number(GRP_FADE_START_KELVIN),
+        GRP_FADE_END_KELVIN: number(GRP_FADE_END_KELVIN),
+        GRP_FADE_MINUTES: float(minutes) if minutes not in (None, "") else None,
+    }
 
 
 def _clean_group(group_id: str, user_input: dict[str, Any], old: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -334,7 +399,8 @@ def _clean_group(group_id: str, user_input: dict[str, Any], old: dict[str, Any] 
     if way == GRP_WAY_SCRIPT and not script:
         way = GRP_WAY_LIGHTS  # a script way needs a script
     return {
-        **(old or {"fade": False}),  # fade fields (P2.S6) stay as they are
+        **(old or {}),
+        **_clean_fade(user_input),
         GRP_ID: group_id,
         GRP_WAY: way,
         GRP_SCRIPT: script,
