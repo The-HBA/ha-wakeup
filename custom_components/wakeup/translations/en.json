@@ -8,15 +8,15 @@
           "sounds": "Sounds",
           "prayer_entry": "Home's prayer-times city",
           "home_zone": "Home zone",
-          "ring_script": "Ringing script",
-          "wake_script": "Wake-actions script"
+          "tts_engine": "Default TTS engine",
+          "panel": "Show Wake-up in the sidebar"
         },
         "data_description": {
           "sounds": "Sound names as the phones know them, for example a1.wav. Each person gets a switch per sound; random picks only among those switched on.",
           "prayer_entry": "The Islamic Prayer Times entry of the home's city. Lights and other wake actions run only for people in this city.",
           "home_zone": "Wake actions run only while the person is in this zone.",
-          "ring_script": "Started with script.turn_on for every alarm; it does the ringing. The README lists its fields.",
-          "wake_script": "Started with script.turn_on once per wake group at the lights time."
+          "tts_engine": "Used by ring devices of the way TTS that choose no engine of their own.",
+          "panel": "A Wake-up page in the sidebar (the view comes with version 0.2)."
         }
       }
     },
@@ -32,15 +32,15 @@
           "sounds": "Sounds",
           "prayer_entry": "Home's prayer-times city",
           "home_zone": "Home zone",
-          "ring_script": "Ringing script",
-          "wake_script": "Wake-actions script"
+          "tts_engine": "Default TTS engine",
+          "panel": "Show Wake-up in the sidebar"
         },
         "data_description": {
           "sounds": "Sound names as the phones know them, for example a1.wav. Each person gets a switch per sound; random picks only among those switched on.",
           "prayer_entry": "The Islamic Prayer Times entry of the home's city. Lights and other wake actions run only for people in this city.",
           "home_zone": "Wake actions run only while the person is in this zone.",
-          "ring_script": "Started with script.turn_on for every alarm; it does the ringing. The README lists its fields.",
-          "wake_script": "Started with script.turn_on once per wake group at the lights time."
+          "tts_engine": "Used by ring devices of the way TTS that choose no engine of their own.",
+          "panel": "A Wake-up page in the sidebar (the view comes with version 0.2)."
         }
       }
     }
@@ -102,11 +102,27 @@
         },
         "devices": {
           "title": "Ring device {number} of {total}: {device}",
-          "description": "This device's own sound pool (empty: the person's sounds), the iPhone critical volume, and the time between two rings (empty: the script's default; for example 60 s for a media player).",
+          "description": "This device's own sound pool (empty: the person's sounds), the volume, the time between two rings (empty: the way's default), and how it rings.",
           "data": {
             "sounds": "Sounds of this device",
             "volume": "Volume",
-            "repeat_seconds": "Repeat every"
+            "repeat_seconds": "Repeat every",
+            "way": "Way of alarming",
+            "script": "Script",
+            "open_view": "When it rings (Android)",
+            "view_path": "View to open (Android)",
+            "alarm_stream_max": "Alarm volume to the maximum (Android)",
+            "tts_engine": "TTS engine",
+            "message": "Spoken text",
+            "tone": "Siren tone",
+            "alexa_type": "Alexa message type"
+          },
+          "data_description": {
+            "way": "Phone: an iPhone critical alert or the Android alarm stream. Media: a sound from the Wake-up media folder. TTS and Alexa: spoken text. Script: your own script, called with the old ringing variables.",
+            "script": "Only for the way Script.",
+            "view_path": "Empty: the Wake-up page with Stop and Snooze for this person.",
+            "message": "Placeholders {name}, {alarm} and {time}. Empty: Good morning {name}. It is {time}.",
+            "tone": "A tone the siren knows; empty: its default."
           }
         },
         "add_group": {
@@ -121,10 +137,13 @@
             "transition": "Fade-in",
             "turn_off": "Entities to turn off",
             "only_when": "Only when these are on",
-            "delete": "Delete this wake group"
+            "delete": "Delete this wake group",
+            "way": "How it wakes",
+            "script": "Script"
           },
           "data_description": {
-            "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always."
+            "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always.",
+            "script": "Only for Script: called with the wake variables (name, lights, light_areas, brightness_pct, color_temp_kelvin, transition, turn_off)."
           }
         },
         "pick_group": {
@@ -144,10 +163,13 @@
             "transition": "Fade-in",
             "turn_off": "Entities to turn off",
             "only_when": "Only when these are on",
-            "delete": "Delete this wake group"
+            "delete": "Delete this wake group",
+            "way": "How it wakes",
+            "script": "Script"
           },
           "data_description": {
-            "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always."
+            "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always.",
+            "script": "Only for Script: called with the wake variables (name, lights, light_areas, brightness_pct, color_temp_kelvin, transition, turn_off)."
           }
         },
         "pick_alarm": {
@@ -182,6 +204,9 @@
         "already_configured": "This person is already added.",
         "unknown_item": "It no longer exists.",
         "not_loaded": "Wake-up is not running (it may be starting or failed to set up). Try again when it is loaded."
+      },
+      "error": {
+        "script_needed": "Choose a script for the way Script."
       }
     }
   },
@@ -217,6 +242,34 @@
     "sound": {
       "options": {
         "random": "Random from my sounds"
+      }
+    },
+    "way": {
+      "options": {
+        "phone": "Phone",
+        "media": "Media player (sound)",
+        "tts": "Media player (spoken text)",
+        "siren": "Siren",
+        "alexa": "Alexa announcement",
+        "script": "Script"
+      }
+    },
+    "open_view": {
+      "options": {
+        "sound_view": "Sound and open the Wake-up view",
+        "sound": "Sound only"
+      }
+    },
+    "alexa_type": {
+      "options": {
+        "announce": "Announcement",
+        "tts": "Spoken text"
+      }
+    },
+    "group_way": {
+      "options": {
+        "lights": "Wake-up sets the lights",
+        "script": "Script"
       }
     }
   },
@@ -255,6 +308,9 @@
       },
       "deleted_alarms": {
         "name": "Deleted alarms"
+      },
+      "ring_targets": {
+        "name": "Ring devices that rang"
       }
     },
     "button": {

@@ -8,7 +8,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 import pytest
 
-from .conftest import FOCUS, PERSON, add_city, entity_id, setup_entry
+from .conftest import FOCUS, PERSON, add_city, entity_id, setup_entry, strip_ids
 from .test_alarms import add_alarm, local, move, press
 
 pytestmark = pytest.mark.usefixtures("base_states")
@@ -209,7 +209,12 @@ async def test_renamed_entities_are_followed(hass, make_entry) -> None:
 
     data = next(iter(entry.subentries.values())).data
     assert data["asleep_sensors"] == ["binary_sensor.alex_wrist", FOCUS]
-    assert data["ring_devices"][1] == {"entity": "media_player.bedroom", "repeat_seconds": 60}
+    assert strip_ids(data["ring_devices"])[1] == {
+        "entity": "media_player.bedroom",
+        "repeat_seconds": 60,
+        "way": "script",
+        "script": "script.wake_up",
+    }
     # Dashboard values move with the entity.
     assert hass.states.get(entity_id(hass, entry, "ring_media_player_bedroom")).state == "off"
 
@@ -226,6 +231,7 @@ async def test_reconfigure_devices_applies_without_a_restart(hass, make_entry, s
 
 
 async def test_renamed_ring_script_is_followed(hass, make_entry, script_calls) -> None:
+    """Version 2 keeps the ringing script on each device (#32); a rename follows it there."""
     registry = er.async_get(hass)
     script = registry.async_get_or_create("script", "script", "alex_ring", suggested_object_id="alex_ring")
     hass.states.async_set(script.entity_id, "off")
@@ -234,7 +240,7 @@ async def test_renamed_ring_script_is_followed(hass, make_entry, script_calls) -
     registry.async_update_entity(script.entity_id, new_entity_id="script.morning_ring")
     hass.states.async_set("script.morning_ring", "off")
     await hass.async_block_till_done()
-    assert entry.options["ring_script"] == "script.morning_ring"
+    assert next(iter(entry.subentries.values())).data["ring_devices"][0]["script"] == "script.morning_ring"
     await press(hass, entity_id(hass, entry, "test"))
     assert script_calls[0].data["entity_id"] == "script.morning_ring"
 

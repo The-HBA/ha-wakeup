@@ -9,7 +9,7 @@ import pytest
 
 from custom_components.wakeup.const import DOMAIN
 
-from .conftest import FOCUS, PERSON, setup_entry
+from .conftest import FOCUS, PERSON, setup_entry, strip_ids
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
@@ -22,8 +22,6 @@ async def test_user_flow_creates_the_hub(hass: HomeAssistant) -> None:
         {
             "sounds": [" a1.wav ", "a2.wav", "a1.wav", ""],
             "home_zone": "zone.home",
-            "ring_script": "script.wake_up",
-            "wake_script": "script.wake_lights",
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -31,6 +29,12 @@ async def test_user_flow_creates_the_hub(hass: HomeAssistant) -> None:
     assert result["data"] == {}
     assert result["options"]["sounds"] == ["a1.wav", "a2.wav"]
     assert result["options"]["prayer_entry"] is None
+    # Version 2 (#32): no hub scripts; the panel is on by default, no TTS engine yet.
+    assert result["options"]["panel"] is True
+    assert result["options"]["tts_engine"] is None
+    assert "ring_script" not in result["options"]
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert (entry.version, entry.minor_version) == (2, 1)
 
 
 async def test_only_one_hub(hass: HomeAssistant, make_entry) -> None:
@@ -43,17 +47,18 @@ async def test_only_one_hub(hass: HomeAssistant, make_entry) -> None:
 async def test_options_flow_changes_and_reloads(hass: HomeAssistant, make_entry) -> None:
     entry = make_entry()
     await setup_entry(hass, entry)
-    hass.states.async_set("script.my_ring", "off")
+    hass.states.async_set("tts.speaker", "unknown")
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {"sounds": ["b1.wav"], "home_zone": "zone.home", "ring_script": "script.my_ring", "wake_script": "script.wake_lights"},
+        {"sounds": ["b1.wav"], "home_zone": "zone.home", "tts_engine": "tts.speaker", "panel": False},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.options["sounds"] == ["b1.wav"]
-    assert entry.runtime_data.ring_script == "script.my_ring"
+    assert entry.runtime_data.tts_engine == "tts.speaker"
+    assert entry.options["panel"] is False
     assert hass.states.get("switch.alex_wake_up_sound_b1_wav") is not None
 
 
@@ -116,9 +121,10 @@ async def test_reconfigure_person_keeps_device_settings(hass: HomeAssistant, mak
     assert result["reason"] == "reconfigure_successful"
     data = next(iter(entry.subentries.values())).data
     assert data["asleep_sensors"] == [FOCUS]
-    assert data["ring_devices"] == [
-        {"entity": PERSON, "sounds": ["a2.wav"], "volume": 0.5},
-        {"entity": "media_player.bedside"},
+    # The migrated device keeps the old ringing script (#32); a new device gets its default way.
+    assert strip_ids(data["ring_devices"]) == [
+        {"entity": PERSON, "sounds": ["a2.wav"], "volume": 0.5, "way": "script", "script": "script.wake_up"},
+        {"entity": "media_player.bedside", "way": "media"},
     ]
 
 
@@ -135,9 +141,27 @@ async def test_reconfigure_devices_one_page_each(hass: HomeAssistant, make_entry
     )
     assert result["type"] is FlowResultType.ABORT
     devices = next(iter(entry.subentries.values())).data["ring_devices"]
-    assert devices == [
-        {"entity": PERSON, "sounds": ["a1.wav"], "volume": 0.7, "repeat_seconds": None},
-        {"entity": "media_player.bedside", "sounds": ["a3.wav"], "volume": None, "repeat_seconds": 60},
+    # Each page also saves the way fields of its target (phone options, media options).
+    assert strip_ids(devices) == [
+        {
+            "entity": PERSON,
+            "sounds": ["a1.wav"],
+            "volume": 0.7,
+            "repeat_seconds": None,
+            "way": "script",
+            "script": "script.wake_up",
+            "open_view": "sound_view",
+            "alarm_stream_max": True,
+        },
+        {
+            "entity": "media_player.bedside",
+            "sounds": ["a3.wav"],
+            "volume": None,
+            "repeat_seconds": 60,
+            "way": "script",
+            "script": "script.wake_up",
+            "alexa_type": "announce",
+        },
     ]
 
 

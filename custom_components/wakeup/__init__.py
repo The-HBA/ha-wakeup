@@ -1,16 +1,43 @@
-"""The Wake-up integration: per-person wake-up alarms that call the home's scripts."""
+"""The Wake-up integration: per-person wake-up alarms that ring the home's devices."""
 
 from __future__ import annotations
 
 import logging
+from typing import Any
+import uuid
 
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import slugify
 import voluptuous as vol
 
-from .const import ATTR_PERSON, DOMAIN, PLATFORMS, SERVICE_SNOOZE, SERVICE_STOP
+from . import ways
+from .const import (
+    ATTR_PERSON,
+    CONF_PANEL,
+    CONF_PERSON,
+    CONF_RING_DEVICES,
+    CONF_RING_SCRIPT,
+    CONF_WAKE_GROUPS,
+    CONF_WAKE_SCRIPT,
+    DEV_DEVICE_ID,
+    DEV_ENTITY,
+    DEV_ID,
+    DEV_SCRIPT,
+    DEV_WAY,
+    DOMAIN,
+    GRP_FADE,
+    GRP_SCRIPT,
+    GRP_WAY,
+    GRP_WAY_LIGHTS,
+    GRP_WAY_SCRIPT,
+    PLATFORMS,
+    SERVICE_SNOOZE,
+    SERVICE_STOP,
+    SUBENTRY_PERSON,
+)
 from .controller import PersonController
 from .hub import WakeupConfigEntry, WakeupHub
 from .store import SettingsStore
@@ -51,6 +78,63 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
     hass.services.async_register(DOMAIN, SERVICE_STOP, _stop, schema=SERVICE_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_SNOOZE, _snooze, schema=SERVICE_SCHEMA)
+    return True
+
+
+def _migrate_device(device: dict[str, Any], ring_script: str | None, platform_of: Any) -> dict[str, Any]:
+    """A v0.1 ring device in the version 2 shape: the old ringing script, else the target's default way."""
+    new = dict(device)
+    new.setdefault(DEV_ID, uuid.uuid4().hex[:8])
+    if ring_script:
+        new[DEV_WAY] = ways.WAY_SCRIPT
+        new[DEV_SCRIPT] = ring_script
+    else:
+        entity = new.get(DEV_ENTITY) or ""
+        domain = entity.split(".", 1)[0] if entity else "device"
+        new[DEV_WAY] = ways.default_way(domain, platform_of(entity) if entity else None)
+        if new[DEV_WAY] == ways.WAY_SCRIPT:
+            new[DEV_SCRIPT] = entity
+    return new
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: WakeupConfigEntry) -> bool:
+    """Version 1 to 2 (#32): devices and wake groups keep the old hub scripts, so nothing changes."""
+    if entry.version > 2:
+        return False  # a newer Wake-up wrote this entry
+    if entry.version == 1:
+        options = dict(entry.options)
+        # v0.1 used these defaults when the option was missing; empty means none was chosen.
+        ring_script = options.pop(CONF_RING_SCRIPT, "script.wake_up") or None
+        wake_script = options.pop(CONF_WAKE_SCRIPT, "script.wake_lights") or None
+        options.setdefault(CONF_PANEL, True)
+        registry = er.async_get(hass)
+
+        def platform_of(entity_id: str) -> str | None:
+            reg = registry.async_get(entity_id)
+            return reg.platform if reg else None
+
+        for subentry in list(entry.subentries.values()):
+            if subentry.subentry_type != SUBENTRY_PERSON:
+                continue
+            data = dict(subentry.data)
+            devices = [dict(d) for d in data.get(CONF_RING_DEVICES) or [] if d.get(DEV_ENTITY) or d.get(DEV_DEVICE_ID)]
+            if not devices:
+                # v0.1 rang the person when no device was chosen; keep that through the script.
+                devices = [{DEV_ID: slugify(data[CONF_PERSON]) or "person", DEV_ENTITY: data[CONF_PERSON]}]
+            data[CONF_RING_DEVICES] = [_migrate_device(d, ring_script, platform_of) for d in devices]
+            groups = []
+            for group in data.get(CONF_WAKE_GROUPS) or []:
+                group = {**group, GRP_FADE: False}
+                if wake_script:
+                    group[GRP_WAY] = GRP_WAY_SCRIPT
+                    group[GRP_SCRIPT] = wake_script
+                else:
+                    group[GRP_WAY] = GRP_WAY_LIGHTS
+                groups.append(group)
+            data[CONF_WAKE_GROUPS] = groups
+            hass.config_entries.async_update_subentry(entry, subentry, data=data)
+        hass.config_entries.async_update_entry(entry, options=options, version=2, minor_version=1)
+        _LOGGER.info("Wake-up settings moved to version 2: devices and wake groups keep their scripts")
     return True
 
 

@@ -117,6 +117,11 @@ def add_city(hass: HomeAssistant, title: str, fajr: str, dhuhr: str) -> MockConf
     return city
 
 
+def strip_ids(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ring devices without their random IDs, for comparing shapes."""
+    return [{k: v for k, v in d.items() if k != "id"} for d in devices]
+
+
 def entity_id(hass: HomeAssistant, entry: MockConfigEntry, key: str) -> str:
     """The entity ID of one of Alex's entities, by its key."""
     subentry_id = next(iter(entry.subentries))

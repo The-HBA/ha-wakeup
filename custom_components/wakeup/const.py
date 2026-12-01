@@ -27,12 +27,13 @@ PRAYER_SENSOR_KEYS: Final = {"fajr": "Fajr", "dhuhr": "Dhuhr"}
 CONF_SOUNDS: Final = "sounds"
 CONF_PRAYER_ENTRY: Final = "prayer_entry"
 CONF_HOME_ZONE: Final = "home_zone"
+CONF_PANEL: Final = "panel"
+CONF_TTS_ENGINE: Final = "tts_engine"
+# Version 1 hub options, moved onto the devices and groups by the migration (#32).
 CONF_RING_SCRIPT: Final = "ring_script"
 CONF_WAKE_SCRIPT: Final = "wake_script"
 
 DEFAULT_HOME_ZONE: Final = "zone.home"
-DEFAULT_RING_SCRIPT: Final = "script.wake_up"
-DEFAULT_WAKE_SCRIPT: Final = "script.wake_lights"
 
 # Person subentry
 SUBENTRY_PERSON: Final = "person"
@@ -49,7 +50,18 @@ ASLEEP_ANY: Final = "any"
 ASLEEP_ALL: Final = "all"
 
 # Ring device fields
+DEV_ID: Final = "id"
 DEV_ENTITY: Final = "entity"
+DEV_DEVICE_ID: Final = "device_id"
+DEV_WAY: Final = "way"
+DEV_SCRIPT: Final = "script"
+DEV_OPEN_VIEW: Final = "open_view"
+DEV_VIEW_PATH: Final = "view_path"
+DEV_ALARM_MAX: Final = "alarm_stream_max"
+DEV_TTS_ENGINE: Final = "tts_engine"
+DEV_MESSAGE: Final = "message"
+DEV_TONE: Final = "tone"
+DEV_ALEXA_TYPE: Final = "alexa_type"
 DEV_SOUNDS: Final = "sounds"
 DEV_VOLUME: Final = "volume"
 DEV_REPEAT: Final = "repeat_seconds"
@@ -64,6 +76,11 @@ GRP_KELVIN: Final = "color_temp_kelvin"
 GRP_TRANSITION: Final = "transition"
 GRP_TURN_OFF: Final = "turn_off"
 GRP_ONLY_WHEN: Final = "only_when"
+GRP_WAY: Final = "way"
+GRP_SCRIPT: Final = "script"
+GRP_FADE: Final = "fade"
+GRP_WAY_LIGHTS: Final = "lights"
+GRP_WAY_SCRIPT: Final = "script"
 
 # Clock alarm fields (subentry)
 ALARM_ID: Final = "id"
@@ -143,6 +160,12 @@ ALARM_DEFAULTS: Final[dict] = {
     A_SOUND: SOUND_RANDOM,
 }
 
+# Ring end reasons (#33)
+END_AWAKE: Final = "awake"
+END_STOPPED: Final = "stopped"
+END_DURATION: Final = "duration"
+END_SUPERSEDED: Final = "superseded"
+
 # Ringing
 STATE_IDLE: Final = "idle"
 STATE_RINGING: Final = "ringing"
@@ -163,6 +186,7 @@ RESTORE_INDEFINITE_HOURS: Final = 12
 EVENT_ALARM: Final = "wakeup_alarm"
 EVENT_STOP: Final = "wakeup_stop"
 EVENT_SNOOZE: Final = "wakeup_snooze"
+EVENT_RING_ENDED: Final = "wakeup_ring_ended"
 EVENT_PHONE_ACTION: Final = "mobile_app_notification_action"
 ACTION_STOP: Final = "WAKEUP_STOP"
 ACTION_SNOOZE: Final = "WAKEUP_SNOOZE"

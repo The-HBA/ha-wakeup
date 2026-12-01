@@ -3,9 +3,12 @@
   "name": "Wake-up",
   "after_dependencies": [
     "islamic_prayer_times",
+    "media_player",
+    "media_source",
     "mobile_app",
     "person",
     "script",
+    "tts",
     "zone"
   ],
   "codeowners": [

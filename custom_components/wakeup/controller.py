@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -19,7 +20,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
 from homeassistant.util import dt as dt_util, slugify
 
-from . import engine
+from . import engine, ringer, targets as target_lookup, ways
 from .const import (
     A_ENABLED,
     A_REPEAT,
@@ -40,11 +41,18 @@ from .const import (
     CONF_SNOOZE_TIMER,
     CONF_WAKE_GROUPS,
     DEV_ENTITY,
+    DEV_ID,
     DEV_REPEAT,
     DEV_SOUNDS,
     DEV_VOLUME,
+    DEV_WAY,
+    END_AWAKE,
+    END_DURATION,
     END_GRACE_SECONDS,
+    END_STOPPED,
+    END_SUPERSEDED,
     EVENT_ALARM,
+    EVENT_RING_ENDED,
     EVENT_SNOOZE,
     EVENT_SOURCE,
     EVENT_STOP,
@@ -55,8 +63,12 @@ from .const import (
     GRP_LIGHTS,
     GRP_NAME,
     GRP_ONLY_WHEN,
+    GRP_SCRIPT,
     GRP_TRANSITION,
     GRP_TURN_OFF,
+    GRP_WAY,
+    GRP_WAY_LIGHTS,
+    GRP_WAY_SCRIPT,
     INACTIVE_STATES,
     KIND_CLOCK,
     KIND_PRAYER,
@@ -129,7 +141,11 @@ class RingState:
     snoozes: int = 0
     snoozed_until: datetime | None = None
     alarm_sound: str | None = None
-    needs_script: bool = False
+    targets_ok: int = 0
+    # Media volumes before the ring {entity: level}, set back when it ends (also after a reload).
+    volumes: dict[str, float] = field(default_factory=dict)
+    # Restored while snoozed: the ring loop starts when the snooze ends.
+    needs_loop: bool = False
     unsubs: list[CALLBACK_TYPE] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -146,6 +162,8 @@ class RingState:
             "snoozes": self.snoozes,
             "snoozed_until": self.snoozed_until.isoformat() if self.snoozed_until else None,
             "alarm_sound": self.alarm_sound,
+            "targets_ok": self.targets_ok,
+            "volumes": dict(self.volumes),
         }
 
     @classmethod
@@ -169,6 +187,8 @@ class RingState:
                 snoozes=int(data.get("snoozes", 0)),
                 snoozed_until=snoozed,
                 alarm_sound=data.get("alarm_sound"),
+                targets_ok=int(data.get("targets_ok") or 0),
+                volumes={str(k): float(v) for k, v in (data.get("volumes") or {}).items()},
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -186,6 +206,9 @@ def item_slug(value: str) -> str:
     return slugify(value) or "item"
 
 
+device_ref = target_lookup.device_ref
+
+
 class PersonController:
     """Everything about one person's alarms."""
 
@@ -199,8 +222,14 @@ class PersonController:
         self.person: str = data[CONF_PERSON]
         self.asleep_sensors: list[str] = list(data.get(CONF_ASLEEP_SENSORS) or [])
         self.asleep_mode: str = data.get(CONF_ASLEEP_MODE) or ASLEEP_ANY
-        devices = [dict(d) for d in data.get(CONF_RING_DEVICES) or [] if d.get(DEV_ENTITY)]
-        self.ring_devices: list[dict[str, Any]] = devices or [{DEV_ENTITY: self.person}]
+        devices = [dict(d) for d in data.get(CONF_RING_DEVICES) or [] if device_ref(d)]
+        if not devices:  # no device chosen: the person's phones
+            devices = [{DEV_ENTITY: self.person, DEV_WAY: ways.WAY_PHONE}]
+        for device in devices:
+            device.setdefault(DEV_ID, item_slug(device_ref(device)))
+            if not device.get(DEV_WAY):
+                device[DEV_WAY] = target_lookup.default_way_for(hass, device)
+        self.ring_devices: list[dict[str, Any]] = devices
         self.wake_groups: list[dict[str, Any]] = [dict(g) for g in data.get(CONF_WAKE_GROUPS) or []]
         self.alarms: list[dict[str, Any]] = [dict(a) for a in data.get(CONF_ALARMS) or []]
         self.ringing_flag: str | None = data.get(CONF_RINGING_FLAG) or None
@@ -210,6 +239,11 @@ class PersonController:
         self.asleep = True
         self.asleep_assumed = True
         self.ring: RingState | None = None
+        self.ring_loop: ringer.RingLoop | None = None
+        # One ring starts at a time: a second alarm in the same minute waits, then supersedes.
+        self._ring_lock = asyncio.Lock()
+        # Per ring device of the current (or last) ring: label, way, result, rang.
+        self.ring_results: dict[str, dict[str, Any]] = {}
         self.last_end_reason: str | None = None
         self.planned: dict[str, Planned] = {}
         self.entity_ids: dict[str, str] = {}
@@ -250,6 +284,8 @@ class PersonController:
         for update in list(self._listeners):
             update()
 
+    notify_listeners = _notify
+
     # ----- lifecycle --------------------------------------------------------
 
     @callback
@@ -268,6 +304,9 @@ class PersonController:
         """Cancel everything (unload)."""
         self._stopped = True
         self._cancel_timers()
+        if self.ring_loop:
+            self.ring_loop.async_cancel()
+            self.ring_loop = None
         if self.ring:
             for unsub in self.ring.unsubs:
                 unsub()
@@ -322,7 +361,7 @@ class PersonController:
         self.settings[key] = value
         if key == S_RING_UNKNOWN:
             if not value and self.asleep_assumed and self.ring and self.ring.kind != KIND_TEST:
-                self._end_ring("awake")  # the person chose: unknown is not asleep
+                self._end_ring(END_AWAKE)  # the person chose: unknown is not asleep
             self._update_asleep()
         self._changed()
 
@@ -376,7 +415,7 @@ class PersonController:
         changed = (asleep, assumed) != (self.asleep, self.asleep_assumed)
         self.asleep, self.asleep_assumed = asleep, assumed
         if not asleep and self.ring and self.ring.kind != KIND_TEST:
-            self._end_ring("awake")
+            self._end_ring(END_AWAKE)
             return
         if changed:
             self._notify()
@@ -611,22 +650,55 @@ class PersonController:
         if not (self.asleep and self.is_home() and self.in_home_city()):
             _LOGGER.debug("%s: wake groups skipped (not home, awake or away from the home city)", self.name)
             return
-        script = self.hub.wake_script
-        if not self._script_exists(script, "wake-actions"):
-            return
         for group in self.wake_groups:
             if not self._group_ready(group):
                 continue
-            variables = {
-                "name": group.get(GRP_NAME) or "",
-                "lights": list(group.get(GRP_LIGHTS) or []),
-                "light_areas": list(group.get(GRP_LIGHT_AREAS) or []),
-                "turn_off": list(group.get(GRP_TURN_OFF) or []),
-            }
-            for field_key in (GRP_BRIGHTNESS, GRP_KELVIN, GRP_TRANSITION):
-                if group.get(field_key) is not None:
-                    variables[field_key] = group[field_key]
-            await self._turn_on_script(script, variables)
+            if (group.get(GRP_WAY) or GRP_WAY_LIGHTS) == GRP_WAY_SCRIPT:
+                await self._run_group_script(group)
+            else:
+                await self._run_group_lights(group)
+
+    async def _run_group_script(self, group: dict[str, Any]) -> None:
+        """The v0.1 contract: the group's script with the wake variables."""
+        script = group.get(GRP_SCRIPT) or ""
+        if not self._script_exists(script, "wake-actions"):
+            return
+        variables = {
+            "name": group.get(GRP_NAME) or "",
+            "lights": list(group.get(GRP_LIGHTS) or []),
+            "light_areas": list(group.get(GRP_LIGHT_AREAS) or []),
+            "turn_off": list(group.get(GRP_TURN_OFF) or []),
+        }
+        for field_key in (GRP_BRIGHTNESS, GRP_KELVIN, GRP_TRANSITION):
+            if group.get(field_key) is not None:
+                variables[field_key] = group[field_key]
+        await self._turn_on_script(script, variables)
+
+    async def _run_group_lights(self, group: dict[str, Any]) -> None:
+        """Wake-up sets the lights itself (the sunrise fade comes in P2.S6)."""
+        calls: list[tuple[str, str, dict[str, Any]]] = []
+        if turn_off := list(group.get(GRP_TURN_OFF) or []):
+            calls.append(("homeassistant", "turn_off", {"entity_id": turn_off}))
+        lights = list(group.get(GRP_LIGHTS) or [])
+        areas = list(group.get(GRP_LIGHT_AREAS) or [])
+        if lights or areas:
+            data: dict[str, Any] = {}
+            if lights:
+                data["entity_id"] = lights
+            if areas:
+                data["area_id"] = areas
+            if group.get(GRP_BRIGHTNESS) is not None:
+                data["brightness_pct"] = group[GRP_BRIGHTNESS]
+            if group.get(GRP_KELVIN):
+                data["color_temp_kelvin"] = group[GRP_KELVIN]
+            if group.get(GRP_TRANSITION):
+                data["transition"] = group[GRP_TRANSITION]
+            calls.append(("light", "turn_on", data))
+        for domain, service, data in calls:
+            try:
+                await self.hass.services.async_call(domain, service, data, blocking=True)
+            except Exception:
+                _LOGGER.exception("%s: wake group %s: %s.%s failed", self.name, group.get(GRP_NAME), domain, service)
 
     # ----- ringing ----------------------------------------------------------------
 
@@ -638,13 +710,13 @@ class PersonController:
         return STATE_SNOOZED if self.ring.snoozed_until else STATE_RINGING
 
     def _ring_devices_enabled(self) -> list[dict[str, Any]]:
-        return [d for d in self.ring_devices if self.map_value(S_RING_ON, d[DEV_ENTITY], True)]
+        return [d for d in self.ring_devices if self.map_value(S_RING_ON, device_ref(d), True)]
 
-    def device_volume(self, entity: str) -> float | None:
+    def device_volume(self, ref: str) -> float | None:
         """A ring device's volume: the dashboard's value, else the one set in Reconfigure."""
-        volume = self.map_value("volume", entity, None)
+        volume = self.map_value("volume", ref, None)
         if volume is None:
-            device = next((d for d in self.ring_devices if d[DEV_ENTITY] == entity), {})
+            device = next((d for d in self.ring_devices if device_ref(d) == ref), {})
             volume = device.get(DEV_VOLUME)
         return float(volume) if volume not in (None, "") else None
 
@@ -652,15 +724,15 @@ class PersonController:
         """The sounds switched on for this person."""
         return [s for s in self.hub.sounds if self.map_value(S_SOUND_ON, s, True)]
 
-    def ring_runs(self, alarm_sound: str | None) -> list[engine.RingRun]:
-        """Group the enabled ring devices into ringing-script runs."""
+    def device_plans(self, alarm_sound: str | None) -> list[ringer.DevicePlan]:
+        """The enabled ring devices with the sounds, volume and repeat of this ring."""
         known = self.hub.sounds
         if alarm_sound not in known:  # random, or a sound removed from the hub
             alarm_sound = None
-        rows = []
+        plans = []
         for device in self._ring_devices_enabled():
-            entity = device[DEV_ENTITY]
-            device_sound = self.map_value(S_RING_SOUND, entity, SOUND_RANDOM)
+            ref = device_ref(device)
+            device_sound = self.map_value(S_RING_SOUND, ref, SOUND_RANDOM)
             sounds = engine.resolve_sounds(
                 alarm_sound,
                 device_sound if device_sound in known else None,
@@ -668,22 +740,55 @@ class PersonController:
                 self.person_pool(),
                 self.hub.sounds,
             )
-            volume = self.device_volume(entity)
             repeat = device.get(DEV_REPEAT)
-            rows.append(
-                (
-                    entity,
-                    sounds,
-                    float(volume) if volume not in (None, "") else None,
-                    int(repeat) if repeat not in (None, "", 0) else None,
+            plans.append(
+                ringer.DevicePlan(
+                    device=device,
+                    ref=ref,
+                    sounds=sounds,
+                    volume=self.device_volume(ref),
+                    repeat=int(repeat) if repeat not in (None, "", 0) else 0,
                 )
             )
-        return engine.group_runs(rows)
+        return plans
+
+    def script_variables(self, run: engine.RingRun, duration: int) -> dict[str, Any]:
+        """The v0.1 ringing-script variables for one run of script devices."""
+        ring = self.ring
+        assert ring is not None
+        is_test = ring.kind == KIND_TEST
+        ringing_entity = self.entity_ids.get("ringing")
+        variables: dict[str, Any] = {
+            "person": self.person,
+            "ring_id": ring.ring_id,
+            "ringing_entity": ringing_entity,
+            "asleep_entity": ringing_entity if is_test else self.entity_ids.get("asleep"),
+            "ring_devices": list(run.devices),
+            "duration_minutes": duration,
+            "title": ring.name,
+            "snooze_minutes": ring.snooze_minutes,
+            "snooze_limit": ring.snooze_limit,
+        }
+        if run.sounds:
+            variables["sounds"] = list(run.sounds)
+        if run.volume is not None:
+            variables["volume"] = run.volume
+        if run.repeat_seconds is not None:
+            variables["repeat_every"] = run.repeat_seconds
+        if self.ringing_flag:
+            variables["ringing_flag"] = self.ringing_flag
+        if self.snooze_timer:
+            variables["snooze_timer"] = self.snooze_timer
+        return variables
 
     async def async_ring(
         self, name: str, kind: str, prayer: str | None = None, alarm_sound: str | None = None
     ) -> bool:
         """Start ringing now (if asleep, or always for a test). Returns True when it rang."""
+        async with self._ring_lock:
+            return await self._async_ring(name, kind, prayer, alarm_sound)
+
+    async def _async_ring(self, name: str, kind: str, prayer: str | None, alarm_sound: str | None) -> bool:
         if self._stopped:
             return False
         is_test = kind == KIND_TEST
@@ -693,15 +798,37 @@ class PersonController:
         if not is_test and not self.asleep:
             _LOGGER.info("%s: %s alarm not rung, the person is awake", self.name, name)
             return False
-        runs = self.ring_runs(alarm_sound)
-        if not runs:
-            _LOGGER.warning("%s: %s alarm not rung, every ring device is switched off", self.name, name)
+        plans = self.device_plans(alarm_sound)
+        if not plans:
+            message = f"Nothing could ring for {self.name}'s {name} alarm: every device is off."
+            _LOGGER.warning(message)
+            persistent_notification.async_create(
+                self.hass, message, title="Wake-up", notification_id=f"wakeup_nothing_rang_{self.subentry_id}"
+            )
             return False
-        script = self.hub.ring_script
-        script_ok = self._script_exists(script, "ringing")
 
         if self.ring is not None:
+            # A newer alarm replaces the ring. The old ring is detached at once (Stop and Snooze
+            # no longer reach it), then its loop ends quietly (the Android notification is
+            # cleared) before the new ring sends anything under the same tag.
+            old = self.ring
+            loop = self.ring_loop
             self._clear_ring_timers()
+            self.ring = None
+            self.ring_loop = None
+            self.last_end_reason = END_SUPERSEDED
+            self.hass.bus.async_fire(
+                EVENT_RING_ENDED, {"person": self.person, "ring_id": old.ring_id, "reason": END_SUPERSEDED}
+            )
+            if loop is not None:
+                loop.mark_ended()
+                await loop.async_end(END_SUPERSEDED, 0)
+            if self._stopped:
+                # Unloaded meanwhile: the store still holds the old ring, so the reload rings it.
+                return False
+            if not is_test and not self.asleep:
+                self._ring_changed()  # woke up while the old ring ended: nothing new rings
+                return False
         now = dt_util.now()
         if is_test:
             duration = TEST_DURATION_MINUTES
@@ -734,63 +861,42 @@ class PersonController:
                 "ring_id": self.ring.ring_id,
             },
         )
-        if script_ok:
-            await self._start_runs(runs, duration)
+        await self._start_loop(plans, duration)
         return True
 
-    async def _start_runs(self, runs: list[engine.RingRun], duration: int) -> None:
-        """Start one ringing-script run per device group for the current ring."""
-        if self.ring is None:
-            return
-        script = self.hub.ring_script
-        is_test = self.ring.kind == KIND_TEST
-        ringing_entity = self.entity_ids.get("ringing")
-        asleep_entity = ringing_entity if is_test else self.entity_ids.get("asleep")
-        title = self.ring.name
-        for run in runs:
-            variables: dict[str, Any] = {
-                "person": self.person,
-                "ring_id": self.ring.ring_id,
-                "ringing_entity": ringing_entity,
-                "asleep_entity": asleep_entity,
-                "ring_devices": list(run.devices),
-                "duration_minutes": duration,
-                "title": title,
-                "snooze_minutes": self.ring.snooze_minutes,
-                "snooze_limit": self.ring.snooze_limit,
-            }
-            if run.sounds:
-                variables["sounds"] = list(run.sounds)
-            if run.volume is not None:
-                variables["volume"] = run.volume
-            if run.repeat_seconds is not None:
-                variables["repeat_every"] = run.repeat_seconds
-            if self.ringing_flag:
-                variables["ringing_flag"] = self.ringing_flag
-            if self.snooze_timer:
-                variables["snooze_timer"] = self.snooze_timer
-            await self._turn_on_script(script, variables)
-
-    async def async_resume_ring(self) -> None:
-        """After a reload or restart: start the ringing script again for a restored ring.
-
-        A restart ends the script runs; a reload makes the entities unavailable for a moment,
-        which ends a run that reads them. Either way a new run is started under a fresh
-        ring_id, so a run that did survive sees the change and ends quietly.
-        """
+    async def _start_loop(self, plans: list[ringer.DevicePlan], duration: int) -> None:
+        """A new ring loop for the current ring: resolve the devices, send the first round."""
         ring = self.ring
         if ring is None or self._stopped:
             return
-        if ring.snoozed_until is not None:
-            ring.needs_script = True  # started when the snooze ends
-            return
-        await self._resume_runs()
+        loop = ringer.RingLoop(self, ring.ring_id)
+        self.ring_loop = loop
+        self.ring_results = {}
+        await loop.async_prepare(plans)
+        if self.ring_loop is not loop:
+            return  # stopped or replaced while resolving
+        await loop.async_start(duration)
 
-    async def _resume_runs(self) -> None:
+    async def async_resume_ring(self) -> None:
+        """After a reload or restart: ring again for a restored ring.
+
+        A restart ends the script runs; a reload makes the entities unavailable for a moment,
+        which ends a run that reads them. Either way a new loop starts under a fresh ring_id,
+        so a script run that did survive sees the change and ends quietly.
+        """
         ring = self.ring
-        if ring is None or not self._script_exists(self.hub.ring_script, "ringing"):
+        if ring is None or self._stopped or self.ring_loop is not None:
             return
-        ring.needs_script = False
+        if ring.snoozed_until is not None:
+            ring.needs_loop = True  # started when the snooze ends
+            return
+        await self._resume_loop()
+
+    async def _resume_loop(self) -> None:
+        ring = self.ring
+        if ring is None or self._stopped:
+            return
+        ring.needs_loop = False
         duration = 0
         if ring.deadline is not None:
             left = (ring.deadline - dt_util.now()).total_seconds()
@@ -801,7 +907,7 @@ class PersonController:
         self._arm_deadline()
         self._ring_changed()
         _LOGGER.warning("%s: the %s alarm was ringing before a reload or restart; ringing again", self.name, ring.name)
-        await self._start_runs(self.ring_runs(ring.alarm_sound), duration)
+        await self._start_loop(self.device_plans(ring.alarm_sound), duration)
 
     @callback
     def _restore_ring(self) -> None:
@@ -830,6 +936,8 @@ class PersonController:
         self.hub.store.async_save()
         self._notify()
 
+    ring_changed = _ring_changed
+
     @callback
     def _arm_deadline(self) -> None:
         ring = self.ring
@@ -845,7 +953,7 @@ class PersonController:
             @callback
             def _deadline(_now: datetime) -> None:
                 if self.ring and self.ring.ring_id == ring_id:
-                    self._end_ring("duration")
+                    self._end_ring(END_DURATION)
 
             ring.unsubs.append(async_track_point_in_time(self.hass, _deadline, end_at))
         if ring.snoozed_until is not None:
@@ -853,13 +961,13 @@ class PersonController:
 
             @callback
             def _unsnooze(_now: datetime) -> None:
-                if self.ring and self.ring.ring_id == ring_id:
-                    self.ring.snoozed_until = None
-                    self._ring_changed()
-                    if self.ring.needs_script:
-                        self.hub.entry.async_create_background_task(
-                            self.hass, self._resume_runs(), "wakeup resume ring"
-                        )
+                if not (self.ring and self.ring.ring_id == ring_id):
+                    return
+                self.ring.snoozed_until = None
+                self._ring_changed()
+                loop = self.ring_loop
+                job = self._resume_loop() if self.ring.needs_loop or loop is None else loop.async_resume()
+                self.hub.entry.async_create_task(self.hass, job, "wakeup snooze ended")
 
             ring.unsubs.append(async_track_point_in_time(self.hass, _unsnooze, ring.snoozed_until))
 
@@ -872,10 +980,21 @@ class PersonController:
 
     @callback
     def _end_ring(self, reason: str) -> None:
+        ring = self.ring
+        loop = self.ring_loop
+        self.ring_loop = None
         self._clear_ring_timers()
         self.ring = None
         self.last_end_reason = reason
         self._ring_changed()
+        if ring is not None:
+            self.hass.bus.async_fire(
+                EVENT_RING_ENDED, {"person": self.person, "ring_id": ring.ring_id, "reason": reason}
+            )
+            if loop is not None:
+                loop.mark_ended()  # nothing rings from now on, before the end task runs
+                minutes = max(round((dt_util.now() - ring.started).total_seconds() / 60), 1)
+                self.hub.entry.async_create_task(self.hass, loop.async_end(reason, minutes), "wakeup ring end")
         self._update_asleep()  # "unknown" may count as awake again now
 
     @callback
@@ -883,16 +1002,22 @@ class PersonController:
         """Stop the ringing alarm (clears the ring ID). Returns True when one was ringing."""
         if self.ring is None:
             return False
-        self._end_ring("stopped")
+        self._end_ring(END_STOPPED)
         if not from_event:
             self.hass.bus.async_fire(EVENT_STOP, {"person": self.person, EVENT_SOURCE: SOURCE_SELF})
         return True
 
     @callback
     def async_snooze(self, *, from_event: bool = False) -> bool:
-        """Snooze the ringing alarm if snoozes are left. Returns True when it snoozed."""
+        """Snooze the ringing alarm if snoozes are left. Returns True when it snoozed.
+
+        A snooze with none left is refused and the ring goes on (#33).
+        """
         ring = self.ring
-        if ring is None or ring.snoozed_until is not None or ring.snoozes_left <= 0:
+        if ring is None or ring.snoozed_until is not None:
+            return False
+        if ring.snoozes_left <= 0:
+            _LOGGER.info("%s: snooze refused, no snoozes left; the alarm keeps ringing", self.name)
             return False
         minutes = ring.snooze_minutes
         ring.snoozes += 1
@@ -901,6 +1026,12 @@ class PersonController:
             ring.deadline += timedelta(minutes=minutes)
         self._arm_deadline()
         self._ring_changed()
+        if self.ring_loop is not None:
+            self.ring_loop.pause()  # nothing rings from now on, before the snooze task runs
+            until = dt_util.as_local(ring.snoozed_until).strftime("%H:%M")
+            self.hub.entry.async_create_task(
+                self.hass, self.ring_loop.async_snooze(until, ring.snoozes_left), "wakeup snooze"
+            )
         if not from_event:
             self.hass.bus.async_fire(EVENT_SNOOZE, {"person": self.person, EVENT_SOURCE: SOURCE_SELF})
         return True
@@ -934,9 +1065,9 @@ class PersonController:
 
     # ----- helpers for entities ------------------------------------------------------
 
-    def device_key(self, entity_id: str) -> str:
-        """Key part for a ring device or asleep sensor."""
-        return item_slug(entity_id)
+    def device_key(self, ref: str) -> str:
+        """Key part for a ring device (entity or device ID) or asleep sensor."""
+        return item_slug(ref)
 
     def ringing_attributes(self) -> dict[str, Any]:
         """Attributes of the ringing binary sensor (the script reads ring_id)."""

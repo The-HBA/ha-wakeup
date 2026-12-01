@@ -396,7 +396,11 @@ async def test_missing_ring_script_is_reported(hass, make_entry, script_calls, f
     assert len(events) == 1  # the event still fires, for the home's own automations
     from homeassistant.components import persistent_notification
 
-    assert "wakeup_missing_ringing_script" in persistent_notification._async_get_or_create_notifications(hass)
+    # Nothing could ring (#33): the notification names the device and why.
+    notes = persistent_notification._async_get_or_create_notifications(hass)
+    note = notes[f"wakeup_nothing_rang_{next(iter(entry.subentries))}"]
+    assert "script.does_not_exist does not exist" in note["message"]
+    assert hass.states.get(entity_id(hass, entry, "ringing")).state == "on"  # Stop still works
 
 
 async def test_prayer_alarms_with_offsets_and_jummah(hass, make_entry, script_calls, freezer) -> None:

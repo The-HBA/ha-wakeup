@@ -45,8 +45,10 @@ Manual installation: copy `custom_components/wakeup` into the `custom_components
 | Sounds | The sound names your phones and media players know, for example `a1.wav`. They form each person's sound pool. |
 | Home's prayer-times city | The Islamic Prayer Times entry of the home's city (optional). Wake actions run only for people whose city is this one. |
 | Home zone | The zone that counts as home (default `zone.home`). |
-| Ringing script | The script started at the alarm time (default `script.wake_up`). |
-| Wake-actions script | The script started at the lights time (default `script.wake_lights`). |
+| Default TTS engine | The `tts` entity used by ring devices of the way TTS that choose none (optional). |
+| Show Wake-up in the sidebar | A Wake-up page in the sidebar (on by default). |
+
+From version 0.2 each ring device has its own **way of alarming** (phone, media player, spoken text, siren, Alexa, or your own script), set in **Reconfigure > Ring devices**. A home that used the 0.1 ringing and wake-actions scripts keeps them: the update moves them onto each device and wake group, so nothing changes until you switch a device to another way. Going back to 0.1 needs a backup.
 
 **2. Add a person.** On the Wake-up entry, choose **Add person**:
 
@@ -55,7 +57,7 @@ Manual installation: copy `custom_components/wakeup` into the `custom_components
 | Person | The `person` entity, for example `person.alex`. |
 | Asleep sensors | Binary sensors that are on while the person sleeps, for example `binary_sensor.alex_focus`. |
 | Asleep when | `any` sensor is on, or `all` of them are on. |
-| Ring devices | Where the alarm rings: the person (their tracked phones), a mobile app notify entity or a media player. Empty means the person. |
+| Ring devices | Where the alarm rings: the person (their Companion app phones), a mobile app notify entity, a media player, a siren or a script. Empty means the person's phones. |
 | Alarm-active helper, snooze timer helper | Optional `input_boolean` and `timer` helpers, passed to the ringing script when set. |
 
 **3. Reconfigure.** The person sub-entry's **Reconfigure** menu changes the person's fields, the sounds, volume and repeat interval of each ring device, adds or edits wake groups (lights or areas to turn on with brightness, colour temperature and transition; entities to turn off; "only when" entities), adds a clock alarm (name, time, repeat, custom days, sound, on), and sets the name and custom weekdays of each clock alarm or deletes it.

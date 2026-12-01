@@ -8,7 +8,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
-    DEV_ENTITY,
     S_LIGHTS_LEAD,
     S_OFFSET_DHUHR,
     S_OFFSET_FAJR,
@@ -16,7 +15,7 @@ from .const import (
     S_SNOOZE_LIMIT,
     S_SNOOZE_MINUTES,
 )
-from .controller import PersonController, item_slug
+from .controller import PersonController, device_ref, item_slug
 from .entity import WakeupEntity, friendly
 from .hub import WakeupConfigEntry
 
@@ -39,7 +38,7 @@ async def async_setup_entry(
     """Add the numbers of every person."""
     for subentry_id, controller in entry.runtime_data.controllers.items():
         entities: list[NumberEntity] = [SettingNumber(controller, *row) for row in NUMBERS]
-        entities.extend(VolumeNumber(controller, d[DEV_ENTITY]) for d in controller.ring_devices)
+        entities.extend(VolumeNumber(controller, device_ref(d)) for d in controller.ring_devices)
         async_add_entities(entities, config_subentry_id=subentry_id)
     entry.runtime_data.platforms_done.add("number")
 

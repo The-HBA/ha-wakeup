@@ -7,6 +7,7 @@ from homeassistant.helpers.entity import Entity
 
 from .const import DOMAIN, NAME
 from .controller import PersonController
+from .targets import device_label
 
 
 class WakeupEntity(Entity):
@@ -50,7 +51,9 @@ class WakeupEntity(Entity):
 
 
 def friendly(controller: PersonController, entity_id: str) -> str:
-    """A readable name for another entity, used in entity names."""
+    """A readable name for another entity (or a phone's device ID), used in entity names."""
+    if "." not in entity_id:
+        return device_label(controller.hass, {"device_id": entity_id})
     state = controller.hass.states.get(entity_id)
     if state is not None and state.name:
         return state.name

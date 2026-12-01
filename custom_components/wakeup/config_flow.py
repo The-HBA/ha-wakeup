@@ -33,22 +33,31 @@ from .const import (
     CONF_ASLEEP_MODE,
     CONF_ASLEEP_SENSORS,
     CONF_HOME_ZONE,
+    CONF_PANEL,
     CONF_PERSON,
     CONF_PRAYER_ENTRY,
     CONF_RING_DEVICES,
-    CONF_RING_SCRIPT,
     CONF_RINGING_FLAG,
     CONF_SNOOZE_TIMER,
     CONF_SOUNDS,
+    CONF_TTS_ENGINE,
     CONF_WAKE_GROUPS,
-    CONF_WAKE_SCRIPT,
     DEFAULT_HOME_ZONE,
-    DEFAULT_RING_SCRIPT,
-    DEFAULT_WAKE_SCRIPT,
+    DEV_ALARM_MAX,
+    DEV_ALEXA_TYPE,
+    DEV_DEVICE_ID,
     DEV_ENTITY,
+    DEV_ID,
+    DEV_MESSAGE,
+    DEV_OPEN_VIEW,
     DEV_REPEAT,
+    DEV_SCRIPT,
     DEV_SOUNDS,
+    DEV_TONE,
+    DEV_TTS_ENGINE,
+    DEV_VIEW_PATH,
     DEV_VOLUME,
+    DEV_WAY,
     DOMAIN,
     GRP_BRIGHTNESS,
     GRP_ID,
@@ -57,8 +66,12 @@ from .const import (
     GRP_LIGHTS,
     GRP_NAME,
     GRP_ONLY_WHEN,
+    GRP_SCRIPT,
     GRP_TRANSITION,
     GRP_TURN_OFF,
+    GRP_WAY,
+    GRP_WAY_LIGHTS,
+    GRP_WAY_SCRIPT,
     NAME,
     PRAYER_DOMAIN,
     REPEAT_OPTIONS,
@@ -67,6 +80,8 @@ from .const import (
     SUBENTRY_PERSON,
     WEEKDAYS,
 )
+from .targets import default_way_for, device_label, target_domain
+from .ways import ALEXA_ANNOUNCE, ALEXA_TTS, OPEN_SOUND, OPEN_SOUND_VIEW, ways_for
 
 CHOICE = "choice"
 DELETE = "delete"
@@ -85,12 +100,10 @@ def _hub_schema(options: dict[str, Any]) -> vol.Schema:
             vol.Required(
                 CONF_HOME_ZONE, default=options.get(CONF_HOME_ZONE, DEFAULT_HOME_ZONE)
             ): selector.EntitySelector(selector.EntitySelectorConfig(domain="zone")),
-            vol.Required(
-                CONF_RING_SCRIPT, default=options.get(CONF_RING_SCRIPT, DEFAULT_RING_SCRIPT)
-            ): selector.EntitySelector(selector.EntitySelectorConfig(domain="script")),
-            vol.Required(
-                CONF_WAKE_SCRIPT, default=options.get(CONF_WAKE_SCRIPT, DEFAULT_WAKE_SCRIPT)
-            ): selector.EntitySelector(selector.EntitySelectorConfig(domain="script")),
+            vol.Optional(
+                CONF_TTS_ENGINE, description={"suggested_value": options.get(CONF_TTS_ENGINE)}
+            ): selector.EntitySelector(selector.EntitySelectorConfig(domain="tts")),
+            vol.Required(CONF_PANEL, default=options.get(CONF_PANEL, True)): selector.BooleanSelector(),
         }
     )
 
@@ -101,18 +114,19 @@ def _clean_hub(user_input: dict[str, Any]) -> dict[str, Any]:
         CONF_SOUNDS: list(dict.fromkeys(sounds)),
         CONF_PRAYER_ENTRY: user_input.get(CONF_PRAYER_ENTRY) or None,
         CONF_HOME_ZONE: user_input[CONF_HOME_ZONE],
-        CONF_RING_SCRIPT: user_input[CONF_RING_SCRIPT],
-        CONF_WAKE_SCRIPT: user_input[CONF_WAKE_SCRIPT],
+        CONF_TTS_ENGINE: user_input.get(CONF_TTS_ENGINE) or None,
+        CONF_PANEL: bool(user_input.get(CONF_PANEL, True)),
     }
 
 
 class WakeupConfigFlow(ConfigFlow, domain=DOMAIN):
     """The home's Wake-up entry."""
 
-    VERSION = 1
+    VERSION = 2
+    MINOR_VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Choose the sounds, the home's city and zone, and the scripts."""
+        """Choose the sounds, the home's city and zone, the TTS engine and the panel."""
         if user_input is not None:
             return self.async_create_entry(title=NAME, data={}, options=_clean_hub(user_input))
         return self.async_show_form(step_id="user", data_schema=_hub_schema({}))
@@ -150,7 +164,7 @@ def _person_schema(data: dict[str, Any], *, with_person: bool) -> vol.Schema:
         fields[vol.Required(CONF_PERSON)] = selector.EntitySelector(
             selector.EntitySelectorConfig(domain="person")
         )
-    devices = [d[DEV_ENTITY] for d in data.get(CONF_RING_DEVICES) or []]
+    devices = [d[DEV_ENTITY] for d in data.get(CONF_RING_DEVICES) or [] if d.get(DEV_ENTITY)]
     fields.update(
         {
             vol.Optional(CONF_ASLEEP_SENSORS, default=list(data.get(CONF_ASLEEP_SENSORS) or [])): selector.EntitySelector(
@@ -168,6 +182,8 @@ def _person_schema(data: dict[str, Any], *, with_person: bool) -> vol.Schema:
                         selector.EntityFilterSelectorConfig(domain="person"),
                         selector.EntityFilterSelectorConfig(domain="notify", integration="mobile_app"),
                         selector.EntityFilterSelectorConfig(domain="media_player"),
+                        selector.EntityFilterSelectorConfig(domain="siren"),
+                        selector.EntityFilterSelectorConfig(domain="script"),
                     ],
                 )
             ),
@@ -184,10 +200,92 @@ def _person_schema(data: dict[str, Any], *, with_person: bool) -> vol.Schema:
     return vol.Schema(fields)
 
 
-def _merge_devices(old: list[dict[str, Any]], chosen: list[str]) -> list[dict[str, Any]]:
-    """Keep each device's sound settings when the list of devices changes."""
-    by_entity = {d[DEV_ENTITY]: d for d in old}
-    return [dict(by_entity.get(e, {DEV_ENTITY: e})) for e in dict.fromkeys(chosen) if e]
+def _merge_devices(hass: Any, old: list[dict[str, Any]], chosen: list[str]) -> list[dict[str, Any]]:
+    """Keep each device's settings when the list changes; phones picked by device (the view) stay."""
+    by_entity = {d[DEV_ENTITY]: d for d in old if d.get(DEV_ENTITY)}
+    merged = []
+    for entity in dict.fromkeys(chosen):
+        if not entity:
+            continue
+        device = dict(by_entity.get(entity) or {DEV_ID: uuid.uuid4().hex[:8], DEV_ENTITY: entity})
+        device.setdefault(DEV_ID, uuid.uuid4().hex[:8])
+        if not device.get(DEV_WAY):
+            device[DEV_WAY] = default_way_for(hass, device)
+        merged.append(device)
+    merged.extend(dict(d) for d in old if not d.get(DEV_ENTITY) and d.get(DEV_DEVICE_ID))
+    return merged
+
+
+def _way_fields(device: dict[str, Any]) -> dict[Any, Any]:
+    """The way of alarming and its options, only those that apply to the device's target."""
+    domain = target_domain(device)
+    way = device.get(DEV_WAY)
+
+    def suggested(key: str) -> dict[str, Any]:
+        value = device.get(key)
+        return {"suggested_value": value} if value not in (None, "") else {}
+
+    fields: dict[Any, Any] = {}
+    choices = ways_for(domain)
+    if len(choices) > 1:
+        fields[vol.Required(DEV_WAY, default=way if way in choices else choices[0])] = selector.SelectSelector(
+            selector.SelectSelectorConfig(options=choices, translation_key="way")
+        )
+    if domain != "script":
+        # A default, not a suggestion: a page saved without touching it keeps the script way working.
+        script_key = (
+            vol.Optional(DEV_SCRIPT, default=device[DEV_SCRIPT]) if device.get(DEV_SCRIPT) else vol.Optional(DEV_SCRIPT)
+        )
+        fields[script_key] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="script")
+        )
+    if domain in ("person", "notify", "device"):
+        fields[vol.Required(DEV_OPEN_VIEW, default=device.get(DEV_OPEN_VIEW) or OPEN_SOUND_VIEW)] = (
+            selector.SelectSelector(
+                selector.SelectSelectorConfig(options=[OPEN_SOUND_VIEW, OPEN_SOUND], translation_key="open_view")
+            )
+        )
+        fields[vol.Optional(DEV_VIEW_PATH, description=suggested(DEV_VIEW_PATH))] = selector.TextSelector()
+        fields[vol.Required(DEV_ALARM_MAX, default=device.get(DEV_ALARM_MAX, True) is not False)] = (
+            selector.BooleanSelector()
+        )
+    if domain == "media_player":
+        fields[vol.Optional(DEV_TTS_ENGINE, description=suggested(DEV_TTS_ENGINE))] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="tts")
+        )
+        fields[vol.Optional(DEV_MESSAGE, description=suggested(DEV_MESSAGE))] = selector.TextSelector()
+        fields[vol.Required(DEV_ALEXA_TYPE, default=device.get(DEV_ALEXA_TYPE) or ALEXA_ANNOUNCE)] = (
+            selector.SelectSelector(
+                selector.SelectSelectorConfig(options=[ALEXA_ANNOUNCE, ALEXA_TTS], translation_key="alexa_type")
+            )
+        )
+    if domain == "siren":
+        fields[vol.Optional(DEV_TONE, description=suggested(DEV_TONE))] = selector.TextSelector()
+    return fields
+
+
+def _apply_way_fields(device: dict[str, Any], user_input: dict[str, Any]) -> None:
+    """Store the way fields the page showed; empty optional fields are removed."""
+    domain = target_domain(device)
+    choices = ways_for(domain)
+    device[DEV_WAY] = user_input.get(DEV_WAY) if user_input.get(DEV_WAY) in choices else choices[0]
+    if domain == "script":
+        device[DEV_SCRIPT] = device[DEV_ENTITY]
+    keys = {
+        "person": (DEV_SCRIPT, DEV_OPEN_VIEW, DEV_VIEW_PATH, DEV_ALARM_MAX),
+        "notify": (DEV_SCRIPT, DEV_OPEN_VIEW, DEV_VIEW_PATH, DEV_ALARM_MAX),
+        "device": (DEV_SCRIPT, DEV_OPEN_VIEW, DEV_VIEW_PATH, DEV_ALARM_MAX),
+        "media_player": (DEV_SCRIPT, DEV_TTS_ENGINE, DEV_MESSAGE, DEV_ALEXA_TYPE),
+        "siren": (DEV_SCRIPT, DEV_TONE),
+    }.get(domain, ())
+    for key in keys:
+        value = user_input.get(key)
+        if isinstance(value, str):
+            value = value.strip()
+        if value in (None, ""):
+            device.pop(key, None)
+        else:
+            device[key] = value
 
 
 def _group_schema(group: dict[str, Any], *, with_delete: bool) -> vol.Schema:
@@ -196,6 +294,12 @@ def _group_schema(group: dict[str, Any], *, with_delete: bool) -> vol.Schema:
 
     fields: dict[Any, Any] = {
         vol.Required(GRP_NAME, default=group.get(GRP_NAME, "")): selector.TextSelector(),
+        vol.Required(GRP_WAY, default=group.get(GRP_WAY) or GRP_WAY_LIGHTS): selector.SelectSelector(
+            selector.SelectSelectorConfig(options=[GRP_WAY_LIGHTS, GRP_WAY_SCRIPT], translation_key="group_way")
+        ),
+        vol.Optional(GRP_SCRIPT, description=suggested(GRP_SCRIPT)): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="script")
+        ),
         vol.Optional(GRP_LIGHTS, description=suggested(GRP_LIGHTS)): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="light", multiple=True)
         ),
@@ -223,10 +327,17 @@ def _group_schema(group: dict[str, Any], *, with_delete: bool) -> vol.Schema:
     return vol.Schema(fields)
 
 
-def _clean_group(group_id: str, user_input: dict[str, Any]) -> dict[str, Any]:
+def _clean_group(group_id: str, user_input: dict[str, Any], old: dict[str, Any] | None = None) -> dict[str, Any]:
     kelvin = user_input.get(GRP_KELVIN)
+    script = user_input.get(GRP_SCRIPT) or None
+    way = user_input.get(GRP_WAY) or GRP_WAY_LIGHTS
+    if way == GRP_WAY_SCRIPT and not script:
+        way = GRP_WAY_LIGHTS  # a script way needs a script
     return {
+        **(old or {"fade": False}),  # fade fields (P2.S6) stay as they are
         GRP_ID: group_id,
+        GRP_WAY: way,
+        GRP_SCRIPT: script,
         GRP_NAME: (user_input.get(GRP_NAME) or "").strip() or "Wake group",
         GRP_LIGHTS: list(user_input.get(GRP_LIGHTS) or []),
         GRP_LIGHT_AREAS: list(user_input.get(GRP_LIGHT_AREAS) or []),
@@ -291,7 +402,7 @@ class PersonSubentryFlow(ConfigSubentryFlow):
         data[CONF_ASLEEP_SENSORS] = list(user_input.get(CONF_ASLEEP_SENSORS) or [])
         data[CONF_ASLEEP_MODE] = user_input.get(CONF_ASLEEP_MODE, ASLEEP_ANY)
         data[CONF_RING_DEVICES] = _merge_devices(
-            old.get(CONF_RING_DEVICES) or [], list(user_input.get(CONF_RING_DEVICES) or [])
+            self.hass, old.get(CONF_RING_DEVICES) or [], list(user_input.get(CONF_RING_DEVICES) or [])
         )
         data[CONF_RINGING_FLAG] = user_input.get(CONF_RINGING_FLAG) or None
         data[CONF_SNOOZE_TIMER] = user_input.get(CONF_SNOOZE_TIMER) or None
@@ -334,25 +445,32 @@ class PersonSubentryFlow(ConfigSubentryFlow):
 
     async def async_step_devices(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """Each ring device's own sounds, volume and repeat, one device per page."""
-        devices = self._data.get(CONF_RING_DEVICES) or [{DEV_ENTITY: self._data[CONF_PERSON]}]
+        devices = self._data.get(CONF_RING_DEVICES) or _merge_devices(self.hass, [], [self._data[CONF_PERSON]])
         self._data[CONF_RING_DEVICES] = devices
-        if user_input is not None:
+        errors: dict[str, str] = {}
+        if user_input is not None and (
+            user_input.get(DEV_WAY) == "script"
+            and target_domain(devices[self._device_index]) != "script"
+            and not user_input.get(DEV_SCRIPT)
+        ):
+            errors[DEV_SCRIPT] = "script_needed"
+        elif user_input is not None:
             device = devices[self._device_index]
             device[DEV_SOUNDS] = [s for s in user_input.get(DEV_SOUNDS) or [] if s]
             volume = user_input.get(DEV_VOLUME)
             volume = float(volume) if volume not in (None, "") else None
             if volume != device.get(DEV_VOLUME):
                 # The newest change wins: the dashboard's volume is dropped when this saves.
-                self._volume_changed.add(device[DEV_ENTITY])
+                self._volume_changed.add(device.get(DEV_ENTITY) or device.get(DEV_DEVICE_ID))
             device[DEV_VOLUME] = volume
             repeat = user_input.get(DEV_REPEAT)
             device[DEV_REPEAT] = int(repeat) if repeat else None
+            _apply_way_fields(device, user_input)
             self._device_index += 1
             if self._device_index >= len(devices):
                 return self._save()
         device = devices[self._device_index]
-        state = self.hass.states.get(device[DEV_ENTITY])
-        name = state.name if state and state.name else device[DEV_ENTITY]
+        name = device_label(self.hass, device)
         schema = vol.Schema(
             {
                 vol.Optional(DEV_SOUNDS, default=list(device.get(DEV_SOUNDS) or [])): selector.SelectSelector(
@@ -368,11 +486,13 @@ class PersonSubentryFlow(ConfigSubentryFlow):
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=10, max=900, step=5, unit_of_measurement="s", mode=selector.NumberSelectorMode.BOX)
                 ),
+                **_way_fields(device),
             }
         )
         return self.async_show_form(
             step_id="devices",
             data_schema=schema,
+            errors=errors,
             description_placeholders={
                 "device": name,
                 "number": str(self._device_index + 1),
@@ -460,7 +580,7 @@ class PersonSubentryFlow(ConfigSubentryFlow):
                 groups = [g for g in groups if g[GRP_ID] != self._edit_id]
             else:
                 groups = [
-                    _clean_group(g[GRP_ID], user_input) if g[GRP_ID] == self._edit_id else g
+                    _clean_group(g[GRP_ID], user_input, g) if g[GRP_ID] == self._edit_id else g
                     for g in groups
                 ]
             self._data[CONF_WAKE_GROUPS] = groups

@@ -33,17 +33,16 @@ from .const import (
     CONF_PERSON,
     CONF_PRAYER_ENTRY,
     CONF_RING_DEVICES,
-    CONF_RING_SCRIPT,
     CONF_RINGING_FLAG,
     CONF_SNOOZE_TIMER,
     CONF_SOUNDS,
+    CONF_TTS_ENGINE,
     CONF_WAKE_GROUPS,
-    CONF_WAKE_SCRIPT,
     DEFAULT_HOME_ZONE,
-    DEFAULT_RING_SCRIPT,
-    DEFAULT_WAKE_SCRIPT,
     DELETED_KEEP,
     DEV_ENTITY,
+    DEV_SCRIPT,
+    DEV_TTS_ENGINE,
     DOMAIN,
     EVENT_PHONE_ACTION,
     EVENT_SNOOZE,
@@ -51,6 +50,7 @@ from .const import (
     EVENT_STOP,
     GRP_LIGHTS,
     GRP_ONLY_WHEN,
+    GRP_SCRIPT,
     GRP_TURN_OFF,
     PRAYER_DOMAIN,
     PRAYER_SENSOR_KEYS,
@@ -101,14 +101,9 @@ class WakeupHub:
         return self.entry.options.get(CONF_HOME_ZONE) or DEFAULT_HOME_ZONE
 
     @property
-    def ring_script(self) -> str:
-        """The ringing script."""
-        return self.entry.options.get(CONF_RING_SCRIPT) or DEFAULT_RING_SCRIPT
-
-    @property
-    def wake_script(self) -> str:
-        """The wake-actions script."""
-        return self.entry.options.get(CONF_WAKE_SCRIPT) or DEFAULT_WAKE_SCRIPT
+    def tts_engine(self) -> str | None:
+        """The default TTS engine for devices of the way tts."""
+        return self.entry.options.get(CONF_TTS_ENGINE) or None
 
     # ----- prayer times ------------------------------------------------------
 
@@ -209,13 +204,26 @@ class WakeupHub:
             controller.async_start()
         self._track_prayer_sensors()
 
+        async def _one(sid: str, controller: PersonController) -> None:
+            # Each step on its own: a failure must not cost this person's or anyone's alarms.
+            for step in (
+                controller.async_resume_ring,
+                controller.async_reschedule,
+                lambda: controller.async_catch_up(self._previous_planned.get(sid, {})),
+            ):
+                try:
+                    result = step()
+                    if result is not None:
+                        await result
+                except Exception:
+                    _LOGGER.exception("%s: start-up step failed", controller.name)
+
         async def _catch_up(_event: Event | None = None) -> None:
             # Prayer sensors may only now have states.
             self._track_prayer_sensors()
+            # One task per person: one person's slow device must not delay another's alarm.
             for sid, controller in self.controllers.items():
-                await controller.async_resume_ring()
-                controller.async_reschedule()
-                await controller.async_catch_up(self._previous_planned.get(sid, {}))
+                self.entry.async_create_task(self.hass, _one(sid, controller), f"wakeup start {sid}")
 
         if self.hass.is_running:
             self.entry.async_create_background_task(self.hass, _catch_up(), "wakeup catch-up")
@@ -248,9 +256,17 @@ class WakeupHub:
         action = event.data.get("action")
         if action not in (ACTION_STOP, ACTION_SNOOZE):
             return
+        # iOS sends action_data back; Android sends the data fields, such as the tag (#31).
         action_data = event.data.get("action_data")
         person = action_data.get("person") if isinstance(action_data, dict) else None
-        for controller in self._controllers_for(person):
+        if person:
+            controllers = self._controllers_for(person)
+        else:
+            tag = event.data.get("tag")
+            controllers = [
+                c for c in self.controllers.values() if isinstance(tag, str) and tag == f"wakeup-{c.subentry_id}"
+            ]
+        for controller in controllers:
             if action == ACTION_STOP:
                 controller.async_stop(from_event=True)
             else:
@@ -360,12 +376,17 @@ class WakeupHub:
                 CONF_PERSON: swap(sub.get(CONF_PERSON)),
                 CONF_ASLEEP_SENSORS: swap_list(sub.get(CONF_ASLEEP_SENSORS)),
                 CONF_RING_DEVICES: [
-                    {**d, DEV_ENTITY: swap(d.get(DEV_ENTITY))} for d in sub.get(CONF_RING_DEVICES) or []
+                    {**d, **{k: swap(d[k]) for k in (DEV_ENTITY, DEV_SCRIPT, DEV_TTS_ENGINE) if k in d}}
+                    for d in sub.get(CONF_RING_DEVICES) or []
                 ],
                 CONF_RINGING_FLAG: swap(sub.get(CONF_RINGING_FLAG)),
                 CONF_SNOOZE_TIMER: swap(sub.get(CONF_SNOOZE_TIMER)),
                 CONF_WAKE_GROUPS: [
-                    {**g, **{k: swap_list(g.get(k)) for k in (GRP_LIGHTS, GRP_TURN_OFF, GRP_ONLY_WHEN)}}
+                    {
+                        **g,
+                        **{k: swap_list(g.get(k)) for k in (GRP_LIGHTS, GRP_TURN_OFF, GRP_ONLY_WHEN)},
+                        **({GRP_SCRIPT: swap(g[GRP_SCRIPT])} if GRP_SCRIPT in g else {}),
+                    }
                     for g in sub.get(CONF_WAKE_GROUPS) or []
                 ],
             }
@@ -385,9 +406,10 @@ class WakeupHub:
                 unique_id=changed[CONF_PERSON] if sub.get(CONF_PERSON) == old else subentry.unique_id,
             )
         options = dict(self.entry.options)
-        if old in (options.get(CONF_RING_SCRIPT), options.get(CONF_WAKE_SCRIPT), options.get(CONF_HOME_ZONE)):
-            for key in (CONF_RING_SCRIPT, CONF_WAKE_SCRIPT, CONF_HOME_ZONE):
-                options[key] = swap(options.get(key))
+        if old in (options.get(CONF_TTS_ENGINE), options.get(CONF_HOME_ZONE)):
+            for key in (CONF_TTS_ENGINE, CONF_HOME_ZONE):
+                if key in options:
+                    options[key] = swap(options[key])
             self.hass.config_entries.async_update_entry(self.entry, options=options)
 
     @property

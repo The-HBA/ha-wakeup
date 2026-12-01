@@ -12,7 +12,6 @@ from .const import (
     A_REPEAT,
     A_SOUND,
     ALARM_ID,
-    DEV_ENTITY,
     DURATION_OPTIONS,
     REPEAT_OPTIONS,
     S_CITY,
@@ -20,7 +19,7 @@ from .const import (
     S_RING_SOUND,
     SOUND_RANDOM,
 )
-from .controller import PersonController, item_slug
+from .controller import PersonController, device_ref, item_slug
 from .entity import WakeupEntity, friendly
 from .hub import WakeupConfigEntry
 
@@ -33,7 +32,7 @@ async def async_setup_entry(
     """Add the selects of every person and clock alarm."""
     for subentry_id, c in entry.runtime_data.controllers.items():
         entities: list[SelectEntity] = [CitySelect(c, "city"), DurationSelect(c, "ring_duration")]
-        entities.extend(DeviceSoundSelect(c, d[DEV_ENTITY]) for d in c.ring_devices)
+        entities.extend(DeviceSoundSelect(c, device_ref(d)) for d in c.ring_devices)
         for alarm in c.alarms:
             entities.append(AlarmRepeatSelect(c, alarm))
             entities.append(AlarmSoundSelect(c, alarm))

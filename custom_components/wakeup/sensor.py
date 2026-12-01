@@ -41,6 +41,7 @@ async def async_setup_entry(
                 SnoozesLeftSensor(controller, "snoozes_left"),
                 SnoozedUntilSensor(controller, "snoozed_until"),
                 DeletedAlarmsSensor(controller, "deleted_alarms"),
+                RingTargetsSensor(controller, "ring_targets"),
             ],
             config_subentry_id=subentry_id,
         )
@@ -130,4 +131,26 @@ class DeletedAlarmsSensor(WakeupEntity, SensorEntity):
         """Their names, newest last."""
         return {
             "alarms": [d.get("alarm", {}).get(ALARM_NAME) for d in self.controller.setting(S_DELETED) or []]
+        }
+
+
+class RingTargetsSensor(WakeupEntity, SensorEntity):
+    """How many ring devices rang in the current ring; per device its way and last result (#33)."""
+
+    _attr_icon = "mdi:bell-ring-outline"
+
+    @property
+    def native_value(self) -> int:
+        """Devices that rang at least once in the current ring (0 when idle)."""
+        ring = self.controller.ring
+        return ring.targets_ok if ring else 0
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Per ring device of the current or last ring: way and result ("ok" or the error)."""
+        return {
+            "devices": {
+                r["label"]: {"way": r["way"], "result": r["result"]}
+                for r in self.controller.ring_results.values()
+            }
         }

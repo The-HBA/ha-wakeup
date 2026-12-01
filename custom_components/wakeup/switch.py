@@ -11,7 +11,6 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .const import (
     A_ENABLED,
     ALARM_ID,
-    DEV_ENTITY,
     GRP_ID,
     GRP_NAME,
     S_CLOCK_ON,
@@ -25,7 +24,7 @@ from .const import (
     S_USE_SENSOR,
     S_WAKE_ON,
 )
-from .controller import PersonController, item_slug
+from .controller import PersonController, device_ref, item_slug
 from .entity import WakeupEntity, friendly
 from .hub import WakeupConfigEntry
 
@@ -53,11 +52,11 @@ async def async_setup_entry(
         entities.extend(
             MapSwitch(
                 c,
-                f"ring_{item_slug(d[DEV_ENTITY])}",
+                f"ring_{item_slug(device_ref(d))}",
                 S_RING_ON,
-                d[DEV_ENTITY],
+                device_ref(d),
                 "ring_device",
-                {"device": friendly(c, d[DEV_ENTITY])},
+                {"device": friendly(c, device_ref(d))},
             )
             for d in c.ring_devices
         )
