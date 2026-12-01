@@ -58,9 +58,9 @@ Manual installation: copy `custom_components/wakeup` into the `custom_components
 | Ring devices | Where the alarm rings: the person (their tracked phones), a mobile app notify entity or a media player. Empty means the person. |
 | Alarm-active helper, snooze timer helper | Optional `input_boolean` and `timer` helpers, passed to the ringing script when set. |
 
-**3. Reconfigure.** The person sub-entry's **Reconfigure** menu changes the person's fields, the sounds, volume and repeat interval of each ring device, adds or edits wake groups (lights or areas to turn on with brightness, colour temperature and transition; entities to turn off; "only when" entities), and sets the name and custom weekdays of each clock alarm.
+**3. Reconfigure.** The person sub-entry's **Reconfigure** menu changes the person's fields, the sounds, volume and repeat interval of each ring device, adds or edits wake groups (lights or areas to turn on with brightness, colour temperature and transition; entities to turn off; "only when" entities), adds a clock alarm (name, time, repeat, custom days, sound, on), and sets the name and custom weekdays of each clock alarm or deletes it.
 
-**4. Daily use.** Everything else (alarm times, repeat, prayer offsets, ring duration, snooze, which sensors, devices, sounds and wake groups are used) is an entity on the person's device, so the native dashboard cards can show and change it. **New alarm** adds a clock alarm; each alarm's **Delete** button removes it.
+**4. Daily use.** Everything else (alarm times, repeat, prayer offsets, ring duration, snooze, which sensors, devices, sounds and wake groups are used) is an entity on the person's device, so the native dashboard cards can show and change it. **New alarm** adds a clock alarm; each alarm's **Delete** button removes it, and **Restore deleted alarm** brings back the newest deleted one (up to 10 are kept) with its entity IDs and values. Entity ID renames of the person, sensors, devices, helpers and scripts are followed.
 
 ### Asleep and the safety rule
 
@@ -87,16 +87,18 @@ Each person gets a device named "<person> wake-up". Entity IDs follow the device
 | sensor | Alarm state | `idle`, `ringing` or `snoozed`. |
 | sensor | Next alarm, Next Fajr alarm, Next Dhuhr alarm | Timestamps. Attributes `alarm`, `kind`, `estimated`. |
 | sensor | Snoozes left, Snoozed until | Snooze counter and snooze end (timestamp). |
-| button | Stop, Snooze, Test, New alarm | Stop or snooze the current alarm, ring a one-minute test, add a clock alarm. |
+| button | Stop, Snooze, Test, New alarm, Restore deleted alarm | Stop or snooze the current alarm, ring a one-minute test, add a clock alarm, bring back the newest deleted one. |
+| sensor | Deleted alarms | How many deleted clock alarms can be restored. Attribute `alarms` (names, newest last). |
 | number | Before Fajr, Before Dhuhr, Before Jummah | Prayer offsets in minutes. |
 | number | Lights lead | Minutes before the alarm that the wake actions run (0: at the alarm time). If the alarm is planned inside this window, they run at once, still only once per alarm. |
 | number | Snooze minutes, Snooze limit | Default 5 minutes, at most 3 snoozes. |
 | select | City | One option per Islamic Prayer Times entry. |
 | select | Ring duration | 5 to 60 minutes in 5-minute steps, or Indefinite. Default 30. |
 | switch | Fajr, Dhuhr, Jummah | Prayer alarms on or off. |
+| switch | Clock alarms, Prayer alarms | Master switches (default on): off plans no alarm of that kind; the single switches keep their state. |
 | switch | Ring when asleep is unknown | On (default): with no readable asleep sensor the person counts as asleep. Off: no ring then. |
 | switch | One per asleep sensor | Use this sensor. |
-| switch, select | One switch and one sound select per ring device | Ring this device; its sound (`random` from its pool, or one sound). |
+| switch, select, number | One switch, one sound select and one volume per ring device | Ring this device; its sound (`random` from its pool, or one sound); its volume in percent (a later different volume saved in Reconfigure replaces it). |
 | switch | One per wake group | Run this group's wake actions. |
 | switch | One per sound | The sound is in the person's pool. |
 
@@ -108,7 +110,7 @@ Per clock alarm:
 | time | Time | The alarm time. |
 | select | Repeat | `every_day`, `sun_thu`, `fri_sat`, `mon_fri`, `sat_sun`, `once`, `custom` (weekdays set in Reconfigure). |
 | select | Sound | `random` from the person's pool, or one sound. |
-| button | Delete | Removes the alarm. |
+| button | Delete | Removes the alarm (Restore deleted alarm brings it back). |
 
 ## The ringing script contract
 

@@ -1,4 +1,4 @@
-"""Buttons: stop, snooze, test, new alarm, delete alarm."""
+"""Buttons: stop, snooze, test, new alarm, restore a deleted alarm, delete alarm."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ async def async_setup_entry(
             SnoozeButton(controller, "snooze"),
             TestButton(controller, "test"),
             NewAlarmButton(controller, "new_alarm"),
+            RestoreAlarmButton(controller, "restore_alarm"),
         ]
         entities.extend(DeleteAlarmButton(controller, alarm) for alarm in controller.alarms)
         async_add_entities(entities, config_subentry_id=subentry_id)
@@ -64,6 +65,14 @@ class NewAlarmButton(WakeupEntity, ButtonEntity):
         self.controller.hub.async_add_alarm(self.controller.subentry_id)
 
 
+class RestoreAlarmButton(WakeupEntity, ButtonEntity):
+    """Bring back the newest deleted clock alarm, with its entity IDs and values."""
+
+    async def async_press(self) -> None:
+        """Restore it; the entry reloads with its entities."""
+        self.controller.hub.async_restore_alarm(self.controller.subentry_id)
+
+
 class DeleteAlarmButton(WakeupEntity, ButtonEntity):
     """Delete one clock alarm."""
 
@@ -78,5 +87,5 @@ class DeleteAlarmButton(WakeupEntity, ButtonEntity):
         )
 
     async def async_press(self) -> None:
-        """Delete it; the entry reloads without its entities."""
+        """Delete it (Restore brings it back); the entry reloads without its entities."""
         self.controller.hub.async_delete_alarm(self.controller.subentry_id, self._alarm_id)

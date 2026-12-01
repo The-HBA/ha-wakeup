@@ -8,7 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
-from .const import ALARM_DEFAULTS, DOMAIN, PERSON_DEFAULTS, S_ALARMS
+from .const import ALARM_DEFAULTS, DOMAIN, PERSON_DEFAULTS, S_ALARMS, S_DELETED
 
 STORAGE_VERSION = 1
 SAVE_DELAY = 1
@@ -38,9 +38,10 @@ class SettingsStore:
         values = people.setdefault(subentry_id, {})
         for key, default in PERSON_DEFAULTS.items():
             values.setdefault(key, copy.deepcopy(default))
-        for key in ("use_sensor", "ring_on", "ring_sound", "wake_on", "sound_on"):
+        for key in ("use_sensor", "ring_on", "ring_sound", "wake_on", "sound_on", "volume"):
             values.setdefault(key, {})
         values.setdefault(S_ALARMS, {})
+        values.setdefault(S_DELETED, [])
         values.setdefault("planned", {})
         values.setdefault("last_fired", {})
         return values
@@ -52,6 +53,11 @@ class SettingsStore:
         for key, default in ALARM_DEFAULTS.items():
             values.setdefault(key, default)
         return values
+
+    def alarm_values(self, subentry_id: str, alarm_id: str) -> dict[str, Any]:
+        """One clock alarm's values with defaults, without creating an entry for it."""
+        stored = self.person(subentry_id)[S_ALARMS].get(alarm_id) or {}
+        return {**ALARM_DEFAULTS, **stored}
 
     @callback
     def prune(self, keep: set[str]) -> None:

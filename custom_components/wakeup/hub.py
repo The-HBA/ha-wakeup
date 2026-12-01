@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_state_change_event
@@ -27,21 +28,34 @@ from .const import (
     ALARM_ID,
     ALARM_NAME,
     CONF_ALARMS,
+    CONF_ASLEEP_SENSORS,
     CONF_HOME_ZONE,
+    CONF_PERSON,
     CONF_PRAYER_ENTRY,
+    CONF_RING_DEVICES,
     CONF_RING_SCRIPT,
+    CONF_RINGING_FLAG,
+    CONF_SNOOZE_TIMER,
     CONF_SOUNDS,
+    CONF_WAKE_GROUPS,
     CONF_WAKE_SCRIPT,
     DEFAULT_HOME_ZONE,
     DEFAULT_RING_SCRIPT,
     DEFAULT_WAKE_SCRIPT,
+    DELETED_KEEP,
+    DEV_ENTITY,
+    DOMAIN,
     EVENT_PHONE_ACTION,
     EVENT_SNOOZE,
     EVENT_SOURCE,
     EVENT_STOP,
+    GRP_LIGHTS,
+    GRP_ONLY_WHEN,
+    GRP_TURN_OFF,
     PRAYER_DOMAIN,
     PRAYER_SENSOR_KEYS,
     S_ALARMS,
+    S_DELETED,
     S_PLANNED,
     SOURCE_SELF,
     SUBENTRY_PERSON,
@@ -158,15 +172,18 @@ class WakeupHub:
         previous: dict[str, dict[str, str]] = {}
         for sid, subentry in persons.items():
             previous[sid] = dict(self.store.person(sid).get(S_PLANNED) or {})
-            # Drop dashboard values of deleted clock alarms.
+            # Clock alarms deleted another way (Reconfigure): keep them for Restore.
             alarm_ids = {a[ALARM_ID] for a in subentry.data.get(CONF_ALARMS) or []}
             alarms = self.store.person(sid)[S_ALARMS]
             for alarm_id in list(alarms):
                 if alarm_id not in alarm_ids:
-                    alarms.pop(alarm_id)
+                    self.trash_alarm(sid, {ALARM_ID: alarm_id, ALARM_NAME: "Alarm", ALARM_DAYS: []})
             self.controllers[sid] = PersonController(self.hass, self, subentry)
         self._previous_planned = previous
 
+        self._unsubs.append(
+            self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._entity_renamed)
+        )
         self._unsubs.append(self.hass.bus.async_listen(EVENT_PHONE_ACTION, self._phone_action))
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STOP, self._stop_event))
         self._unsubs.append(self.hass.bus.async_listen(EVENT_SNOOZE, self._snooze_event))
@@ -274,15 +291,104 @@ class WakeupHub:
         return alarm_id
 
     @callback
+    def trash_alarm(self, subentry_id: str, alarm: dict[str, Any]) -> None:
+        """Move a clock alarm and its dashboard values to the person's deleted list."""
+        person = self.store.person(subentry_id)
+        values = person[S_ALARMS].pop(alarm[ALARM_ID], None)
+        deleted = person[S_DELETED]
+        deleted.append({"alarm": dict(alarm), "values": dict(values or {})})
+        del deleted[:-DELETED_KEEP]
+        self.store.async_save()
+
+    @callback
     def async_delete_alarm(self, subentry_id: str, alarm_id: str) -> None:
-        """Remove a clock alarm; the entry reloads."""
+        """Remove a clock alarm, keeping it for Restore; the entry reloads."""
         subentry = self.entry.subentries[subentry_id]
-        alarms = [dict(a) for a in subentry.data.get(CONF_ALARMS) or [] if a[ALARM_ID] != alarm_id]
-        self.store.person(subentry_id)[S_ALARMS].pop(alarm_id, None)
+        old = [dict(a) for a in subentry.data.get(CONF_ALARMS) or []]
+        alarm = next((a for a in old if a[ALARM_ID] == alarm_id), None)
+        if alarm is None:
+            return
+        self.trash_alarm(subentry_id, alarm)
+        self.hass.config_entries.async_update_subentry(
+            self.entry,
+            subentry,
+            data={**subentry.data, CONF_ALARMS: [a for a in old if a[ALARM_ID] != alarm_id]},
+        )
+
+    @callback
+    def async_restore_alarm(self, subentry_id: str) -> str:
+        """Bring back the newest deleted clock alarm with its ID and values; the entry reloads."""
+        person = self.store.person(subentry_id)
+        if not person[S_DELETED]:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="nothing_to_restore")
+        item = person[S_DELETED].pop()
+        subentry = self.entry.subentries[subentry_id]
+        alarms = [dict(a) for a in subentry.data.get(CONF_ALARMS) or []]
+        alarm = dict(item["alarm"])
+        if any(a[ALARM_ID] == alarm[ALARM_ID] for a in alarms):
+            alarm[ALARM_ID] = uuid.uuid4().hex[:8]
+        person[S_ALARMS][alarm[ALARM_ID]] = dict(item.get("values") or {})
+        self.store.alarm(subentry_id, alarm[ALARM_ID])  # fill missing defaults
         self.store.async_save()
         self.hass.config_entries.async_update_subentry(
-            self.entry, subentry, data={**subentry.data, CONF_ALARMS: alarms}
+            self.entry, subentry, data={**subentry.data, CONF_ALARMS: [*alarms, alarm]}
         )
+        return alarm[ALARM_ID]
+
+    # ----- entity ID renames ------------------------------------------------------
+
+    @callback
+    def _entity_renamed(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        """Follow an entity ID change in the person subentries and the dashboard values."""
+        data = event.data
+        if data["action"] != "update" or "old_entity_id" not in data:
+            return
+        old, new = data["old_entity_id"], data["entity_id"]
+
+        def swap(value: Any) -> Any:
+            return new if value == old else value
+
+        def swap_list(values: Any) -> list[Any]:
+            return [swap(v) for v in values or []]
+
+        for sid in list(self.controllers):
+            subentry = self.entry.subentries.get(sid)
+            if subentry is None:
+                continue
+            sub = dict(subentry.data)
+            changed: dict[str, Any] = {
+                CONF_PERSON: swap(sub.get(CONF_PERSON)),
+                CONF_ASLEEP_SENSORS: swap_list(sub.get(CONF_ASLEEP_SENSORS)),
+                CONF_RING_DEVICES: [
+                    {**d, DEV_ENTITY: swap(d.get(DEV_ENTITY))} for d in sub.get(CONF_RING_DEVICES) or []
+                ],
+                CONF_RINGING_FLAG: swap(sub.get(CONF_RINGING_FLAG)),
+                CONF_SNOOZE_TIMER: swap(sub.get(CONF_SNOOZE_TIMER)),
+                CONF_WAKE_GROUPS: [
+                    {**g, **{k: swap_list(g.get(k)) for k in (GRP_LIGHTS, GRP_TURN_OFF, GRP_ONLY_WHEN)}}
+                    for g in sub.get(CONF_WAKE_GROUPS) or []
+                ],
+            }
+            if all(changed[k] == sub[k] for k in changed if k in sub):
+                continue
+            # Move the dashboard values kept under the old entity ID.
+            person = self.store.person(sid)
+            for key in ("use_sensor", "ring_on", "ring_sound", "volume"):
+                values = person.get(key) or {}
+                if old in values:
+                    values[new] = values.pop(old)
+            self.store.async_save()
+            self.hass.config_entries.async_update_subentry(
+                self.entry,
+                subentry,
+                data={**sub, **{k: v for k, v in changed.items() if k in sub}},
+                unique_id=changed[CONF_PERSON] if sub.get(CONF_PERSON) == old else subentry.unique_id,
+            )
+        options = dict(self.entry.options)
+        if old in (options.get(CONF_RING_SCRIPT), options.get(CONF_WAKE_SCRIPT), options.get(CONF_HOME_ZONE)):
+            for key in (CONF_RING_SCRIPT, CONF_WAKE_SCRIPT, CONF_HOME_ZONE):
+                options[key] = swap(options.get(key))
+            self.hass.config_entries.async_update_entry(self.entry, options=options)
 
     @property
     def loaded(self) -> bool:

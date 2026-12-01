@@ -93,6 +93,12 @@ S_PLANNED: Final = "planned"
 S_LAST_FIRED: Final = "last_fired"
 S_LIGHTS_DONE: Final = "lights_done"
 S_RING: Final = "ring"
+S_DELETED: Final = "deleted_alarms"
+S_VOLUME: Final = "volume"
+S_CLOCK_ON: Final = "clock_alarms_on"
+S_PRAYER_ON: Final = "prayer_alarms_on"
+# Deleted clock alarms kept per person for the Restore button, newest last.
+DELETED_KEEP: Final = 10
 
 A_ENABLED: Final = "enabled"
 A_TIME: Final = "time"
@@ -127,6 +133,8 @@ PERSON_DEFAULTS: Final[dict] = {
     S_SNOOZE_MINUTES: 5,
     S_SNOOZE_LIMIT: 3,
     S_RING_UNKNOWN: True,
+    S_CLOCK_ON: True,
+    S_PRAYER_ON: True,
 }
 ALARM_DEFAULTS: Final[dict] = {
     A_ENABLED: False,

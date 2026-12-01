@@ -1,13 +1,14 @@
-"""Numbers: prayer offsets, lights lead, snooze minutes and limit."""
+"""Numbers: prayer offsets, lights lead, snooze minutes and limit, volume per ring device."""
 
 from __future__ import annotations
 
 from homeassistant.components.number import NumberEntity, NumberMode
-from homeassistant.const import UnitOfTime
+from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    DEV_ENTITY,
     S_LIGHTS_LEAD,
     S_OFFSET_DHUHR,
     S_OFFSET_FAJR,
@@ -15,8 +16,8 @@ from .const import (
     S_SNOOZE_LIMIT,
     S_SNOOZE_MINUTES,
 )
-from .controller import PersonController
-from .entity import WakeupEntity
+from .controller import PersonController, item_slug
+from .entity import WakeupEntity, friendly
 from .hub import WakeupConfigEntry
 
 # key, store key, max, unit, mode
@@ -37,10 +38,9 @@ async def async_setup_entry(
 ) -> None:
     """Add the numbers of every person."""
     for subentry_id, controller in entry.runtime_data.controllers.items():
-        async_add_entities(
-            [SettingNumber(controller, *row) for row in NUMBERS],
-            config_subentry_id=subentry_id,
-        )
+        entities: list[NumberEntity] = [SettingNumber(controller, *row) for row in NUMBERS]
+        entities.extend(VolumeNumber(controller, d[DEV_ENTITY]) for d in controller.ring_devices)
+        async_add_entities(entities, config_subentry_id=subentry_id)
     entry.runtime_data.platforms_done.add("number")
 
 
@@ -74,3 +74,33 @@ class SettingNumber(WakeupEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Store it and replan."""
         self.controller.async_set(self._store_key, int(value))
+
+
+class VolumeNumber(WakeupEntity, NumberEntity):
+    """A ring device's volume, sent to the ringing script (unknown: the device's own volume)."""
+
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 5
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_mode = NumberMode.SLIDER
+
+    def __init__(self, controller: PersonController, device: str) -> None:
+        """Create the number."""
+        super().__init__(
+            controller,
+            f"ring_{item_slug(device)}_volume",
+            translation_key="ring_device_volume",
+            placeholders={"device": friendly(controller, device)},
+        )
+        self._device = device
+
+    @property
+    def native_value(self) -> float | None:
+        """The volume in percent."""
+        volume = self.controller.device_volume(self._device)
+        return None if volume is None else round(volume * 100, 1)
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Store it as a fraction."""
+        self.controller.async_set_map("volume", self._device, round(value / 100, 2))

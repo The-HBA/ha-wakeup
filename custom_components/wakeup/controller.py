@@ -63,6 +63,7 @@ from .const import (
     KIND_TEST,
     RESTORE_INDEFINITE_HOURS,
     S_CITY,
+    S_CLOCK_ON,
     S_LAST_FIRED,
     S_LIGHTS_DONE,
     S_LIGHTS_LEAD,
@@ -73,6 +74,7 @@ from .const import (
     S_PRAYER_DHUHR,
     S_PRAYER_FAJR,
     S_PRAYER_JUMMAH,
+    S_PRAYER_ON,
     S_RING,
     S_RING_DURATION,
     S_RING_ON,
@@ -338,7 +340,7 @@ class PersonController:
 
     def alarm_setting(self, alarm_id: str, key: str) -> Any:
         """A clock alarm's dashboard value."""
-        return self.hub.store.alarm(self.subentry_id, alarm_id)[key]
+        return self.hub.store.alarm_values(self.subentry_id, alarm_id)[key]
 
     @callback
     def async_set_alarm(self, alarm_id: str, key: str, value: Any) -> None:
@@ -396,7 +398,7 @@ class PersonController:
         now = dt_util.now()
         planned: dict[str, Planned] = {}
 
-        for alarm in self.alarms:
+        for alarm in self.alarms if self.setting(S_CLOCK_ON) else []:
             alarm_id = alarm[ALARM_ID]
             if not self.alarm_setting(alarm_id, A_ENABLED):
                 continue
@@ -410,7 +412,7 @@ class PersonController:
                 key = f"alarm:{alarm_id}"
                 planned[key] = Planned(key, fire, self.alarm_name(alarm), KIND_CLOCK, alarm_id=alarm_id)
 
-        city = self.city
+        city = self.city if self.setting(S_PRAYER_ON) else None
         if city:
             for key, planned_item in (
                 (SOURCE_PRAYER_FAJR, self._plan_fajr(now, city)),
@@ -530,6 +532,8 @@ class PersonController:
             self.hub.store.alarm(self.subentry_id, alarm_id)[A_ENABLED] = False
 
     def _source_active(self, key: str) -> bool:
+        if not self.setting(S_CLOCK_ON if key.startswith("alarm:") else S_PRAYER_ON):
+            return False
         if key.startswith("alarm:"):
             alarm_id = key.split(":", 1)[1]
             return any(a[ALARM_ID] == alarm_id for a in self.alarms) and bool(
@@ -636,6 +640,14 @@ class PersonController:
     def _ring_devices_enabled(self) -> list[dict[str, Any]]:
         return [d for d in self.ring_devices if self.map_value(S_RING_ON, d[DEV_ENTITY], True)]
 
+    def device_volume(self, entity: str) -> float | None:
+        """A ring device's volume: the dashboard's value, else the one set in Reconfigure."""
+        volume = self.map_value("volume", entity, None)
+        if volume is None:
+            device = next((d for d in self.ring_devices if d[DEV_ENTITY] == entity), {})
+            volume = device.get(DEV_VOLUME)
+        return float(volume) if volume not in (None, "") else None
+
     def person_pool(self) -> list[str]:
         """The sounds switched on for this person."""
         return [s for s in self.hub.sounds if self.map_value(S_SOUND_ON, s, True)]
@@ -656,7 +668,7 @@ class PersonController:
                 self.person_pool(),
                 self.hub.sounds,
             )
-            volume = device.get(DEV_VOLUME)
+            volume = self.device_volume(entity)
             repeat = device.get(DEV_REPEAT)
             rows.append(
                 (

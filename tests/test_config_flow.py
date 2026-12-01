@@ -206,4 +206,4 @@ async def test_menu_hides_empty_lists(hass: HomeAssistant, make_entry) -> None:
         (entry.entry_id, "person"),
         context={"source": config_entries.SOURCE_RECONFIGURE, "subentry_id": subentry_id},
     )
-    assert result["menu_options"] == ["person", "devices", "add_group"]
+    assert result["menu_options"] == ["person", "devices", "add_alarm", "add_group"]

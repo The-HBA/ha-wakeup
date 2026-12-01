@@ -14,9 +14,11 @@ from .const import (
     DEV_ENTITY,
     GRP_ID,
     GRP_NAME,
+    S_CLOCK_ON,
     S_PRAYER_DHUHR,
     S_PRAYER_FAJR,
     S_PRAYER_JUMMAH,
+    S_PRAYER_ON,
     S_RING_ON,
     S_RING_UNKNOWN,
     S_SOUND_ON,
@@ -41,6 +43,8 @@ async def async_setup_entry(
             SettingSwitch(c, "dhuhr", S_PRAYER_DHUHR),
             SettingSwitch(c, "jummah", S_PRAYER_JUMMAH),
             SettingSwitch(c, "ring_when_unknown", S_RING_UNKNOWN),
+            SettingSwitch(c, "clock_alarms", S_CLOCK_ON),
+            SettingSwitch(c, "prayer_alarms", S_PRAYER_ON),
         ]
         entities.extend(
             MapSwitch(c, f"use_{item_slug(s)}", S_USE_SENSOR, s, "use_sensor", {"sensor": friendly(c, s)})

@@ -10,6 +10,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import (
+    ALARM_NAME,
+    S_DELETED,
     S_SNOOZE_LIMIT,
     S_SNOOZE_MINUTES,
     SOURCE_PRAYER_DHUHR,
@@ -38,6 +40,7 @@ async def async_setup_entry(
                 NextAlarmSensor(controller, "next_dhuhr_alarm", (SOURCE_PRAYER_DHUHR,)),
                 SnoozesLeftSensor(controller, "snoozes_left"),
                 SnoozedUntilSensor(controller, "snoozed_until"),
+                DeletedAlarmsSensor(controller, "deleted_alarms"),
             ],
             config_subentry_id=subentry_id,
         )
@@ -112,3 +115,19 @@ class SnoozedUntilSensor(WakeupEntity, SensorEntity):
         """The end of the snooze."""
         ring = self.controller.ring
         return ring.snoozed_until if ring else None
+
+
+class DeletedAlarmsSensor(WakeupEntity, SensorEntity):
+    """How many deleted clock alarms the Restore button can bring back (newest last)."""
+
+    @property
+    def native_value(self) -> int:
+        """The count."""
+        return len(self.controller.setting(S_DELETED) or [])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Their names, newest last."""
+        return {
+            "alarms": [d.get("alarm", {}).get(ALARM_NAME) for d in self.controller.setting(S_DELETED) or []]
+        }

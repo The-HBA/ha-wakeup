@@ -37,6 +37,9 @@
       },
       "snoozed_until": {
         "default": "mdi:alarm-snooze"
+      },
+      "deleted_alarms": {
+        "default": "mdi:delete-clock-outline"
       }
     },
     "button": {
@@ -54,6 +57,9 @@
       },
       "alarm_delete": {
         "default": "mdi:delete"
+      },
+      "restore_alarm": {
+        "default": "mdi:restore"
       }
     },
     "number": {
@@ -74,6 +80,9 @@
       },
       "snooze_limit": {
         "default": "mdi:counter"
+      },
+      "ring_device_volume": {
+        "default": "mdi:volume-high"
       }
     },
     "select": {
@@ -117,6 +126,18 @@
       },
       "sound": {
         "default": "mdi:music-note"
+      },
+      "clock_alarms": {
+        "default": "mdi:alarm-multiple",
+        "state": {
+          "off": "mdi:alarm-off"
+        }
+      },
+      "prayer_alarms": {
+        "default": "mdi:mosque",
+        "state": {
+          "off": "mdi:alarm-off"
+        }
       }
     },
     "time": {

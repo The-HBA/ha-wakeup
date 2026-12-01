@@ -77,9 +77,10 @@
           "menu_options": {
             "person": "Asleep sensors, ring devices and helpers",
             "devices": "Sound, volume and repeat per ring device",
+            "add_alarm": "Add a clock alarm",
+            "pick_alarm": "Rename a clock alarm, set its custom days, or delete it",
             "add_group": "Add a wake group",
-            "pick_group": "Change or delete a wake group",
-            "pick_alarm": "Rename a clock alarm, set its custom days, or delete it"
+            "pick_group": "Change or delete a wake group"
           }
         },
         "person": {
@@ -161,13 +162,26 @@
           "data": {
             "name": "Name",
             "days": "Custom days",
-            "delete": "Delete this alarm"
+            "delete": "Delete this alarm (the Restore deleted alarm button brings it back)"
+          }
+        },
+        "add_alarm": {
+          "title": "Add a clock alarm",
+          "description": "Custom days apply when the repeat is set to Custom days. Time, repeat, sound and on/off can be changed later from the dashboard.",
+          "data": {
+            "name": "Name",
+            "time": "Time",
+            "repeat": "Repeat",
+            "days": "Custom days",
+            "sound": "Sound",
+            "enabled": "On"
           }
         }
       },
       "abort": {
         "already_configured": "This person is already added.",
-        "unknown_item": "It no longer exists."
+        "unknown_item": "It no longer exists.",
+        "not_loaded": "Wake-up is not running (it may be starting or failed to set up). Try again when it is loaded."
       }
     }
   },
@@ -187,6 +201,22 @@
         "fri": "Friday",
         "sat": "Saturday",
         "sun": "Sunday"
+      }
+    },
+    "repeat": {
+      "options": {
+        "every_day": "Every day",
+        "sun_thu": "Sunday to Thursday",
+        "fri_sat": "Friday and Saturday",
+        "mon_fri": "Monday to Friday",
+        "sat_sun": "Saturday and Sunday",
+        "once": "Once",
+        "custom": "Custom days"
+      }
+    },
+    "sound": {
+      "options": {
+        "random": "Random from my sounds"
       }
     }
   },
@@ -222,6 +252,9 @@
       },
       "snoozed_until": {
         "name": "Snoozed until"
+      },
+      "deleted_alarms": {
+        "name": "Deleted alarms"
       }
     },
     "button": {
@@ -239,6 +272,9 @@
       },
       "alarm_delete": {
         "name": "Delete {alarm}"
+      },
+      "restore_alarm": {
+        "name": "Restore deleted alarm"
       }
     },
     "number": {
@@ -259,6 +295,9 @@
       },
       "snooze_limit": {
         "name": "Snoozes allowed"
+      },
+      "ring_device_volume": {
+        "name": "{device} volume"
       }
     },
     "select": {
@@ -332,6 +371,12 @@
       },
       "sound": {
         "name": "Sound {sound}"
+      },
+      "clock_alarms": {
+        "name": "Clock alarms"
+      },
+      "prayer_alarms": {
+        "name": "Prayer alarms"
       }
     },
     "time": {
@@ -343,6 +388,9 @@
   "exceptions": {
     "unknown_person": {
       "message": "{person} is not set up in Wake-up."
+    },
+    "nothing_to_restore": {
+      "message": "There is no deleted alarm to restore."
     }
   },
   "services": {

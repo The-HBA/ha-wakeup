@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 import uuid
 
 from homeassistant.config_entries import (
     ConfigEntry,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     ConfigSubentryFlow,
@@ -18,6 +20,10 @@ from homeassistant.helpers import selector
 import voluptuous as vol
 
 from .const import (
+    A_ENABLED,
+    A_REPEAT,
+    A_SOUND,
+    A_TIME,
     ALARM_DAYS,
     ALARM_ID,
     ALARM_NAME,
@@ -55,6 +61,9 @@ from .const import (
     GRP_TURN_OFF,
     NAME,
     PRAYER_DOMAIN,
+    REPEAT_OPTIONS,
+    S_VOLUME,
+    SOUND_RANDOM,
     SUBENTRY_PERSON,
     WEEKDAYS,
 )
@@ -229,6 +238,15 @@ def _clean_group(group_id: str, user_input: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _free_alarm_name(alarms: list[dict[str, Any]]) -> str:
+    """The first "Alarm N" not in use (the hub's New alarm button uses the same rule)."""
+    names = {a.get(ALARM_NAME) for a in alarms}
+    number = len(alarms) + 1
+    while f"Alarm {number}" in names:
+        number += 1
+    return f"Alarm {number}"
+
+
 class PersonSubentryFlow(ConfigSubentryFlow):
     """Add or change a person."""
 
@@ -237,9 +255,15 @@ class PersonSubentryFlow(ConfigSubentryFlow):
         self._data: dict[str, Any] = {}
         self._device_index = 0
         self._edit_id: str | None = None
+        self._volume_changed: set[str] = set()
 
     def _sounds(self) -> list[str]:
         return list(self._get_entry().options.get(CONF_SOUNDS) or [])
+
+    def _hub(self) -> Any:
+        """The loaded hub, or None (values set from the dashboard live in its store)."""
+        entry = self._get_entry()
+        return getattr(entry, "runtime_data", None) if entry.state is ConfigEntryState.LOADED else None
 
     # ----- add ----------------------------------------------------------------
 
@@ -277,16 +301,24 @@ class PersonSubentryFlow(ConfigSubentryFlow):
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """What to change."""
-        self._data = dict(self._get_reconfigure_subentry().data)
-        options = ["person", "devices", "add_group"]
-        if self._data.get(CONF_WAKE_GROUPS):
-            options.append("pick_group")
+        # A deep copy: editing the subentry's own lists in place would hide the change from
+        # Home Assistant, so the entry would not reload.
+        self._data = copy.deepcopy(dict(self._get_reconfigure_subentry().data))
+        options = ["person", "devices", "add_alarm"]
         if self._data.get(CONF_ALARMS):
             options.append("pick_alarm")
+        options.append("add_group")
+        if self._data.get(CONF_WAKE_GROUPS):
+            options.append("pick_group")
         return self.async_show_menu(step_id="reconfigure", menu_options=options)
 
     @callback
     def _save(self) -> SubentryFlowResult:
+        if self._volume_changed and (hub := self._hub()):
+            volumes = hub.store.person(self._get_reconfigure_subentry().subentry_id)[S_VOLUME]
+            for entity in self._volume_changed:
+                volumes.pop(entity, None)
+            hub.store.async_save()
         return self.async_update_and_abort(
             self._get_entry(), self._get_reconfigure_subentry(), data=self._data
         )
@@ -308,7 +340,11 @@ class PersonSubentryFlow(ConfigSubentryFlow):
             device = devices[self._device_index]
             device[DEV_SOUNDS] = [s for s in user_input.get(DEV_SOUNDS) or [] if s]
             volume = user_input.get(DEV_VOLUME)
-            device[DEV_VOLUME] = float(volume) if volume not in (None, "") else None
+            volume = float(volume) if volume not in (None, "") else None
+            if volume != device.get(DEV_VOLUME):
+                # The newest change wins: the dashboard's volume is dropped when this saves.
+                self._volume_changed.add(device[DEV_ENTITY])
+            device[DEV_VOLUME] = volume
             repeat = user_input.get(DEV_REPEAT)
             device[DEV_REPEAT] = int(repeat) if repeat else None
             self._device_index += 1
@@ -343,6 +379,44 @@ class PersonSubentryFlow(ConfigSubentryFlow):
                 "total": str(len(devices)),
             },
         )
+
+    async def async_step_add_alarm(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        """A new clock alarm with its time, repeat, sound and on/off."""
+        alarms = list(self._data.get(CONF_ALARMS) or [])
+        hub = self._hub()
+        if hub is None:
+            # Time, repeat, sound and on/off live in the loaded hub's store.
+            return self.async_abort(reason="not_loaded")
+        if user_input is not None:
+            alarm_id = uuid.uuid4().hex[:8]
+            days = sorted({WEEKDAYS.index(d) for d in user_input.get(ALARM_DAYS) or [] if d in WEEKDAYS})
+            name = (user_input.get(ALARM_NAME) or "").strip() or _free_alarm_name(alarms)
+            alarms.append({ALARM_ID: alarm_id, ALARM_NAME: name, ALARM_DAYS: days})
+            values = hub.store.alarm(self._get_reconfigure_subentry().subentry_id, alarm_id)
+            values[A_TIME] = user_input.get(A_TIME) or values[A_TIME]
+            values[A_REPEAT] = user_input.get(A_REPEAT) or values[A_REPEAT]
+            values[A_SOUND] = user_input.get(A_SOUND) or SOUND_RANDOM
+            values[A_ENABLED] = bool(user_input.get(A_ENABLED, True))
+            hub.store.async_save()
+            self._data[CONF_ALARMS] = alarms
+            return self._save()
+        schema = vol.Schema(
+            {
+                vol.Required(ALARM_NAME, default=_free_alarm_name(alarms)): selector.TextSelector(),
+                vol.Required(A_TIME, default="07:00:00"): selector.TimeSelector(),
+                vol.Required(A_REPEAT, default="every_day"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=REPEAT_OPTIONS, translation_key="repeat")
+                ),
+                vol.Optional(ALARM_DAYS, default=[]): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=WEEKDAYS, multiple=True, translation_key="weekday")
+                ),
+                vol.Required(A_SOUND, default=SOUND_RANDOM): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=[SOUND_RANDOM, *self._sounds()], translation_key="sound")
+                ),
+                vol.Required(A_ENABLED, default=True): selector.BooleanSelector(),
+            }
+        )
+        return self.async_show_form(step_id="add_alarm", data_schema=schema)
 
     async def async_step_add_group(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         """A new wake-action group."""
@@ -427,7 +501,12 @@ class PersonSubentryFlow(ConfigSubentryFlow):
             return self.async_abort(reason="unknown_item")
         if user_input is not None:
             if user_input.get(DELETE):
+                hub = self._hub()
+                if hub is None:
+                    # Restore needs the alarm's values from the loaded hub's store.
+                    return self.async_abort(reason="not_loaded")
                 alarms = [a for a in alarms if a[ALARM_ID] != self._edit_id]
+                hub.trash_alarm(self._get_reconfigure_subentry().subentry_id, alarm)
             else:
                 days = sorted({WEEKDAYS.index(d) for d in user_input.get(ALARM_DAYS) or [] if d in WEEKDAYS})
                 name = (user_input.get(ALARM_NAME) or "").strip() or alarm.get(ALARM_NAME) or "Alarm"
