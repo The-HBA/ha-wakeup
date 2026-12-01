@@ -13,7 +13,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import slugify
 import voluptuous as vol
 
-from . import ways
+from . import sounds, ways, websocket
 from .const import (
     ATTR_PERSON,
     CONF_PANEL,
@@ -50,7 +50,9 @@ SERVICE_SCHEMA = vol.Schema({vol.Required(ATTR_PERSON): cv.entity_id})
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the services."""
+    """Register the services, the websocket commands and the sound download view."""
+    websocket.async_register(hass)
+    hass.http.register_view(sounds.SoundView())
 
     def _controllers(call: ServiceCall) -> list[PersonController]:
         person = call.data[ATTR_PERSON]

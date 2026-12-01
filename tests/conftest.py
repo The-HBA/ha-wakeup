@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import ConfigSubentryData
@@ -25,6 +26,14 @@ TZ = "Europe/Istanbul"
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: Any) -> None:
     """Load custom_components/."""
+
+
+@pytest.fixture(autouse=True)
+def media_folder(hass: HomeAssistant, tmp_path: Path) -> Path:
+    """The local media folder of each test (Wake-up creates its sounds folder in it at setup)."""
+    media = tmp_path / "media"
+    hass.config.media_dirs = {"local": str(media)}
+    return media
 
 
 @pytest.fixture

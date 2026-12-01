@@ -15,7 +15,10 @@
     "@The-HBA"
   ],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": [
+    "http",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/The-HBA/ha-wakeup",
   "integration_type": "hub",
   "iot_class": "calculated",

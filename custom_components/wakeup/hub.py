@@ -21,7 +21,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 
+from . import sounds as sound_files
 from .const import (
+    A_SOUND,
     ACTION_SNOOZE,
     ACTION_STOP,
     ALARM_DAYS,
@@ -42,6 +44,7 @@ from .const import (
     DELETED_KEEP,
     DEV_ENTITY,
     DEV_SCRIPT,
+    DEV_SOUNDS,
     DEV_TTS_ENGINE,
     DOMAIN,
     EVENT_PHONE_ACTION,
@@ -57,6 +60,8 @@ from .const import (
     S_ALARMS,
     S_DELETED,
     S_PLANNED,
+    S_RING_SOUND,
+    S_SOUND_ON,
     SOURCE_SELF,
     SUBENTRY_PERSON,
 )
@@ -82,13 +87,23 @@ class WakeupHub:
         self.platforms_done: set[str] = set()
         self._unsubs: list[CALLBACK_TYPE] = []
         self._prayer_unsub: CALLBACK_TYPE | None = None
+        # The sounds folder (#27): its files, why it cannot be used (None: it can), and the
+        # sound list the entities were made from (a change reloads the entry).
+        self.folder_files: list[str] = []
+        self.media_reason: str | None = None
+        self._entity_sounds: list[str] = []
 
     # ----- options -----------------------------------------------------------
 
     @property
-    def sounds(self) -> list[str]:
-        """The sound names, as the phones know them."""
+    def typed_sounds(self) -> list[str]:
+        """Sound names typed in the hub's options: sounds already on the phones."""
         return [s for s in (self.entry.options.get(CONF_SOUNDS) or []) if s]
+
+    @property
+    def sounds(self) -> list[str]:
+        """The hub's sound list: the folder's files, then the typed names (#27)."""
+        return list(dict.fromkeys([*self.folder_files, *self.typed_sounds]))
 
     @property
     def home_prayer_entry(self) -> str | None:
@@ -156,8 +171,12 @@ class WakeupHub:
     # ----- lifecycle ---------------------------------------------------------
 
     async def async_setup(self) -> None:
-        """Load the store, create the controllers, start listening."""
+        """Load the store, create the sounds folder and the controllers, start listening."""
         await self.store.async_load()
+        self.media_reason = await sound_files.async_ensure_folder(self.hass)
+        if self.media_reason is None:
+            self.folder_files = await sound_files.async_folder_files(self.hass)
+        self._entity_sounds = self.sounds
         persons = {
             sid: sub
             for sid, sub in self.entry.subentries.items()
@@ -351,6 +370,87 @@ class WakeupHub:
             self.entry, subentry, data={**subentry.data, CONF_ALARMS: [*alarms, alarm]}
         )
         return alarm[ALARM_ID]
+
+    # ----- sounds (#27, #29) ------------------------------------------------------
+
+    @property
+    def ring_on(self) -> bool:
+        """True while any person rings, is snoozed, or an alarm is firing."""
+        return any(c.ring is not None or c.firing for c in self.controllers.values())
+
+    async def async_refresh_sounds(self, names: list[str] | None = None, *, reload: bool = True) -> None:
+        """Read the folder again (an upload or delete happened outside Wake-up's knowledge).
+
+        A changed list reloads the entry (each sound has a switch), unless a ring is on or an
+        alarm is firing: a reload would ring again, so the next refresh after the ring does it.
+        """
+        if self.media_reason == sound_files.NO_MEDIA_DIR:
+            return
+        if self.media_reason is not None:
+            self.media_reason = await sound_files.async_ensure_folder(self.hass)
+            if self.media_reason is not None:
+                return
+        if names is None:
+            names = await sound_files.async_read_folder(self.hass)
+            if names is None:
+                return  # a passing read error: keep the last list (no switch is lost)
+        self.folder_files = list(names)
+        if reload and self.loaded and self.sounds != self._entity_sounds and not self.ring_on:
+            _LOGGER.debug("Wake-up sounds changed: reloading for the sound switches")
+            self._entity_sounds = self.sounds
+            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+
+    async def async_rename_sound(self, old: str, new: str) -> str:
+        """Rename a folder file and every reference to it; returns the new name.
+
+        References: the device pools (subentry data, which reloads the entry), the device and
+        alarm sound selects, deleted alarms, and the person's sound switches. Refused while a
+        ring is on: its devices were prepared with the old name (a media player's URL).
+        """
+        if self.ring_on:
+            raise sound_files.SoundError("not_allowed", "a ring is on: rename the sound after it ends")
+        new = await sound_files.async_rename(self.hass, old, new)
+        if new == old:
+            return new
+        if self.ring_on:
+            # An alarm fired while the file was renamed: a reload now could lose it, so undo.
+            await sound_files.async_rename(self.hass, new, old)
+            raise sound_files.SoundError("not_allowed", "an alarm started: rename the sound after it ends")
+        for sid in self.controllers:
+            person = self.store.person(sid)
+            ring_sound = person.get(S_RING_SOUND) or {}
+            for ref, value in ring_sound.items():
+                if value == old:
+                    ring_sound[ref] = new
+            sound_on = person.get(S_SOUND_ON) or {}
+            if old in sound_on:
+                sound_on[new] = sound_on.pop(old)
+            alarm_values = [*person[S_ALARMS].values(), *(d.get("values") or {} for d in person[S_DELETED])]
+            for values in alarm_values:
+                if values.get(A_SOUND) == old:
+                    values[A_SOUND] = new
+        self.store.async_save()
+        pools_changed = False
+        for sid in list(self.controllers):
+            subentry = self.entry.subentries.get(sid)
+            if subentry is None:
+                continue
+            devices = subentry.data.get(CONF_RING_DEVICES) or []
+            if not any(old in (d.get(DEV_SOUNDS) or []) for d in devices):
+                continue
+            renamed = [
+                {**d, DEV_SOUNDS: list(dict.fromkeys(new if s == old else s for s in d[DEV_SOUNDS]))}
+                if old in (d.get(DEV_SOUNDS) or [])
+                else dict(d)
+                for d in devices
+            ]
+            self.hass.config_entries.async_update_subentry(
+                self.entry, subentry, data={**subentry.data, CONF_RING_DEVICES: renamed}
+            )
+            pools_changed = True
+        # A changed subentry reloads the entry already; do not reload twice.
+        await self.async_refresh_sounds(reload=not pools_changed)
+        return new
 
     # ----- entity ID renames ------------------------------------------------------
 

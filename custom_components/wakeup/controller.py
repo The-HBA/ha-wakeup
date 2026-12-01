@@ -115,6 +115,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+SOUNDS_REFRESH_TIMEOUT = 3  # seconds the ring waits for a fresh look at the sounds folder
+
 
 @dataclass
 class Planned:
@@ -242,6 +244,7 @@ class PersonController:
         self.asleep = True
         self.asleep_assumed = True
         self.ring: RingState | None = None
+        self.firing = False  # an alarm is being fired (before its ring exists)
         self.ring_loop: ringer.RingLoop | None = None
         # Sunrise fades going on, by wake group ID (stored under S_FADE to survive a restart).
         self.fades: dict[str, fade.FadeRun] = {}
@@ -554,6 +557,27 @@ class PersonController:
     async def _async_fire(self, key: str) -> None:
         item = self.planned.get(key)
         if item is None or self._stopped:
+            return
+        self.firing = True
+        try:
+            await self._async_fire_item(key, item)
+        finally:
+            self.firing = False
+
+    async def _async_refresh_sounds(self) -> None:
+        """A sound deleted from the folder since the last look counts as random (#27); a slow
+        media folder (a network share) must not delay the ring, so the last list is used then."""
+        try:
+            async with asyncio.timeout(SOUNDS_REFRESH_TIMEOUT):
+                await self.hub.async_refresh_sounds(reload=False)
+        except Exception:
+            _LOGGER.warning("%s: the sounds folder could not be read in time; the last list is used", self.name)
+
+    async def _async_fire_item(self, key: str, item: Planned) -> None:
+        # Before the fire is recorded: if the entry reloads meanwhile, the new controller
+        # catches this alarm up (async_catch_up), so nothing is lost.
+        await self._async_refresh_sounds()
+        if self._stopped:
             return
         if self.wake_groups and float(self.setting(S_LIGHTS_LEAD) or 0) <= 0:
             await self.async_run_wake_groups(key, item.fire.isoformat())

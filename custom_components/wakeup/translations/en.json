@@ -5,14 +5,14 @@
         "title": "Wake-up",
         "description": "Settings for the whole home. People are added afterwards with \"Add person\".",
         "data": {
-          "sounds": "Sounds",
+          "sounds": "Sounds on the phones",
           "prayer_entry": "Home's prayer-times city",
           "home_zone": "Home zone",
           "tts_engine": "Default TTS engine",
           "panel": "Show Wake-up in the sidebar"
         },
         "data_description": {
-          "sounds": "Sound names as the phones know them, for example a1.wav. Each person gets a switch per sound; random picks only among those switched on.",
+          "sounds": "Names of sounds already on the phones, for example default. Files in the Wake-up media folder (My media, wakeup) are added by themselves. Each person gets a switch per sound; random picks only among those switched on.",
           "prayer_entry": "The Islamic Prayer Times entry of the home's city. Lights and other wake actions run only for people in this city.",
           "home_zone": "Wake actions run only while the person is in this zone.",
           "tts_engine": "Used by ring devices of the way TTS that choose no engine of their own.",
@@ -29,14 +29,14 @@
       "init": {
         "title": "Wake-up",
         "data": {
-          "sounds": "Sounds",
+          "sounds": "Sounds on the phones",
           "prayer_entry": "Home's prayer-times city",
           "home_zone": "Home zone",
           "tts_engine": "Default TTS engine",
           "panel": "Show Wake-up in the sidebar"
         },
         "data_description": {
-          "sounds": "Sound names as the phones know them, for example a1.wav. Each person gets a switch per sound; random picks only among those switched on.",
+          "sounds": "Names of sounds already on the phones, for example default. Files in the Wake-up media folder (My media, wakeup) are added by themselves. Each person gets a switch per sound; random picks only among those switched on.",
           "prayer_entry": "The Islamic Prayer Times entry of the home's city. Lights and other wake actions run only for people in this city.",
           "home_zone": "Wake actions run only while the person is in this zone.",
           "tts_engine": "Used by ring devices of the way TTS that choose no engine of their own.",

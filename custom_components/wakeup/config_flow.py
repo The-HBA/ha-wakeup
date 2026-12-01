@@ -435,7 +435,9 @@ class PersonSubentryFlow(ConfigSubentryFlow):
         self._volume_changed: set[str] = set()
 
     def _sounds(self) -> list[str]:
-        return list(self._get_entry().options.get(CONF_SOUNDS) or [])
+        """The hub's sound list: the folder's files and the typed names (#27)."""
+        hub = self._hub()
+        return list(hub.sounds) if hub is not None else list(self._get_entry().options.get(CONF_SOUNDS) or [])
 
     def _hub(self) -> Any:
         """The loaded hub, or None (values set from the dashboard live in its store)."""
