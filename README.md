@@ -332,6 +332,19 @@ sequence:
 
 The integration's diagnostics download (on the Wake-up entry) contains the options, the person sub-entries, the stored dashboard values and the planned schedule.
 
+## Changelog
+
+**0.1.1** (2026-12-01)
+- Deleted clock alarms are kept (the last 10 per person). The button "Restore deleted alarm" brings back the newest one with its entity IDs and values, so dashboards keep working; the sensor "Deleted alarms" counts them.
+- Reconfigure of a person has "Add a clock alarm" (name, time, repeat, days, sound, on).
+- Per person: "Clock alarms" and "Prayer alarms" switches turn each kind off at once; the single alarm switches keep their state.
+- A volume number (0 to 100 %) per ring device on the dashboard; it overrides the Reconfigure volume until Reconfigure saves a new one.
+- Fix: renaming an entity ID (person, asleep sensor, ring device, script, zone) no longer breaks Wake-up; the new ID is followed everywhere.
+- Fix: device changes in Reconfigure apply at once instead of after a restart.
+
+**0.1.0** (2026-11-29)
+- First release.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
