@@ -1,0 +1,308 @@
+/** Devices tab: ring devices, their way options, volume and sound, test, remove, and "Add a device". */
+import { html, nothing, type TemplateResult } from "lit";
+import type { WakeupApp } from "../app";
+import type { Device, DeviceConfig, Person, Way } from "../types";
+import { possessive, soundLabel } from "../format";
+import { icon, type IconName } from "../icons";
+import { section, segments, select, toggle } from "../ui";
+
+const WAY_ICON: Record<Way, IconName> = {
+  phone: "phone",
+  media: "speaker",
+  tts: "voice",
+  siren: "siren",
+  alexa: "speaker",
+  script: "script",
+};
+
+const DEFAULT_MESSAGE = "Good morning {name}. It is {time}.";
+
+function isAndroid(d: Device): boolean {
+  return d.config.way === "phone" && d.os === "android";
+}
+
+/** Ways that play one of the hub's sounds (an iPhone plays the sound's file name). */
+function hasSound(d: Device): boolean {
+  const way = d.config.way;
+  return way === "media" || way === "script" || (way === "phone" && d.os !== "android");
+}
+
+function hasVolume(d: Device): boolean {
+  const way = d.config.way;
+  return way === "media" || way === "tts" || way === "siren" || (way === "phone" && d.os === "ios");
+}
+
+export function wayText(d: Device): string {
+  switch (d.config.way) {
+    case "phone":
+      if (d.os === "ios") return "iPhone critical alert";
+      if (d.os === "android") {
+        return d.config.open_view === "sound" ? "Android alarm" : "Android alarm, opens this view";
+      }
+      return d.target === "person" ? "Every Companion phone of the person" : "Phone notification";
+    case "media":
+      return "Media player plays a sound";
+    case "tts":
+      return "Speaks a message";
+    case "siren":
+      return "Siren";
+    case "alexa":
+      return d.config.alexa_type === "tts" ? "Alexa speaks" : "Alexa announcement";
+    case "script":
+      return "Runs a script";
+  }
+}
+
+function detailText(app: WakeupApp, d: Device): string {
+  const parts: string[] = [];
+  if (isAndroid(d)) parts.push("Sound set on the device");
+  const sound = app.val(`ring_sound:${d.key}`, d.sound);
+  if (hasSound(d)) parts.push(sound === "random" ? "Random sound" : soundLabel(sound));
+  const volume = app.val(`volume:${d.key}`, d.volume);
+  if (hasVolume(d) && volume !== null) parts.push(`volume ${Math.round(volume * 100)} %`);
+  if (d.config.way === "siren" && d.config.tone) parts.push(`Tone: ${d.config.tone}`);
+  if (d.config.way === "tts" || d.config.way === "alexa") parts.push(`"${d.config.message ?? DEFAULT_MESSAGE}"`);
+  return parts.join(" · ");
+}
+
+async function saveDevices(app: WakeupApp, person: Person, devices: DeviceConfig[]): Promise<boolean> {
+  return !!(await app.call("wakeup/devices/set", { person: person.id, devices }));
+}
+
+/** Change one device's stored config and send the whole list. */
+function change(app: WakeupApp, person: Person, device: Device, changes: Partial<DeviceConfig>): void {
+  const devices = person.devices.map((d) => (d.id === device.id ? { ...d.config, ...changes } : d.config));
+  void saveDevices(app, person, devices);
+}
+
+async function remove(app: WakeupApp, person: Person, device: Device): Promise<void> {
+  const before = person.devices.map((d) => d.config);
+  const after = person.devices.filter((d) => d.id !== device.id).map((d) => d.config);
+  if (!(await saveDevices(app, person, after))) return;
+  app.setUi("device", null);
+  app.undo(`Removed ${device.label}`, () => void saveDevices(app, person, before));
+}
+
+function expanded(app: WakeupApp, person: Person, d: Device): TemplateResult {
+  const admin = app.admin;
+  const volume = app.val(`volume:${d.key}`, d.volume);
+  const pct = volume === null ? 100 : Math.round(volume * 100);
+  const hub = app.snapshot?.hub;
+  const sounds = [{ value: "random", label: "Random" }, ...(hub?.sounds ?? []).map((s) => ({ value: s, label: soundLabel(s) }))];
+  const sound = app.val(`ring_sound:${d.key}`, d.sound);
+  const tones = app.targets?.sirens.find((s) => s.entity === d.config.entity)?.tones ?? [];
+  return html`<div class="exp" id="dev-${d.id}">
+    ${isAndroid(d) && admin
+      ? html`<span class="lbl">When it rings</span>
+          ${segments(
+            [
+              { value: "sound", label: "Sound only" },
+              { value: "sound_view", label: "Sound and open the view" },
+            ],
+            d.config.open_view ?? "sound_view",
+            (v) => change(app, person, d, { open_view: v }),
+            "When it rings",
+          )}
+          <div class="f row0 tight">
+            <span class="s">Alarm volume to full before it rings</span>
+            ${toggle(d.config.alarm_stream_max ?? true, "Alarm volume to full", (v) =>
+              change(app, person, d, { alarm_stream_max: v }),
+            )}
+          </div>`
+      : nothing}
+    ${hasVolume(d)
+      ? html`<label class="lbl" for="vol-${d.id}">Volume <span class="num">${pct} %</span></label>
+          <input
+            id="vol-${d.id}"
+            class="slider"
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            .value=${String(pct)}
+            style="--val: ${pct}%"
+            @input=${(e: Event) => {
+              const input = e.target as HTMLInputElement;
+              input.style.setProperty("--val", `${input.value}%`);
+            }}
+            @change=${(e: Event) => {
+              const v = parseInt((e.target as HTMLInputElement).value, 10) / 100;
+              void app.setSettings({ volume: { [d.key]: v } }, `volume:${d.key}`, v);
+            }}
+          />`
+      : nothing}
+    ${hasSound(d)
+      ? html`<span class="lbl">Sound</span>
+          ${select(sound, sounds, (v) => void app.setSettings({ ring_sound: { [d.key]: v } }, `ring_sound:${d.key}`, v), "Sound")}`
+      : nothing}
+    ${admin && (d.config.way === "tts" || d.config.way === "alexa")
+      ? html`<label class="lbl" for="msg-${d.id}">Message</label>
+          <input
+            id="msg-${d.id}"
+            class="in"
+            .value=${d.config.message ?? DEFAULT_MESSAGE}
+            @change=${(e: Event) => change(app, person, d, { message: (e.target as HTMLInputElement).value })}
+          />
+          <div class="s">{name}, {alarm} and {time} are filled in.</div>`
+      : nothing}
+    ${admin && d.config.way === "alexa"
+      ? html`<span class="lbl">Alexa</span>
+          ${segments(
+            [
+              { value: "announce", label: "Announce" },
+              { value: "tts", label: "Speak" },
+            ],
+            d.config.alexa_type ?? "announce",
+            (v) => change(app, person, d, { alexa_type: v }),
+            "Alexa",
+          )}`
+      : nothing}
+    ${admin && d.config.way === "siren" && tones.length
+      ? html`<span class="lbl">Tone</span>
+          ${select(
+            d.config.tone ?? "",
+            [{ value: "", label: "The siren's default" }, ...tones.map((t) => ({ value: t, label: t }))],
+            (v) => change(app, person, d, { tone: v || undefined }),
+            "Tone",
+          )}`
+      : nothing}
+    <div class="exp-btns">
+      <button class="btn" data-action="test-device" @click=${() => void app.testRing(d.id)}>Test this device</button>
+      ${admin ? html`<button class="btn ghost" @click=${() => void remove(app, person, d)}>Remove</button>` : nothing}
+    </div>
+  </div>`;
+}
+
+function deviceRow(app: WakeupApp, person: Person, d: Device): TemplateResult {
+  const key = `ring_on:${d.key}`;
+  const on = app.val(key, d.on);
+  const open = app.ui.device === d.id;
+  const failed = d.result && d.result !== "ok" ? d.result : null;
+  return html`<div class="row dev ${on ? "" : "off"} ${open ? "open" : ""}">
+      <button
+        class="rowbtn devbtn"
+        data-device=${d.id}
+        aria-expanded=${open ? "true" : "false"}
+        aria-controls="dev-${d.id}"
+        @click=${() => {
+          app.setUi("device", open ? null : d.id);
+          if (!open && app.admin) void app.loadTargets();
+        }}
+      >
+        <span class="dk">${icon(WAY_ICON[d.config.way])}</span>
+        <span class="rl">
+          <span class="pn">${d.label}</span>
+          <span class="s">${wayText(d)}</span>
+          <span class="s2">${detailText(app, d)}</span>
+          ${failed ? html`<span class="s2 warn">Last ring: ${failed}</span>` : nothing}
+        </span>
+      </button>
+      ${toggle(on, `${d.label} rings`, (v) => void app.setSettings({ ring_on: { [d.key]: v } }, key, v))}
+    </div>
+    ${open ? expanded(app, person, d) : nothing}`;
+}
+
+export function renderDevices(app: WakeupApp, person: Person): TemplateResult {
+  return html`
+    ${section(`Ring devices for ${person.name}`)}
+    ${person.devices.length
+      ? html`<div class="card">${person.devices.map((d) => deviceRow(app, person, d))}</div>`
+      : html`<div class="card pad s">
+          No ring device chosen: Wake-up rings ${possessive(person.name)} Companion phones.
+        </div>`}
+    ${app.admin
+      ? html`<button
+          class="addrow"
+          data-action="add-device"
+          @click=${() => {
+            app.sheet = "add-device";
+            void app.loadTargets(true);
+          }}
+        >
+          ${icon("plus")} Add a device <span class="s">phone, speaker, TTS, siren, Alexa, script</span>
+        </button>`
+      : nothing}
+    <div class="hint">If nothing can ring, Wake-up shows a notification in Home Assistant.</div>
+  `;
+}
+
+type Kind = "phone" | "speaker" | "tts" | "siren" | "alexa" | "script";
+
+const KINDS: { value: Kind; label: string }[] = [
+  { value: "phone", label: "Phone" },
+  { value: "speaker", label: "Speaker" },
+  { value: "tts", label: "TTS" },
+  { value: "siren", label: "Siren" },
+  { value: "alexa", label: "Alexa" },
+  { value: "script", label: "Script" },
+];
+
+/** "Add a device": a kind, then one of the home's matching targets with its default way. */
+export function renderAddDevice(app: WakeupApp): TemplateResult {
+  const person = app.person;
+  const targets = app.targets;
+  if (!person) return html``;
+  if (!targets) return html`<div class="hint">Loading the home's devices…</div>`;
+  const kind = (app.ui.addKind as Kind | null) ?? "phone";
+  const used = person.devices.map((d) => d.config);
+  const taken = (c: DeviceConfig): boolean =>
+    used.some((u) => u.way === c.way && (c.device_id ? u.device_id === c.device_id : u.entity === c.entity));
+  const hubEngine = app.snapshot?.hub.tts_engine ?? null;
+  let options: { label: string; config: DeviceConfig }[];
+  if (kind === "phone") {
+    options = [
+      { label: `All of ${possessive(person.name)} phones`, config: { entity: person.person, way: "phone" } },
+      ...targets.phones.map((p) => ({
+        label: `${p.name}${p.os === "ios" ? " (iPhone)" : p.os === "android" ? " (Android)" : ""}`,
+        config: { device_id: p.device_id, way: "phone" as Way },
+      })),
+    ];
+  } else if (kind === "speaker") {
+    options = targets.media_players
+      .filter((m) => !m.alexa)
+      .map((m) => ({ label: m.name, config: { entity: m.entity, way: "media" as Way } }));
+  } else if (kind === "tts") {
+    const engine = hubEngine ?? targets.tts[0]?.entity;
+    options = targets.media_players
+      .filter((m) => !m.alexa)
+      .map((m) => ({
+        label: m.name,
+        config: { entity: m.entity, way: "tts" as Way, ...(engine && !hubEngine ? { tts_engine: engine } : {}) },
+      }));
+  } else if (kind === "alexa") {
+    options = targets.media_players
+      .filter((m) => m.alexa)
+      .map((m) => ({ label: m.name, config: { entity: m.entity, way: "alexa" as Way } }));
+  } else if (kind === "siren") {
+    options = targets.sirens.map((s) => ({ label: s.name, config: { entity: s.entity, way: "siren" as Way } }));
+  } else {
+    options = targets.scripts.map((s) => ({
+      label: s.name,
+      config: { entity: s.entity, way: "script" as Way, script: s.entity },
+    }));
+  }
+  const free = options.filter((o) => !taken(o.config));
+  const add = async (o: { label: string; config: DeviceConfig }): Promise<void> => {
+    if (await saveDevices(app, person, [...used, o.config])) {
+      app.sheet = null;
+      app.toast(`Added ${o.label}`);
+    }
+  };
+  return html`
+    ${segments(KINDS, kind, (v) => app.setUi("addKind", v), "Kind of device")}
+    ${kind === "tts" && !hubEngine && !targets.tts.length
+      ? html`<div class="hint warnbox">Home Assistant has no text-to-speech engine yet.</div>`
+      : nothing}
+    <div class="card flat picklist">
+      ${free.map(
+        (o) =>
+          html`<button class="row rowbtn" @click=${() => void add(o)}>
+            <span class="dk">${icon(WAY_ICON[o.config.way])}</span>
+            <span class="rl"><span class="pn">${o.label}</span></span>
+            ${icon("plus")}
+          </button>`,
+      )}
+      ${free.length ? nothing : html`<div class="row s">Nothing of this kind to add.</div>`}
+    </div>
+  `;
+}

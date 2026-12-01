@@ -1,0 +1,24 @@
+{
+  "name": "wakeup-frontend",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Wake-up view: one Lit bundle with the card and the sidebar panel.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --format=esm --minify --target=es2021 --legal-comments=none --outfile=../custom_components/wakeup/frontend/wakeup.js",
+    "lint": "tsc --noEmit && eslint src dev",
+    "dev:build": "esbuild dev/mock.ts --bundle --format=iife --target=es2021 --sourcemap --outfile=dev/out/dev.js"
+  },
+  "dependencies": {
+    "lit": "3.3.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "playwright-core": "1.65.1",
+    "typescript": "6.0.2",
+    "typescript-eslint": "8.74.0"
+  }
+}

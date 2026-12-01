@@ -19,7 +19,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
@@ -35,6 +35,7 @@ from .const import (
     CONF_ALARMS,
     CONF_ASLEEP_SENSORS,
     CONF_HOME_ZONE,
+    CONF_PANEL,
     CONF_PERSON,
     CONF_PRAYER_ENTRY,
     CONF_RING_DEVICES,
@@ -44,6 +45,7 @@ from .const import (
     CONF_TTS_ENGINE,
     CONF_WAKE_GROUPS,
     DEFAULT_HOME_ZONE,
+    DEFAULT_PANEL,
     DELETED_KEEP,
     DEV_ENTITY,
     DEV_SCRIPT,
@@ -65,6 +67,7 @@ from .const import (
     S_PLANNED,
     S_RING_SOUND,
     S_SOUND_ON,
+    SIGNAL_CHANGED,
     SOURCE_SELF,
     SUBENTRY_PERSON,
 )
@@ -213,6 +216,11 @@ class WakeupHub:
         return self.entry.options.get(CONF_HOME_ZONE) or DEFAULT_HOME_ZONE
 
     @property
+    def panel(self) -> bool:
+        """The sidebar panel "Wake-up" is shown."""
+        return bool(self.entry.options.get(CONF_PANEL, DEFAULT_PANEL))
+
+    @property
     def tts_engine(self) -> str | None:
         """The default TTS engine for devices of the way tts."""
         return self.entry.options.get(CONF_TTS_ENGINE) or None
@@ -294,6 +302,7 @@ class WakeupHub:
                 if alarm_id not in alarm_ids:
                     self.trash_alarm(sid, {ALARM_ID: alarm_id, ALARM_NAME: "Alarm", ALARM_DAYS: []})
             self.controllers[sid] = PersonController(self.hass, self, subentry)
+            self.controllers[sid].async_add_listener(self.async_view_changed)
         self._previous_planned = previous
 
         self._unsubs.append(self.hass.bus.async_listen(EVENT_PHONE_ACTION, self._phone_action))
@@ -365,6 +374,11 @@ class WakeupHub:
             renames.live.pop(self.entry.entry_id)
         await self.store.async_flush()
 
+    @callback
+    def async_view_changed(self) -> None:
+        """Tell the view's subscriptions that something they show changed (they debounce)."""
+        async_dispatcher_send(self.hass, SIGNAL_CHANGED)
+
     # ----- events --------------------------------------------------------------
 
     def _controllers_for(self, person: Any) -> list[PersonController]:
@@ -410,8 +424,15 @@ class WakeupHub:
     # ----- clock alarms (subentry data) -------------------------------------------
 
     @callback
-    def async_add_alarm(self, subentry_id: str) -> str:
-        """Add a clock alarm (07:00, off) to the person; the entry reloads."""
+    def async_add_alarm(
+        self,
+        subentry_id: str,
+        *,
+        name: str | None = None,
+        days: list[int] | None = None,
+        values: dict[str, Any] | None = None,
+    ) -> str:
+        """Add a clock alarm (07:00, off, unless values say otherwise); the entry reloads."""
         subentry = self.entry.subentries[subentry_id]
         alarms = [dict(a) for a in subentry.data.get(CONF_ALARMS) or []]
         names = {a.get(ALARM_NAME) for a in alarms}
@@ -419,8 +440,9 @@ class WakeupHub:
         while f"Alarm {number}" in names:
             number += 1
         alarm_id = uuid.uuid4().hex[:8]
-        alarms.append({ALARM_ID: alarm_id, ALARM_NAME: f"Alarm {number}", ALARM_DAYS: []})
-        self.store.alarm(subentry_id, alarm_id)
+        alarms.append({ALARM_ID: alarm_id, ALARM_NAME: name or f"Alarm {number}", ALARM_DAYS: list(days or [])})
+        self.store.alarm(subentry_id, alarm_id).update(values or {})
+        # The store first: updating the subentry can run the whole reload at once (L8).
         self.store.async_save()
         self.hass.config_entries.async_update_subentry(
             self.entry, subentry, data={**subentry.data, CONF_ALARMS: alarms}
@@ -453,12 +475,20 @@ class WakeupHub:
         )
 
     @callback
-    def async_restore_alarm(self, subentry_id: str) -> str:
-        """Bring back the newest deleted clock alarm with its ID and values; the entry reloads."""
+    def async_restore_alarm(self, subentry_id: str, alarm_id: str | None = None) -> str:
+        """Bring back a deleted clock alarm (the newest, or the one with this ID) with its ID
+        and values; the entry reloads."""
         person = self.store.person(subentry_id)
-        if not person[S_DELETED]:
+        deleted = person[S_DELETED]
+        index = len(deleted) - 1
+        if alarm_id is not None:
+            index = next(
+                (i for i in range(len(deleted) - 1, -1, -1) if (deleted[i].get("alarm") or {}).get(ALARM_ID) == alarm_id),
+                -1,
+            )
+        if index < 0:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="nothing_to_restore")
-        item = person[S_DELETED].pop()
+        item = deleted.pop(index)
         subentry = self.entry.subentries[subentry_id]
         alarms = [dict(a) for a in subentry.data.get(CONF_ALARMS) or []]
         alarm = dict(item["alarm"])

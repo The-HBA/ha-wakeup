@@ -273,6 +273,16 @@ def _way_fields(device: dict[str, Any]) -> dict[Any, Any]:
     return fields
 
 
+# The way options that apply to each target domain ("device": a phone picked by device).
+WAY_KEYS: dict[str, tuple[str, ...]] = {
+    "person": (DEV_SCRIPT, DEV_OPEN_VIEW, DEV_VIEW_PATH, DEV_ALARM_MAX),
+    "notify": (DEV_SCRIPT, DEV_OPEN_VIEW, DEV_VIEW_PATH, DEV_ALARM_MAX),
+    "device": (DEV_SCRIPT, DEV_OPEN_VIEW, DEV_VIEW_PATH, DEV_ALARM_MAX),
+    "media_player": (DEV_SCRIPT, DEV_TTS_ENGINE, DEV_MESSAGE, DEV_ALEXA_TYPE),
+    "siren": (DEV_SCRIPT, DEV_TONE),
+}
+
+
 def _apply_way_fields(device: dict[str, Any], user_input: dict[str, Any]) -> None:
     """Store the way fields the page showed; empty optional fields are removed."""
     domain = target_domain(device)
@@ -280,14 +290,7 @@ def _apply_way_fields(device: dict[str, Any], user_input: dict[str, Any]) -> Non
     device[DEV_WAY] = user_input.get(DEV_WAY) if user_input.get(DEV_WAY) in choices else choices[0]
     if domain == "script":
         device[DEV_SCRIPT] = device[DEV_ENTITY]
-    keys = {
-        "person": (DEV_SCRIPT, DEV_OPEN_VIEW, DEV_VIEW_PATH, DEV_ALARM_MAX),
-        "notify": (DEV_SCRIPT, DEV_OPEN_VIEW, DEV_VIEW_PATH, DEV_ALARM_MAX),
-        "device": (DEV_SCRIPT, DEV_OPEN_VIEW, DEV_VIEW_PATH, DEV_ALARM_MAX),
-        "media_player": (DEV_SCRIPT, DEV_TTS_ENGINE, DEV_MESSAGE, DEV_ALEXA_TYPE),
-        "siren": (DEV_SCRIPT, DEV_TONE),
-    }.get(domain, ())
-    for key in keys:
+    for key in WAY_KEYS.get(domain, ()):
         value = user_input.get(key)
         if isinstance(value, str):
             value = value.strip()
@@ -415,6 +418,29 @@ def _clean_group(group_id: str, user_input: dict[str, Any], old: dict[str, Any] 
     }
 
 
+def new_person(hass: Any, person: str, user_input: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The title and data of a new person subentry (the flow's Add person, and the view's)."""
+    state = hass.states.get(person)
+    title = state.name if state and state.name else person.split(".", 1)[-1]
+    data = _clean_person_data(hass, user_input, {})
+    data[CONF_PERSON] = person
+    data[CONF_WAKE_GROUPS] = []
+    data[CONF_ALARMS] = []
+    return title, data
+
+
+def _clean_person_data(hass: Any, user_input: dict[str, Any], old: dict[str, Any]) -> dict[str, Any]:
+    data = dict(old)
+    data[CONF_ASLEEP_SENSORS] = list(user_input.get(CONF_ASLEEP_SENSORS) or [])
+    data[CONF_ASLEEP_MODE] = user_input.get(CONF_ASLEEP_MODE, ASLEEP_ANY)
+    data[CONF_RING_DEVICES] = _merge_devices(
+        hass, old.get(CONF_RING_DEVICES) or [], list(user_input.get(CONF_RING_DEVICES) or [])
+    )
+    data[CONF_RINGING_FLAG] = user_input.get(CONF_RINGING_FLAG) or None
+    data[CONF_SNOOZE_TIMER] = user_input.get(CONF_SNOOZE_TIMER) or None
+    return data
+
+
 def _free_alarm_name(alarms: list[dict[str, Any]]) -> str:
     """The first "Alarm N" not in use (the hub's New alarm button uses the same rule)."""
     names = {a.get(ALARM_NAME) for a in alarms}
@@ -454,27 +480,14 @@ class PersonSubentryFlow(ConfigSubentryFlow):
             entry = self._get_entry()
             if any(s.unique_id == person for s in entry.subentries.values()):
                 return self.async_abort(reason="already_configured")
-            state = self.hass.states.get(person)
-            title = state.name if state and state.name else person.split(".", 1)[-1]
-            data = self._clean_person(user_input, {})
-            data[CONF_PERSON] = person
-            data[CONF_WAKE_GROUPS] = []
-            data[CONF_ALARMS] = []
+            title, data = new_person(self.hass, person, user_input)
             return self.async_create_entry(title=title, data=data, unique_id=person)
         return self.async_show_form(
             step_id="user", data_schema=_person_schema({}, with_person=True), errors=errors
         )
 
     def _clean_person(self, user_input: dict[str, Any], old: dict[str, Any]) -> dict[str, Any]:
-        data = dict(old)
-        data[CONF_ASLEEP_SENSORS] = list(user_input.get(CONF_ASLEEP_SENSORS) or [])
-        data[CONF_ASLEEP_MODE] = user_input.get(CONF_ASLEEP_MODE, ASLEEP_ANY)
-        data[CONF_RING_DEVICES] = _merge_devices(
-            self.hass, old.get(CONF_RING_DEVICES) or [], list(user_input.get(CONF_RING_DEVICES) or [])
-        )
-        data[CONF_RINGING_FLAG] = user_input.get(CONF_RINGING_FLAG) or None
-        data[CONF_SNOOZE_TIMER] = user_input.get(CONF_SNOOZE_TIMER) or None
-        return data
+        return _clean_person_data(self.hass, user_input, old)
 
     # ----- reconfigure ------------------------------------------------------------
 

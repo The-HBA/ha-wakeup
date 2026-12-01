@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wake-up view (mock)</title>
+    <style>
+      /* Roboto from dev/fonts (not committed; scripts/screenshots.mjs copies it), else the system's. */
+      @font-face {
+        font-family: "Roboto";
+        src: url("fonts/Roboto.ttf"), local("Roboto");
+        font-weight: 100 900;
+      }
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+      }
+      body {
+        background: #f4f5f7;
+      }
+      body.dark {
+        background: #111111;
+      }
+      /* Like Home Assistant: partial-panel-resolver is inline and ha-panel-custom a block with no
+         height, so the panel must give itself a height (the bug of 2026-12-01). */
+      #root {
+        display: inline;
+      }
+      #root > div {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"><div id="panel-custom"></div></div>
+    <script src="out/dev.js"></script>
+  </body>
+</html>

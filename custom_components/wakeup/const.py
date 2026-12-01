@@ -34,6 +34,14 @@ CONF_RING_SCRIPT: Final = "ring_script"
 CONF_WAKE_SCRIPT: Final = "wake_script"
 
 DEFAULT_HOME_ZONE: Final = "zone.home"
+DEFAULT_PANEL: Final = True
+
+# The view (#24, #30): the dispatcher signal sent on every change a snapshot shows.
+SIGNAL_CHANGED: Final = f"{DOMAIN}_changed"
+# Appearance (#34), in the hub's store under "appearance" {home, users: {user id: ...}}.
+ACCENT_THEME: Final = "theme"
+MODES: Final = ["auto", "light", "dark"]
+APPEARANCE_DEFAULT: Final[dict] = {"accent": ACCENT_THEME, "mode": "auto"}
 
 # Person subentry
 SUBENTRY_PERSON: Final = "person"

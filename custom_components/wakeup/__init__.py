@@ -10,10 +10,11 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 from homeassistant.util import slugify
 import voluptuous as vol
 
-from . import sounds, ways, websocket
+from . import frontend, sounds, ways, websocket
 from .const import (
     ATTR_PERSON,
     CONF_PANEL,
@@ -40,6 +41,7 @@ from .const import (
 )
 from .controller import PersonController
 from .hub import WakeupConfigEntry, WakeupHub, async_follow_renames
+from .snapshot import DATA_VERSION
 from .store import SettingsStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,9 +52,12 @@ SERVICE_SCHEMA = vol.Schema({vol.Required(ATTR_PERSON): cv.entity_id})
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the services, the websocket commands and the sound download view."""
+    """Register the services, the websocket commands, the sound download view and the view's files."""
+    integration = await async_get_integration(hass, DOMAIN)
+    hass.data[DATA_VERSION] = str(integration.version or "0")
     websocket.async_register(hass)
     hass.http.register_view(sounds.SoundView())
+    await frontend.async_setup_static(hass, hass.data[DATA_VERSION])
     async_follow_renames(hass)
 
     def _controllers(call: ServiceCall) -> list[PersonController]:
@@ -149,6 +154,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: WakeupConfigEntry) -> bo
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     _remove_stale_entities(hass, entry, hub)
     hub.async_start()
+    if hub.panel:
+        await frontend.async_add_panel(hass, hass.data.get(DATA_VERSION, "0"))
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 
@@ -175,6 +182,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: WakeupConfigEntry) -> b
     """Unload a config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        frontend.async_remove_panel(hass)
         await entry.runtime_data.async_unload()
     return unloaded
 

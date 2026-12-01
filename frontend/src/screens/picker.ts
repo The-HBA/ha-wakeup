@@ -1,0 +1,91 @@
+/** Bottom sheets: the person picker (with "Add a person") and "Restore an alarm". */
+import { html, nothing, type TemplateResult } from "lit";
+import type { WakeupApp } from "../app";
+import { clock, repeatText } from "../format";
+import { icon } from "../icons";
+import { avatar } from "../ui";
+
+export function renderPicker(app: WakeupApp): TemplateResult {
+  const shown = app.person;
+  const candidates = (app.targets?.people ?? []).filter((p) => !p.added);
+  const adding = app.ui.addPerson === true;
+  return html`
+    <div class="plist" role="listbox" aria-label="People">
+      ${app.people.map((p) => {
+        const sel = p.id === shown?.id;
+        const next = p.next ? `Next: ${p.next.name} ${clock(p.next.time, app.zone)}` : "Next: No alarm set";
+        return html`<button
+          class="prow2 ${sel ? "sel" : ""}"
+          role="option"
+          aria-selected=${sel ? "true" : "false"}
+          @click=${() => app.pick(p.id)}
+        >
+          ${avatar(p.name, p.picture, true)}
+          <span class="rl"><span class="pn">${p.name}</span><span class="s">${next}</span></span>
+          ${sel ? html`<span class="dot" aria-hidden="true"></span>` : nothing}
+        </button>`;
+      })}
+    </div>
+    ${app.admin
+      ? html`<button
+            class="prow2 add"
+            aria-expanded=${adding ? "true" : "false"}
+            @click=${() => app.setUi("addPerson", !adding)}
+          >
+            <span class="av big ghost">${icon("plus")}</span>
+            <span class="rl"><span class="pn">Add a person</span><span class="s">Admins only</span></span>
+          </button>
+          ${adding
+            ? candidates.length
+              ? html`<div class="chips pad-l">
+                  ${candidates.map(
+                    (c) =>
+                      html`<button
+                        class="rep"
+                        @click=${async () => {
+                          const answer = await app.call("wakeup/person/add", { entity: c.entity });
+                          if (answer && typeof answer.person === "string") {
+                            app.targets = null;
+                            app.pick(answer.person);
+                          }
+                        }}
+                      >
+                        ${c.name}
+                      </button>`,
+                  )}
+                </div>`
+              : html`<div class="hint">Every person of Home Assistant has alarms already.</div>`
+            : nothing}`
+      : nothing}
+    <div class="hint">Opened from a ringing phone or the bedside screen, the view picks the person who rings.</div>
+  `;
+}
+
+export function renderRestore(app: WakeupApp): TemplateResult {
+  const person = app.person;
+  if (!person) return html``;
+  const trash = [...person.trash].reverse();
+  return html`<div class="card flat">
+      ${trash.map(
+        (t) =>
+          html`<div class="row">
+            <span class="rl">
+              <span class="t num sm">${t.time}</span>
+              <span class="s">${t.name || "Alarm"} · ${repeatText(t, app.now, app.zone)}</span>
+            </span>
+            <button
+              class="btn ghost"
+              @click=${async () => {
+                if (await app.call("wakeup/alarm/restore", { person: person.id, alarm: t.id })) {
+                  app.sheet = person.trash.length > 1 ? "restore" : null;
+                  app.toast(`Restored ${t.name || t.time}`);
+                }
+              }}
+            >
+              ${icon("restore")} Restore
+            </button>
+          </div>`,
+      )}
+    </div>
+    ${trash.length ? nothing : html`<div class="hint">No deleted alarms.</div>`}`;
+}

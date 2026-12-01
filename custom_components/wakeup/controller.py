@@ -147,6 +147,8 @@ class RingState:
     snoozed_until: datetime | None = None
     alarm_sound: str | None = None
     targets_ok: int = 0
+    # A test ring of one ring device (its id); None: every enabled device.
+    only_device: str | None = None
     # Media volumes before the ring {entity: level}, set back when it ends (also after a reload).
     volumes: dict[str, float] = field(default_factory=dict)
     # Restored while snoozed: the ring loop starts when the snooze ends.
@@ -168,6 +170,7 @@ class RingState:
             "snoozed_until": self.snoozed_until.isoformat() if self.snoozed_until else None,
             "alarm_sound": self.alarm_sound,
             "targets_ok": self.targets_ok,
+            "only_device": self.only_device,
             "volumes": dict(self.volumes),
         }
 
@@ -193,6 +196,7 @@ class RingState:
                 snoozed_until=snoozed,
                 alarm_sound=data.get("alarm_sound"),
                 targets_ok=int(data.get("targets_ok") or 0),
+                only_device=data.get("only_device") or None,
                 volumes={str(k): float(v) for k, v in (data.get("volumes") or {}).items()},
             )
         except (KeyError, TypeError, ValueError):
@@ -779,6 +783,7 @@ class PersonController:
         }
         self._fade_records()[group[GRP_ID]] = record
         self.hub.store.async_save()
+        self.hub.async_view_changed()
         await self._begin_fade(group, record)
 
     async def _begin_fade(self, group: dict[str, Any], record: dict[str, Any]) -> None:
@@ -825,6 +830,7 @@ class PersonController:
             run.stop()
         if self._fade_records().pop(group_id, None) is not None:
             self.hub.store.async_save()
+            self.hub.async_view_changed()
 
     @callback
     def _stop_fades(self, until: datetime) -> None:
@@ -894,13 +900,17 @@ class PersonController:
         """The sounds switched on for this person."""
         return [s for s in self.hub.sounds if self.map_value(S_SOUND_ON, s, True)]
 
-    def device_plans(self, alarm_sound: str | None) -> list[ringer.DevicePlan]:
-        """The enabled ring devices with the sounds, volume and repeat of this ring."""
+    def device_plans(self, alarm_sound: str | None, only_device: str | None = None) -> list[ringer.DevicePlan]:
+        """The enabled ring devices (or the one device of a test) with this ring's sounds, volume and repeat."""
         known = self.hub.sounds
         if alarm_sound not in known:  # random, or a sound removed from the hub
             alarm_sound = None
         plans = []
-        for device in self._ring_devices_enabled():
+        if only_device is not None:
+            devices = [d for d in self.ring_devices if d.get(DEV_ID) == only_device]
+        else:
+            devices = self._ring_devices_enabled()
+        for device in devices:
             ref = device_ref(device)
             device_sound = self.map_value(S_RING_SOUND, ref, SOUND_RANDOM)
             sounds = engine.resolve_sounds(
@@ -952,13 +962,24 @@ class PersonController:
         return variables
 
     async def async_ring(
-        self, name: str, kind: str, prayer: str | None = None, alarm_sound: str | None = None
+        self,
+        name: str,
+        kind: str,
+        prayer: str | None = None,
+        alarm_sound: str | None = None,
+        *,
+        only_device: str | None = None,
     ) -> bool:
-        """Start ringing now (if asleep, or always for a test). Returns True when it rang."""
-        async with self._ring_lock:
-            return await self._async_ring(name, kind, prayer, alarm_sound)
+        """Start ringing now (if asleep, or always for a test). Returns True when it rang.
 
-    async def _async_ring(self, name: str, kind: str, prayer: str | None, alarm_sound: str | None) -> bool:
+        ``only_device`` (a ring device id, tests only) rings that one device, even if it is off.
+        """
+        async with self._ring_lock:
+            return await self._async_ring(name, kind, prayer, alarm_sound, only_device if kind == KIND_TEST else None)
+
+    async def _async_ring(
+        self, name: str, kind: str, prayer: str | None, alarm_sound: str | None, only_device: str | None = None
+    ) -> bool:
         if self._stopped:
             return False
         is_test = kind == KIND_TEST
@@ -968,7 +989,7 @@ class PersonController:
         if not is_test and not self.asleep:
             _LOGGER.info("%s: %s alarm not rung, the person is awake", self.name, name)
             return False
-        plans = self.device_plans(alarm_sound)
+        plans = self.device_plans(alarm_sound, only_device)
         if not plans:
             message = f"Nothing could ring for {self.name}'s {name} alarm: every device is off."
             _LOGGER.warning(message)
@@ -1016,6 +1037,7 @@ class PersonController:
             snooze_limit=int(self.setting(S_SNOOZE_LIMIT) or 0),
             snooze_minutes=int(self.setting(S_SNOOZE_MINUTES) or 0),
             alarm_sound=alarm_sound,
+            only_device=only_device,
         )
         self.last_end_reason = None
         self._arm_deadline()
@@ -1077,7 +1099,7 @@ class PersonController:
         self._arm_deadline()
         self._ring_changed()
         _LOGGER.warning("%s: the %s alarm was ringing before a reload or restart; ringing again", self.name, ring.name)
-        await self._start_loop(self.device_plans(ring.alarm_sound), duration)
+        await self._start_loop(self.device_plans(ring.alarm_sound, ring.only_device), duration)
 
     @callback
     def _restore_ring(self) -> None:

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from homeassistant.components.frontend import DATA_EXTRA_JS_URL_ES5, DATA_EXTRA_MODULE_URL, UrlManager
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import entity_registry as er
@@ -26,6 +27,15 @@ TZ = "Europe/Istanbul"
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: Any) -> None:
     """Load custom_components/."""
+
+
+@pytest.fixture(autouse=True)
+def frontend_stand_in(hass: HomeAssistant) -> None:
+    """Mark frontend and panel_custom as set up: the real frontend needs the home-assistant-frontend
+    package, which the test requirements leave out. Wake-up only adds a module URL and a panel."""
+    hass.data[DATA_EXTRA_MODULE_URL] = UrlManager(lambda *_args: None, [])
+    hass.data[DATA_EXTRA_JS_URL_ES5] = UrlManager(lambda *_args: None, [])
+    hass.config.components.update({"frontend", "panel_custom"})
 
 
 @pytest.fixture(autouse=True)

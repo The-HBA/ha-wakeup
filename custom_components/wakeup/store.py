@@ -8,7 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
-from .const import ALARM_DEFAULTS, DOMAIN, PERSON_DEFAULTS, S_ALARMS, S_DELETED
+from .const import ALARM_DEFAULTS, APPEARANCE_DEFAULT, DOMAIN, PERSON_DEFAULTS, S_ALARMS, S_DELETED
 
 STORAGE_VERSION = 1
 # Person values kept per entity ID (a rename moves them).
@@ -17,7 +17,10 @@ SAVE_DELAY = 1
 
 
 class SettingsStore:
-    """One file per hub entry: ``{"people": {subentry_id: {...}}}``."""
+    """One file per hub entry: ``{"people": {subentry_id: {...}}, "appearance": {...}}``.
+
+    ``appearance`` (#34) is ``{"home": {accent, mode}, "users": {user id: {accent, mode}}}``.
+    """
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Create the store."""
@@ -61,6 +64,36 @@ class SettingsStore:
         """One clock alarm's values with defaults, without creating an entry for it."""
         stored = self.person(subentry_id)[S_ALARMS].get(alarm_id) or {}
         return {**ALARM_DEFAULTS, **stored}
+
+    def _appearance(self) -> dict[str, Any]:
+        stored = self.data.get("appearance")
+        if not isinstance(stored, dict):
+            stored = self.data["appearance"] = {}
+        if not isinstance(stored.get("users"), dict):
+            stored["users"] = {}
+        return stored
+
+    def appearance_home(self) -> dict[str, Any]:
+        """The home's colours, filled with defaults."""
+        home = self._appearance().get("home")
+        return {**APPEARANCE_DEFAULT, **(home if isinstance(home, dict) else {})}
+
+    def appearance_user(self, user_id: str | None) -> dict[str, Any] | None:
+        """One user's colours, or None when the user chose none."""
+        user = self._appearance()["users"].get(user_id) if user_id else None
+        return {**APPEARANCE_DEFAULT, **user} if isinstance(user, dict) else None
+
+    @callback
+    def set_appearance(self, user_id: str | None, value: dict[str, Any] | None) -> None:
+        """Store the home's colours (user_id None) or one user's (None drops the user's)."""
+        appearance = self._appearance()
+        if user_id is None:
+            appearance["home"] = dict(value or {})
+        elif value is None:
+            appearance["users"].pop(user_id, None)
+        else:
+            appearance["users"][user_id] = dict(value)
+        self.async_save()
 
     @callback
     def move_entity(self, old: str, new: str) -> None:
