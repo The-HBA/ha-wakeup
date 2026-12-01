@@ -16,7 +16,7 @@
           "prayer_entry": "The Islamic Prayer Times entry of the home's city. Lights and other wake actions run only for people in this city.",
           "home_zone": "Wake actions run only while the person is in this zone.",
           "tts_engine": "Used by ring devices of the way TTS that choose no engine of their own.",
-          "panel": "A Wake-up page in the sidebar (the view comes with version 0.2)."
+          "panel": "A Wake-up page in the sidebar with the Wake-up view."
         }
       }
     },
@@ -40,7 +40,7 @@
           "prayer_entry": "The Islamic Prayer Times entry of the home's city. Lights and other wake actions run only for people in this city.",
           "home_zone": "Wake actions run only while the person is in this zone.",
           "tts_engine": "Used by ring devices of the way TTS that choose no engine of their own.",
-          "panel": "A Wake-up page in the sidebar (the view comes with version 0.2)."
+          "panel": "A Wake-up page in the sidebar with the Wake-up view."
         }
       }
     }

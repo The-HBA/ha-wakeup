@@ -65,8 +65,8 @@ HELP = {
             "Tap Import custom sound and choose the downloaded file.",
             "Restart the iPhone once, so iOS finds the new sound.",
         ],
-        "note": "Critical alerts play at most 30 seconds of a .wav, .caf or .aiff sound: "
-        "a longer sound is cut at 30 seconds, and other formats play the default sound.",
+        "note": "iPhones play a custom .wav, .caf or .aiff sound shorter than 30 seconds; "
+        "a longer sound or another format plays the default sound instead.",
         "rename_note": "The iPhone knows a sound by its file name: after a rename, import it again.",
     },
     "android": "Android phones ring on the alarm stream with the sound chosen on the phone: "

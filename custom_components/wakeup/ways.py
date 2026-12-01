@@ -38,7 +38,7 @@ DEFAULT_MESSAGE = "Good morning {name}. It is {time}."
 # Seconds between two rounds when the device sets none. 0: the way decides (media players
 # ring again when they stop playing, sirens when they turn off, scripts once).
 DEFAULT_REPEAT = {
-    WAY_PHONE: 30,  # iOS plays at most 30 s of a notification sound
+    WAY_PHONE: 30,  # iOS custom notification sounds last under 30 s
     WAY_MEDIA: 0,
     WAY_TTS: 30,
     WAY_SIREN: 0,
