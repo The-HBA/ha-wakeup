@@ -219,6 +219,26 @@ async def test_renamed_entities_are_followed(hass, make_entry) -> None:
     assert hass.states.get(entity_id(hass, entry, "ring_media_player_bedroom")).state == "off"
 
 
+async def test_rename_while_unloaded_is_followed(hass, make_entry) -> None:
+    """The listener once lived in the hub: a rename made between two hubs (a reload) was lost."""
+    registry = er.async_get(hass)
+    bedside = registry.async_get_or_create("media_player", "test", "bedside", suggested_object_id="bedside")
+    hass.states.async_set(bedside.entity_id, "idle", {"friendly_name": "Bedside"})
+    entry = make_entry(ring_devices=[{"entity": PERSON}, {"entity": bedside.entity_id}])
+    await setup_entry(hass, entry)
+    await call(hass, "switch", "turn_off", entity_id(hass, entry, "ring_media_player_bedside"))
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry.async_update_entity(bedside.entity_id, new_entity_id="media_player.bedroom")
+    await hass.async_block_till_done()
+    data = next(iter(entry.subentries.values())).data
+    assert strip_ids(data["ring_devices"])[1]["entity"] == "media_player.bedroom"
+
+    await setup_entry(hass, entry)
+    assert hass.states.get(entity_id(hass, entry, "ring_media_player_bedroom")).state == "off"
+
+
 async def test_reconfigure_devices_applies_without_a_restart(hass, make_entry, script_calls) -> None:
     """The devices step once edited the subentry's own dicts, so no reload happened."""
     entry = make_entry()

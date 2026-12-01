@@ -11,6 +11,8 @@ from homeassistant.helpers.storage import Store
 from .const import ALARM_DEFAULTS, DOMAIN, PERSON_DEFAULTS, S_ALARMS, S_DELETED
 
 STORAGE_VERSION = 1
+# Person values kept per entity ID (a rename moves them).
+ENTITY_KEYED = ("use_sensor", "ring_on", "ring_sound", "volume")
 SAVE_DELAY = 1
 
 
@@ -59,6 +61,16 @@ class SettingsStore:
         """One clock alarm's values with defaults, without creating an entry for it."""
         stored = self.person(subentry_id)[S_ALARMS].get(alarm_id) or {}
         return {**ALARM_DEFAULTS, **stored}
+
+    @callback
+    def move_entity(self, old: str, new: str) -> None:
+        """Move the values kept under an entity ID that was renamed."""
+        for values in self.data.setdefault("people", {}).values():
+            for key in ENTITY_KEYED:
+                kept = values.get(key)
+                if isinstance(kept, dict) and old in kept:
+                    kept[new] = kept.pop(old)
+        self.async_save()
 
     @callback
     def prune(self, keep: set[str]) -> None:

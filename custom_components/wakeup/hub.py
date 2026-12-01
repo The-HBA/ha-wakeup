@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import datetime
 import logging
 from typing import Any
@@ -12,6 +13,7 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryChange,
     ConfigEntryState,
+    ConfigSubentry,
 )
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
@@ -20,6 +22,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util import dt as dt_util
+from homeassistant.util.hass_dict import HassKey
 
 from . import sounds as sound_files
 from .const import (
@@ -71,6 +74,100 @@ from .store import SettingsStore
 _LOGGER = logging.getLogger(__name__)
 
 type WakeupConfigEntry = ConfigEntry[WakeupHub]
+
+
+@dataclass
+class Renames:
+    """Entity ID renames, followed for every Wake-up entry whether it is loaded or not.
+
+    The listener lives as long as Home Assistant, not per hub: a hub's listener missed a
+    rename made while a reload was between the old hub and the new one.
+    """
+
+    # Hubs whose store is loaded, by entry ID; a rename moves their dashboard values at once.
+    live: dict[str, WakeupHub] = field(default_factory=dict)
+    # Moves for entries without a loaded store; the next hub makes them after loading it.
+    pending: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+
+
+DATA_RENAMES: HassKey[Renames] = HassKey(f"{DOMAIN}_renames")
+
+
+@callback
+def async_follow_renames(hass: HomeAssistant) -> CALLBACK_TYPE:
+    """Follow entity ID changes in every Wake-up entry (called once, from async_setup)."""
+    hass.data.setdefault(DATA_RENAMES, Renames())
+
+    @callback
+    def _renamed(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        data = event.data
+        if data["action"] != "update" or "old_entity_id" not in data:
+            return
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            _follow_rename(hass, entry, data["old_entity_id"], data["entity_id"])
+
+    return hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _renamed)
+
+
+@callback
+def _follow_rename(hass: HomeAssistant, entry: ConfigEntry, old: str, new: str) -> None:
+    """Swap one entity ID in the person subentries, the options and the dashboard values."""
+
+    def swap(value: Any) -> Any:
+        return new if value == old else value
+
+    def swap_list(values: Any) -> list[Any]:
+        return [swap(v) for v in values or []]
+
+    updates: list[tuple[ConfigSubentry, dict[str, Any], str | None]] = []
+    for subentry in list(entry.subentries.values()):
+        if subentry.subentry_type != SUBENTRY_PERSON:
+            continue
+        sub = dict(subentry.data)
+        changed: dict[str, Any] = {
+            CONF_PERSON: swap(sub.get(CONF_PERSON)),
+            CONF_ASLEEP_SENSORS: swap_list(sub.get(CONF_ASLEEP_SENSORS)),
+            CONF_RING_DEVICES: [
+                {**d, **{k: swap(d[k]) for k in (DEV_ENTITY, DEV_SCRIPT, DEV_TTS_ENGINE) if k in d}}
+                for d in sub.get(CONF_RING_DEVICES) or []
+            ],
+            CONF_RINGING_FLAG: swap(sub.get(CONF_RINGING_FLAG)),
+            CONF_SNOOZE_TIMER: swap(sub.get(CONF_SNOOZE_TIMER)),
+            CONF_WAKE_GROUPS: [
+                {
+                    **g,
+                    **{k: swap_list(g.get(k)) for k in (GRP_LIGHTS, GRP_TURN_OFF, GRP_ONLY_WHEN)},
+                    **({GRP_SCRIPT: swap(g[GRP_SCRIPT])} if GRP_SCRIPT in g else {}),
+                }
+                for g in sub.get(CONF_WAKE_GROUPS) or []
+            ],
+        }
+        if all(changed[k] == sub[k] for k in changed if k in sub):
+            continue
+        unique_id = changed[CONF_PERSON] if sub.get(CONF_PERSON) == old else subentry.unique_id
+        updates.append((subentry, {**sub, **{k: v for k, v in changed.items() if k in sub}}, unique_id))
+    changed_any = bool(updates)
+    if changed_any:
+        # The dashboard values kept under the old entity ID move first: updating a subentry
+        # can run the whole reload at once (eager tasks), and the new hub reads the store.
+        renames = hass.data.setdefault(DATA_RENAMES, Renames())
+        if (hub := renames.live.get(entry.entry_id)) is not None:
+            hub.store.move_entity(old, new)
+        else:
+            renames.pending.setdefault(entry.entry_id, []).append((old, new))
+    for subentry, data, unique_id in updates:
+        hass.config_entries.async_update_subentry(entry, subentry, data=data, unique_id=unique_id)
+    options = dict(entry.options)
+    if old in (options.get(CONF_TTS_ENGINE), options.get(CONF_HOME_ZONE)):
+        for key in (CONF_TTS_ENGINE, CONF_HOME_ZONE):
+            if key in options:
+                options[key] = swap(options[key])
+        hass.config_entries.async_update_entry(entry, options=options)
+        changed_any = True
+    if changed_any and entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
+        # A setup going on may have read the old ID, and its update listener is not added
+        # yet: reload once it is done (the reload waits for the setup lock).
+        hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
 class WakeupHub:
@@ -173,6 +270,10 @@ class WakeupHub:
     async def async_setup(self) -> None:
         """Load the store, create the sounds folder and the controllers, start listening."""
         await self.store.async_load()
+        renames = self.hass.data.setdefault(DATA_RENAMES, Renames())
+        for old, new in renames.pending.pop(self.entry.entry_id, []):
+            self.store.move_entity(old, new)
+        renames.live[self.entry.entry_id] = self
         self.media_reason = await sound_files.async_ensure_folder(self.hass)
         if self.media_reason is None:
             self.folder_files = await sound_files.async_folder_files(self.hass)
@@ -195,9 +296,6 @@ class WakeupHub:
             self.controllers[sid] = PersonController(self.hass, self, subentry)
         self._previous_planned = previous
 
-        self._unsubs.append(
-            self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._entity_renamed)
-        )
         self._unsubs.append(self.hass.bus.async_listen(EVENT_PHONE_ACTION, self._phone_action))
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STOP, self._stop_event))
         self._unsubs.append(self.hass.bus.async_listen(EVENT_SNOOZE, self._snooze_event))
@@ -262,6 +360,9 @@ class WakeupHub:
             self._prayer_unsub = None
         for controller in self.controllers.values():
             controller.async_stop_controller()
+        renames = self.hass.data.get(DATA_RENAMES)
+        if renames and renames.live.get(self.entry.entry_id) is self:
+            renames.live.pop(self.entry.entry_id)
         await self.store.async_flush()
 
     # ----- events --------------------------------------------------------------
@@ -451,67 +552,6 @@ class WakeupHub:
         # A changed subentry reloads the entry already; do not reload twice.
         await self.async_refresh_sounds(reload=not pools_changed)
         return new
-
-    # ----- entity ID renames ------------------------------------------------------
-
-    @callback
-    def _entity_renamed(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
-        """Follow an entity ID change in the person subentries and the dashboard values."""
-        data = event.data
-        if data["action"] != "update" or "old_entity_id" not in data:
-            return
-        old, new = data["old_entity_id"], data["entity_id"]
-
-        def swap(value: Any) -> Any:
-            return new if value == old else value
-
-        def swap_list(values: Any) -> list[Any]:
-            return [swap(v) for v in values or []]
-
-        for sid in list(self.controllers):
-            subentry = self.entry.subentries.get(sid)
-            if subentry is None:
-                continue
-            sub = dict(subentry.data)
-            changed: dict[str, Any] = {
-                CONF_PERSON: swap(sub.get(CONF_PERSON)),
-                CONF_ASLEEP_SENSORS: swap_list(sub.get(CONF_ASLEEP_SENSORS)),
-                CONF_RING_DEVICES: [
-                    {**d, **{k: swap(d[k]) for k in (DEV_ENTITY, DEV_SCRIPT, DEV_TTS_ENGINE) if k in d}}
-                    for d in sub.get(CONF_RING_DEVICES) or []
-                ],
-                CONF_RINGING_FLAG: swap(sub.get(CONF_RINGING_FLAG)),
-                CONF_SNOOZE_TIMER: swap(sub.get(CONF_SNOOZE_TIMER)),
-                CONF_WAKE_GROUPS: [
-                    {
-                        **g,
-                        **{k: swap_list(g.get(k)) for k in (GRP_LIGHTS, GRP_TURN_OFF, GRP_ONLY_WHEN)},
-                        **({GRP_SCRIPT: swap(g[GRP_SCRIPT])} if GRP_SCRIPT in g else {}),
-                    }
-                    for g in sub.get(CONF_WAKE_GROUPS) or []
-                ],
-            }
-            if all(changed[k] == sub[k] for k in changed if k in sub):
-                continue
-            # Move the dashboard values kept under the old entity ID.
-            person = self.store.person(sid)
-            for key in ("use_sensor", "ring_on", "ring_sound", "volume"):
-                values = person.get(key) or {}
-                if old in values:
-                    values[new] = values.pop(old)
-            self.store.async_save()
-            self.hass.config_entries.async_update_subentry(
-                self.entry,
-                subentry,
-                data={**sub, **{k: v for k, v in changed.items() if k in sub}},
-                unique_id=changed[CONF_PERSON] if sub.get(CONF_PERSON) == old else subentry.unique_id,
-            )
-        options = dict(self.entry.options)
-        if old in (options.get(CONF_TTS_ENGINE), options.get(CONF_HOME_ZONE)):
-            for key in (CONF_TTS_ENGINE, CONF_HOME_ZONE):
-                if key in options:
-                    options[key] = swap(options[key])
-            self.hass.config_entries.async_update_entry(self.entry, options=options)
 
     @property
     def loaded(self) -> bool:

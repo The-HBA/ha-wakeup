@@ -39,7 +39,7 @@ from .const import (
     SUBENTRY_PERSON,
 )
 from .controller import PersonController
-from .hub import WakeupConfigEntry, WakeupHub
+from .hub import WakeupConfigEntry, WakeupHub, async_follow_renames
 from .store import SettingsStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +53,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the services, the websocket commands and the sound download view."""
     websocket.async_register(hass)
     hass.http.register_view(sounds.SoundView())
+    async_follow_renames(hass)
 
     def _controllers(call: ServiceCall) -> list[PersonController]:
         person = call.data[ATTR_PERSON]
