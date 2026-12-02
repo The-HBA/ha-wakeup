@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from http import HTTPStatus
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import aiohttp
@@ -522,3 +523,111 @@ async def test_rename_refusals(hass, make_entry, media_folder, hass_ws_client, h
     assert answer["error"]["code"] == "unauthorized"
     assert (await ws(reader, type="wakeup/sounds/list"))["success"]  # listing is for everyone
     assert er.async_get(hass)  # registry still fine
+
+
+# ----- the iPhone copy (v0.3, Q6) ---------------------------------------------------------------
+
+FAKE_FFMPEG = """#!/bin/sh
+# A stand-in for ffmpeg: records its arguments and writes a small file at the last one.
+echo "$@" >> "{log}"
+[ "$1" = "-version" ] && {{ echo "ffmpeg version 6.1"; exit 0; }}
+{fail}
+for last; do :; done
+printf 'RIFFfakeWAVE' > "$last"
+"""
+
+
+def fake_ffmpeg(hass: HomeAssistant, tmp_path: Path, *, fail: bool = False) -> Path:
+    """Point Home Assistant's ffmpeg manager at a fake binary; returns its argument log."""
+    log = tmp_path / "ffmpeg-args.txt"
+    script = tmp_path / "ffmpeg"
+    # A failing run writes part of its output first, as a real ffmpeg can.
+    failing = 'for last; do :; done; printf RIFF > "$last"; echo "Invalid data found" >&2; exit 1'
+    script.write_text(FAKE_FFMPEG.format(log=log, fail=failing if fail else ""))
+    script.chmod(0o755)
+    hass.data["ffmpeg"] = SimpleNamespace(binary=str(script))  # FFmpegManager's binary, as ffmpeg's setup stores it
+    return log
+
+
+async def test_iphone_copy_with_ffmpeg(hass, make_entry, media_folder, tmp_path, hass_ws_client, hass_read_only_access_token) -> None:
+    folder = sounds_dir(media_folder)
+    (folder / "Long song.mp3").write_bytes(mp3_cbr(40))
+    log = fake_ffmpeg(hass, tmp_path)
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    client = await hass_ws_client(hass)
+    reader = await hass_ws_client(hass, hass_read_only_access_token)
+    listed = (await ws(client, type="wakeup/sounds/list"))["result"]
+    assert listed["ffmpeg_ok"] is True
+    assert "not_converted" in listed["help"] and "iPhone copy" in listed["help"]["not_converted"]
+
+    assert (await ws(reader, type="wakeup/sounds/iphone_copy", name="Long song.mp3"))["error"]["code"] == "unauthorized"
+    answer = await ws(client, type="wakeup/sounds/iphone_copy", name="Long song.mp3")
+    assert answer["result"] == {"name": "Long song iPhone.wav"}
+    assert (folder / "Long song iPhone.wav").read_bytes() == b"RIFFfakeWAVE"
+    args = log.read_text().splitlines()[-1]
+    assert f"-i {folder / 'Long song.mp3'} -t 29 -ac 1 -ar 48000 -c:a pcm_s16le" in args
+    await hass.async_block_till_done()
+    assert "Long song iPhone.wav" in entry.runtime_data.sounds  # the list was read again
+    # A second copy would overwrite the first: refused. A missing file: not found.
+    assert (await ws(client, type="wakeup/sounds/iphone_copy", name="Long song.mp3"))["error"]["code"] == "not_allowed"
+    assert (await ws(client, type="wakeup/sounds/iphone_copy", name="nope.mp3"))["error"]["code"] == "not_found"
+    assert (await ws(client, type="wakeup/sounds/iphone_copy", name="../x.mp3"))["error"]["code"] == "not_found"
+
+
+async def test_iphone_copy_that_ffmpeg_refuses_leaves_no_file(hass, make_entry, media_folder, tmp_path, hass_ws_client) -> None:
+    folder = sounds_dir(media_folder)
+    (folder / "broken.mp3").write_bytes(b"not a sound")
+    fake_ffmpeg(hass, tmp_path, fail=True)
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    client = await hass_ws_client(hass)
+    answer = await ws(client, type="wakeup/sounds/iphone_copy", name="broken.mp3")
+    assert answer["error"]["code"] == "unknown_error" and "Invalid data" in answer["error"]["message"]
+    assert sorted(p.name for p in folder.iterdir()) == ["broken.mp3"]  # the partial output is gone too
+    long_name = "x" * 192 + ".mp3"
+    (folder / long_name).write_bytes(b"x")
+    answer = await ws(client, type="wakeup/sounds/iphone_copy", name=long_name)
+    assert answer["error"]["code"] == "invalid_format"  # the copy's name would be too long
+
+
+async def test_iphone_copy_without_ffmpeg(hass, make_entry, media_folder, tmp_path, hass_ws_client) -> None:
+    folder = sounds_dir(media_folder)
+    (folder / "song.mp3").write_bytes(mp3_cbr(5))
+    hass.data["ffmpeg"] = SimpleNamespace(binary=str(tmp_path / "no-such-ffmpeg"))
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    client = await hass_ws_client(hass)
+    assert (await ws(client, type="wakeup/sounds/list"))["result"]["ffmpeg_ok"] is False
+    assert (await ws(client, type="wakeup/sounds/iphone_copy", name="song.mp3"))["error"]["code"] == "unavailable"
+    assert sorted(p.name for p in folder.iterdir()) == ["song.mp3"]
+
+
+async def test_iphone_copy_waits_for_the_ring_to_end(hass, make_entry, media_folder, tmp_path, hass_ws_client) -> None:
+    folder = sounds_dir(media_folder)
+    (folder / "song.mp3").write_bytes(mp3_cbr(5))
+    fake_ffmpeg(hass, tmp_path)
+    entry = make_entry()
+    await setup_entry(hass, entry)
+    client = await hass_ws_client(hass)
+    await press(hass, entity_id(hass, entry, "test"))
+    assert (await ws(client, type="wakeup/sounds/iphone_copy", name="song.mp3"))["error"]["code"] == "not_allowed"
+    await press(hass, entity_id(hass, entry, "stop"))
+    assert (await ws(client, type="wakeup/sounds/iphone_copy", name="song.mp3"))["result"] == {"name": "song iPhone.wav"}
+
+
+async def test_rename_follows_an_alarms_own_device_sound(hass, media_folder, hass_ws_client) -> None:
+    from .conftest import make_v3_entry
+    from .test_occurrence import alarm
+
+    folder = sounds_dir(media_folder)
+    make_caf_pcm(folder / "bell.caf", 1)
+    own = alarm("work0001", "Work", {"kind": "clock", "time": "06:00"}, devices=[{"device": "ringscript", "sound": "bell.caf", "volume": None}])
+    entry = await make_v3_entry(hass, alarms=[own])
+    await setup_entry(hass, entry)
+    client = await hass_ws_client(hass)
+    answer = await ws(client, type="wakeup/sounds/rename", name="bell.caf", new_name="gong")
+    assert answer["result"] == {"name": "gong.caf"}
+    await hass.async_block_till_done()
+    (stored,) = next(iter(entry.subentries.values())).data["alarms"]
+    assert stored["devices"] == [{"device": "ringscript", "sound": "gong.caf", "volume": None}]

@@ -68,10 +68,10 @@ async def test_restore_newest_first_and_after_a_flow_delete(hass, make_entry, fr
     first = await add_alarm(hass, entry, "06:30:00")
     second = await add_alarm(hass, entry, "07:30:00")
     await press(hass, entity_id(hass, entry, f"alarm_{first}_delete"))
-    # Delete the second one from Reconfigure.
-    result = await _reconfigure(hass, entry, "pick_alarm")
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"choice": second})
-    await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "x", "delete": True})
+    # Delete the second one another way (the subentry changed outside Wake-up): kept for Restore.
+    subentry = next(iter(entry.subentries.values()))
+    data = {**subentry.data, "alarms": [a for a in subentry.data["alarms"] if a["id"] != second]}
+    hass.config_entries.async_update_subentry(entry, subentry, data=data)
     await hass.async_block_till_done()
     assert alarms(entry) == []
     assert hass.states.get(entity_id(hass, entry, "deleted_alarms")).state == "2"
@@ -107,33 +107,25 @@ async def _reconfigure(hass, entry, choice: str):
     return await hass.config_entries.subentries.async_configure(result["flow_id"], {"next_step_id": choice})
 
 
-async def test_add_alarm_in_reconfigure(hass, make_entry, script_calls, freezer) -> None:
+async def test_new_alarm_rings_with_its_own_sound(hass, make_entry, script_calls, freezer) -> None:
+    """Was "add an alarm in Reconfigure": the view adds alarms since v0.3 (Reconfigure keeps the person and devices)."""
     freezer.move_to(local(2026, 11, 26, 6, 0))
     entry = make_entry()
     await setup_entry(hass, entry)
-    result = await _reconfigure(hass, entry, "add_alarm")
-    assert result["step_id"] == "add_alarm"
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {"name": "Work", "time": "06:45:00", "repeat": "custom", "days": ["thu"], "sound": "a3.wav", "enabled": True},
+    alarm_id = await add_alarm(hass, entry, "06:45:00")
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": entity_id(hass, entry, f"alarm_{alarm_id}_sound"), "option": "a3.wav"}, blocking=True
     )
-    await hass.async_block_till_done()
-    assert result["type"] == "abort"
-    [alarm] = alarms(entry)
-    assert alarm["name"] == "Work"
-    assert alarm["days"] == [3]
-    assert hass.states.get(entity_id(hass, entry, f"alarm_{alarm['id']}_time")).state == "06:45:00"
-    assert hass.states.get(entity_id(hass, entry, f"alarm_{alarm['id']}")).state == "on"
     await move(hass, freezer, local(2026, 11, 26, 6, 45))
     assert script_calls[0].data["variables"]["sounds"] == ["a3.wav"]
-    assert script_calls[0].data["variables"]["title"] == "Work"
+    assert script_calls[0].data["variables"]["title"] == "Alarm 1"
 
 
 # ----- master switches ----------------------------------------------------------------------
 
 
 async def test_master_switch(hass, make_entry, script_calls, freezer) -> None:
-    """v0.3 has one master (alarms_on, #46); its switch entity comes in P3.S5."""
+    """v0.3 has one master (alarms_on, #46); tests/test_entities_v3.py covers its switch."""
     freezer.move_to(local(2026, 11, 26, 4, 0))
     entry = make_entry()
     await setup_entry(hass, entry)
@@ -256,20 +248,6 @@ async def test_renamed_ring_script_is_followed(hass, make_entry, script_calls) -
     assert next(iter(entry.subentries.values())).data["ring_devices"][0]["script"] == "script.morning_ring"
     await press(hass, entity_id(hass, entry, "test"))
     assert script_calls[0].data["entity_id"] == "script.morning_ring"
-
-
-async def test_add_and_delete_need_a_loaded_entry(hass, make_entry) -> None:
-    entry = make_entry(alarms=[{"id": "abc12345", "name": "Gym", "days": []}])
-    await setup_entry(hass, entry)
-    menu = await _reconfigure(hass, entry, "pick_alarm")
-    menu = await hass.config_entries.subentries.async_configure(menu["flow_id"], {"choice": "abc12345"})
-    await hass.config_entries.async_unload(entry.entry_id)
-    await hass.async_block_till_done()
-    result = await hass.config_entries.subentries.async_configure(menu["flow_id"], {"name": "Gym", "delete": True})
-    assert result["reason"] == "not_loaded"
-    assert [a["id"] for a in alarms(entry)] == ["abc12345"]
-    result = await _reconfigure(hass, entry, "add_alarm")
-    assert result["reason"] == "not_loaded"
 
 
 async def test_volume_kept_when_reconfigure_is_left_unsaved(hass, make_entry) -> None:

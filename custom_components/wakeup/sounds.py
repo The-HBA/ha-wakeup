@@ -1,14 +1,19 @@
 """The Wake-up sounds folder in the local media (#27, #29).
 
 Uploads and deletes go through Home Assistant's own local media endpoints (admin only); Wake-up
-lists the folder, renames files and serves downloads with explicit content types (SoundView).
+lists the folder, renames files, serves downloads with explicit content types (SoundView), and
+makes the iPhone copy of a sound with Home Assistant's ffmpeg (v0.3, Q6).
 """
 
 from __future__ import annotations
 
+import asyncio
+from asyncio import subprocess
 from http import HTTPStatus
 import logging
+import os
 from pathlib import Path
+import shutil
 from typing import Any
 from urllib.parse import quote
 
@@ -73,6 +78,17 @@ HELP = {
     "Settings, Companion App, Notification channels, alarm_stream, Sound. "
     "The files of this folder play on media players, not on Android phones.",
 }
+
+
+HELP["not_converted"] = (
+    "Uploads are stored as they are: Wake-up does not convert them, except the iPhone copy "
+    "(a mono .wav of the first 29 seconds, made with Home Assistant's ffmpeg)."
+)
+
+# The iPhone copy: Home Assistant's ffmpeg (its FFmpegManager in hass.data, else "ffmpeg").
+DATA_FFMPEG = "ffmpeg"  # homeassistant.components.ffmpeg.DATA_FFMPEG, read without importing ha-ffmpeg
+IPHONE_COPY_SECONDS = 29
+FFMPEG_TIMEOUT = 120  # seconds
 
 
 class SoundError(Exception):
@@ -297,6 +313,89 @@ async def async_sound_url(hass: HomeAssistant, name: str, entity_id: str) -> str
 def _find(base: Path, name: str) -> Path | None:
     path = base / name
     return path if path.parent == base and path.is_file() else None
+
+
+def ffmpeg_binary(hass: HomeAssistant) -> str:
+    """The ffmpeg Home Assistant is set up with (its ffmpeg integration's binary), else "ffmpeg"."""
+    binary = getattr(hass.data.get(DATA_FFMPEG), "binary", None)
+    return binary if isinstance(binary, str) and binary else "ffmpeg"
+
+
+def _ffmpeg_path(binary: str) -> str | None:
+    if os.sep in binary:
+        return binary if os.path.isfile(binary) and os.access(binary, os.X_OK) else None
+    return shutil.which(binary)
+
+
+async def async_ffmpeg_ok(hass: HomeAssistant) -> bool:
+    """True when the ffmpeg binary can be found (the list answer's ``ffmpeg_ok``)."""
+    return await hass.async_add_executor_job(_ffmpeg_path, ffmpeg_binary(hass)) is not None
+
+
+def iphone_copy_name(name: str) -> str:
+    """"Rooster.mp3" -> "Rooster iPhone.wav"."""
+    return f"{Path(name).stem} iPhone.wav"
+
+
+def _remove(path: Path) -> None:
+    path.unlink(missing_ok=True)
+
+
+def _place_copy(temp: Path, target: Path) -> bool:
+    """Move the finished copy to its name; False (and no file) when that name appeared meanwhile."""
+    if not temp.is_file():
+        return False
+    if target.exists():
+        temp.unlink(missing_ok=True)
+        raise SoundError("not_allowed", f"a sound named {target.name!r} already exists")
+    temp.rename(target)
+    return True
+
+
+async def async_iphone_copy(hass: HomeAssistant, name: str) -> str:
+    """Write "<stem> iPhone.wav" beside a sound: its first 29 s, mono, 48 kHz, 16-bit PCM (what an
+    iPhone plays as a notification sound). Returns the copy's name; SoundError codes ``not_found``,
+    ``not_allowed`` (the copy exists), ``unavailable`` (no ffmpeg) or ``unknown_error``."""
+    base = folder(hass)
+    if base is None:
+        raise SoundError("not_found", REASONS[NO_MEDIA_DIR])
+    source = await hass.async_add_executor_job(_find, base, name) if valid_name(name) else None
+    if source is None:
+        raise SoundError("not_found", f"no sound {name!r} in the Wake-up media folder")
+    new = iphone_copy_name(source.name)
+    if not valid_name(new):
+        raise SoundError("invalid_format", f"{new!r} would be too long a name: rename {name!r} first")
+    target = base / new
+    if await hass.async_add_executor_job(target.exists):
+        raise SoundError("not_allowed", f"a sound named {new!r} already exists")
+    binary = await hass.async_add_executor_job(_ffmpeg_path, ffmpeg_binary(hass))
+    if binary is None:
+        raise SoundError(
+            "unavailable",
+            "Home Assistant's ffmpeg was not found: convert the sound on a computer to a .wav, .caf or .aiff shorter than 30 seconds",
+        )
+    temp = base / f".{new}.part"  # hidden: not listed while it is written
+    process = await asyncio.create_subprocess_exec(
+        binary, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-i", str(source), "-t", str(IPHONE_COPY_SECONDS), "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le",
+        "-f", "wav", str(temp),
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+    )  # fmt: skip
+    try:
+        async with asyncio.timeout(FFMPEG_TIMEOUT):
+            _, stderr = await process.communicate()
+    except TimeoutError:
+        raise SoundError("unknown_error", f"ffmpeg did not finish {name!r} in {FFMPEG_TIMEOUT} s") from None
+    finally:
+        if process.returncode is None:  # a timeout, or a cancel (shutdown): stop ffmpeg, drop its file
+            process.kill()
+            await asyncio.shield(process.wait())
+            await asyncio.shield(hass.async_add_executor_job(_remove, temp))
+    text = stderr.decode(errors="replace").strip()[-300:]
+    if process.returncode != 0 or not await hass.async_add_executor_job(_place_copy, temp, target):
+        await hass.async_add_executor_job(_remove, temp)
+        raise SoundError("unknown_error", f"ffmpeg could not convert {name!r}: {text or 'no output'}")
+    return new
 
 
 class SoundView(HomeAssistantView):

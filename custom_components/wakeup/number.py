@@ -1,13 +1,17 @@
-"""Numbers: snooze minutes and limit, volume per ring device (v0.3 adds more in P3.S5)."""
+"""Numbers: snooze minutes and limit, volume per ring device, the offset of each alarm on a trigger."""
 
 from __future__ import annotations
+
+from typing import Any
 
 from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import S_SNOOZE_LIMIT, S_SNOOZE_MINUTES
+from . import model
+from .const import A_OFFSET, ALARM_ID, DOMAIN, S_SNOOZE_LIMIT, S_SNOOZE_MINUTES
 from .controller import PersonController, device_ref, item_slug
 from .entity import WakeupEntity, friendly
 from .hub import WakeupConfigEntry
@@ -28,6 +32,9 @@ async def async_setup_entry(
     for subentry_id, controller in entry.runtime_data.controllers.items():
         entities: list[NumberEntity] = [SettingNumber(controller, *row) for row in NUMBERS]
         entities.extend(VolumeNumber(controller, device_ref(d)) for d in controller.ring_devices)
+        entities.extend(
+            AlarmOffsetNumber(controller, a) for a in controller.alarms if (a.get("when") or {}).get("kind") == model.WHEN_TRIGGER
+        )
         async_add_entities(entities, config_subentry_id=subentry_id)
     entry.runtime_data.platforms_done.add("number")
 
@@ -92,3 +99,38 @@ class VolumeNumber(WakeupEntity, NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Store it as a fraction."""
         self.controller.async_set_map("volume", self._device, round(value / 100, 2))
+
+
+class AlarmOffsetNumber(WakeupEntity, NumberEntity):
+    """Minutes before (negative) or after an alarm's trigger."""
+
+    _attr_native_min_value = -model.OFFSET_LIMIT
+    _attr_native_max_value = model.OFFSET_LIMIT
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, controller: PersonController, alarm: dict[str, Any]) -> None:
+        """Create the number."""
+        self._alarm_id = alarm[ALARM_ID]
+        super().__init__(
+            controller,
+            f"alarm_{self._alarm_id}_offset",
+            translation_key="alarm_offset",
+            placeholders={"alarm": controller.alarm_name(alarm)},
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """The offset in minutes."""
+        alarm = self.controller.alarm(self._alarm_id)
+        return float(self.controller.alarm_when(alarm)["offset"]) if alarm else None
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Store it and replan; an alarm on an event trigger cannot ring before it fires."""
+        c = self.controller
+        alarm = c.alarm(self._alarm_id)
+        trigger = c.hub.triggers.get(c.alarm_when(alarm).get("trigger")) if alarm else None
+        if value < 0 and trigger is not None and trigger["kind"] == model.KIND_EVENT:
+            raise ServiceValidationError(translation_domain=DOMAIN, translation_key="event_offset_negative")
+        c.async_set_alarm(self._alarm_id, A_OFFSET, int(value))

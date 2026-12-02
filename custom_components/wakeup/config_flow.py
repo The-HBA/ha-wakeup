@@ -19,15 +19,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 import voluptuous as vol
 
-from . import model
 from .const import (
-    A_ENABLED,
-    A_REPEAT,
-    A_SOUND,
-    A_TIME,
-    ALARM_DAYS,
-    ALARM_ID,
-    ALARM_NAME,
     CONF_ACTIONS,
     CONF_ALARMS,
     CONF_CONDITIONS,
@@ -58,18 +50,11 @@ from .const import (
     DEV_WAY,
     DOMAIN,
     NAME,
-    REPEAT_OPTIONS,
     S_VOLUME,
-    SOUND_RANDOM,
     SUBENTRY_PERSON,
-    WEEKDAYS,
 )
 from .targets import default_way_for, device_label, target_domain
 from .ways import ALEXA_ANNOUNCE, ALEXA_SOUND, ALEXA_TTS, OPEN_SOUND, OPEN_SOUND_VIEW, ways_for
-
-CHOICE = "choice"
-DELETE = "delete"
-SECTION_FADE = "sunrise"
 
 
 def _hub_schema(options: dict[str, Any]) -> vol.Schema:
@@ -286,15 +271,6 @@ def _clean_person_data(hass: Any, user_input: dict[str, Any], old: dict[str, Any
     return data
 
 
-def _free_alarm_name(alarms: list[dict[str, Any]]) -> str:
-    """The first "Alarm N" not in use (the hub's New alarm button uses the same rule)."""
-    names = {a.get(ALARM_NAME) for a in alarms}
-    number = len(alarms) + 1
-    while f"Alarm {number}" in names:
-        number += 1
-    return f"Alarm {number}"
-
-
 class PersonSubentryFlow(ConfigSubentryFlow):
     """Add or change a person."""
 
@@ -302,7 +278,6 @@ class PersonSubentryFlow(ConfigSubentryFlow):
         """Flow state."""
         self._data: dict[str, Any] = {}
         self._device_index = 0
-        self._edit_id: str | None = None
         self._volume_changed: set[str] = set()
 
     def _sounds(self) -> list[str]:
@@ -341,10 +316,8 @@ class PersonSubentryFlow(ConfigSubentryFlow):
         # A deep copy: editing the subentry's own lists in place would hide the change from
         # Home Assistant, so the entry would not reload.
         self._data = copy.deepcopy(dict(self._get_reconfigure_subentry().data))
-        options = ["person", "devices", "add_alarm"]
-        if self._data.get(CONF_ALARMS):
-            options.append("pick_alarm")
-        return self.async_show_menu(step_id="reconfigure", menu_options=options)
+        # Alarms, triggers, actions and conditions are edited in the view (RULES.md 9).
+        return self.async_show_menu(step_id="reconfigure", menu_options=["person", "devices"])
 
     @callback
     def _save(self) -> SubentryFlowResult:
@@ -421,106 +394,4 @@ class PersonSubentryFlow(ConfigSubentryFlow):
                 "number": str(self._device_index + 1),
                 "total": str(len(devices)),
             },
-        )
-
-    async def async_step_add_alarm(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """A new clock alarm with its time, repeat, sound and on/off."""
-        alarms = list(self._data.get(CONF_ALARMS) or [])
-        hub = self._hub()
-        if hub is None:
-            # Time, repeat, sound and on/off live in the loaded hub's store.
-            return self.async_abort(reason="not_loaded")
-        if user_input is not None:
-            alarm_id = uuid.uuid4().hex[:8]
-            days = sorted({WEEKDAYS.index(d) for d in user_input.get(ALARM_DAYS) or [] if d in WEEKDAYS})
-            name = (user_input.get(ALARM_NAME) or "").strip() or _free_alarm_name(alarms)
-            values = hub.store.alarm(self._get_reconfigure_subentry().subentry_id, alarm_id)
-            values[A_TIME] = user_input.get(A_TIME) or values.get(A_TIME) or "07:00:00"
-            alarm = model.new_alarm(name, {"kind": model.WHEN_CLOCK, "time": str(values[A_TIME])[:5]}, alarm_id=alarm_id)
-            alarm[ALARM_DAYS] = days
-            alarms.append(alarm)
-            values[A_REPEAT] = user_input.get(A_REPEAT) or values[A_REPEAT]
-            values[A_SOUND] = user_input.get(A_SOUND) or SOUND_RANDOM
-            values[A_ENABLED] = bool(user_input.get(A_ENABLED, True))
-            hub.store.async_save()
-            self._data[CONF_ALARMS] = alarms
-            return self._save()
-        schema = vol.Schema(
-            {
-                vol.Required(ALARM_NAME, default=_free_alarm_name(alarms)): selector.TextSelector(),
-                vol.Required(A_TIME, default="07:00:00"): selector.TimeSelector(),
-                vol.Required(A_REPEAT, default="every_day"): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=REPEAT_OPTIONS, translation_key="repeat")
-                ),
-                vol.Optional(ALARM_DAYS, default=[]): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=WEEKDAYS, multiple=True, translation_key="weekday")
-                ),
-                vol.Required(A_SOUND, default=SOUND_RANDOM): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=[SOUND_RANDOM, *self._sounds()], translation_key="sound")
-                ),
-                vol.Required(A_ENABLED, default=True): selector.BooleanSelector(),
-            }
-        )
-        return self.async_show_form(step_id="add_alarm", data_schema=schema)
-
-    async def async_step_pick_alarm(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Which alarm to change."""
-        alarms = self._data.get(CONF_ALARMS) or []
-        if user_input is not None:
-            self._edit_id = user_input[CHOICE]
-            return await self.async_step_edit_alarm()
-        return self.async_show_form(
-            step_id="pick_alarm",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CHOICE): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=[
-                                selector.SelectOptionDict(value=a[ALARM_ID], label=a.get(ALARM_NAME) or a[ALARM_ID])
-                                for a in alarms
-                            ]
-                        )
-                    )
-                }
-            ),
-        )
-
-    async def async_step_edit_alarm(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Rename an alarm, set its custom days, or delete it."""
-        alarms = list(self._data.get(CONF_ALARMS) or [])
-        alarm = next((a for a in alarms if a[ALARM_ID] == self._edit_id), None)
-        if alarm is None:
-            return self.async_abort(reason="unknown_item")
-        if user_input is not None:
-            if user_input.get(DELETE):
-                hub = self._hub()
-                if hub is None:
-                    # Restore needs the alarm's values from the loaded hub's store.
-                    return self.async_abort(reason="not_loaded")
-                alarms = [a for a in alarms if a[ALARM_ID] != self._edit_id]
-                hub.trash_alarm(self._get_reconfigure_subentry().subentry_id, alarm)
-            else:
-                days = sorted({WEEKDAYS.index(d) for d in user_input.get(ALARM_DAYS) or [] if d in WEEKDAYS})
-                name = (user_input.get(ALARM_NAME) or "").strip() or alarm.get(ALARM_NAME) or "Alarm"
-                alarms = [
-                    {**a, ALARM_NAME: name, ALARM_DAYS: days} if a[ALARM_ID] == self._edit_id else a
-                    for a in alarms
-                ]
-            self._data[CONF_ALARMS] = alarms
-            return self._save()
-        schema = vol.Schema(
-            {
-                vol.Required(ALARM_NAME, default=alarm.get(ALARM_NAME, "")): selector.TextSelector(),
-                vol.Optional(
-                    ALARM_DAYS, default=[WEEKDAYS[d] for d in alarm.get(ALARM_DAYS) or [] if 0 <= d <= 6]
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=WEEKDAYS, multiple=True, translation_key="weekday")
-                ),
-                vol.Optional(DELETE, default=False): selector.BooleanSelector(),
-            }
-        )
-        return self.async_show_form(
-            step_id="edit_alarm",
-            data_schema=schema,
-            description_placeholders={"alarm": alarm.get(ALARM_NAME) or ""},
         )

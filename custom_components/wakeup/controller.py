@@ -612,6 +612,8 @@ class PersonController:
                 return None
         return occurrence.get("frozen")
 
+    frozen_items = _frozen
+
     def alarm_asleep(self, alarm_id: str | None) -> tuple[bool, bool]:
         """(asleep, assumed) by the alarm's set now, with the occurrence's frozen items."""
         result = self.alarm_set(alarm_id).evaluate(self.hass, self._frozen(alarm_id))

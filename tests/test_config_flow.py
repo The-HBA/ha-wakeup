@@ -169,35 +169,13 @@ async def test_reconfigure_devices_one_page_each(hass: HomeAssistant, make_entry
     ]
 
 
-async def test_alarm_rename_days_and_delete(hass: HomeAssistant, make_entry) -> None:
-    entry = make_entry(alarms=[{"id": "abc12345", "name": "Alarm 1", "days": []}])
-    await setup_entry(hass, entry)
-    result = await _reconfigure(hass, entry, "pick_alarm")
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"choice": "abc12345"})
-    assert result["step_id"] == "edit_alarm"
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"name": "Gym", "days": ["sun", "tue"]}
-    )
-    await hass.async_block_till_done()
-    alarm = next(iter(entry.subentries.values())).data["alarms"][0]
-    assert {k: alarm[k] for k in ("id", "name", "days")} == {"id": "abc12345", "name": "Gym", "days": [1, 6]}
-    assert alarm["when"] == {"kind": "clock", "time": "07:00"}  # version 3 shape (migrated)
-    # The entity ID stays; the name follows the alarm.
-    assert hass.states.get("switch.alex_wake_up_alarm_1").attributes["friendly_name"] == "Alex wake-up Gym"
-
-    result = await _reconfigure(hass, entry, "pick_alarm")
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"choice": "abc12345"})
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Gym", "delete": True})
-    await hass.async_block_till_done()
-    assert next(iter(entry.subentries.values())).data["alarms"] == []
-
-
-async def test_menu_hides_empty_lists(hass: HomeAssistant, make_entry) -> None:
-    entry = make_entry()
+async def test_reconfigure_keeps_only_the_person_and_devices(hass: HomeAssistant, make_entry) -> None:
+    """Alarms, triggers, actions and conditions are edited in the view (RULES.md 9, ARCHITECTURE.md)."""
+    entry = make_entry(alarms=[{"id": "abc12345", "name": "Gym", "days": []}])
     await setup_entry(hass, entry)
     subentry_id = next(iter(entry.subentries))
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "person"),
         context={"source": config_entries.SOURCE_RECONFIGURE, "subentry_id": subentry_id},
     )
-    assert result["menu_options"] == ["person", "devices", "add_alarm"]
+    assert result["menu_options"] == ["person", "devices"]

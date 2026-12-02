@@ -278,7 +278,9 @@ export interface SoundsList {
   /** Extension (".mp3") to content type, for uploads. */
   types: Record<string, string>;
   iphone_max_seconds: number;
-  /** {iphone: {formats, max_seconds, steps, note, rename_note}, android: "..."} (sounds.py HELP). */
+  /** v0.3: Home Assistant's ffmpeg was found, so `wakeup/sounds/iphone_copy` can work. */
+  ffmpeg_ok?: boolean;
+  /** {iphone: {formats, max_seconds, steps, note, rename_note}, android: "...", not_converted: "..."} (sounds.py HELP). */
   help: Record<string, string | string[] | Record<string, unknown>>;
 }
 
@@ -522,7 +524,7 @@ export interface AlarmView {
   config: AlarmConfig;
   // The alarm's entity-backed store values.
   enabled: boolean;
-  /** "HH:MM", clock alarms. */
+  /** "HH:MM", clock alarms; "" for an alarm on a trigger. */
   time: string;
   repeat: Repeat;
   days: Weekday[];
@@ -575,6 +577,7 @@ export interface RingV3 {
   name: string;
   /** The alarm's id (null for a test ring). */
   alarm: string | null;
+  /** A ring stored by v0.2 as "prayer" shows as "trigger". */
   kind: "clock" | "trigger" | "test";
   started: string;
   deadline: string | null;
@@ -621,6 +624,8 @@ export interface PersonV3 {
   trash: TrashedAlarmV3[];
   devices: Device[];
   actions: ActionView[];
+  /** The sound switches {sound name: on} (missing: on); `wakeup/person/update` sound_on changes them. */
+  sound_on: Record<string, boolean>;
 }
 
 export interface HubV3 {
@@ -646,6 +651,9 @@ export interface SnapshotV3 {
   people: PersonV3[];
 }
 
+/** `wakeup/targets` (admin) in v0.3: other entities come from the searchable picker (RULES.md 12). */
+export type TargetsV3 = Omit<Targets, "binary_sensors" | "entities">;
+
 /** `wakeup/conditions/check`: the form's "Right now" line. */
 export interface ConditionCheck {
   result: boolean;
@@ -661,11 +669,18 @@ export interface TriggerPreview {
   error: string | null;
 }
 
+/** An item the view made, before the integration gave it an id (per member of a union). */
+export type WithoutId<T> = T extends unknown ? Omit<T, "id"> & { id?: string } : never;
+
 /** v0.3 commands: type -> fields (answers in comments). Kept from v0.2 with the same fields:
  * alarm/delete, alarm/restore, person/add, person/remove, devices/set, ring/stop, ring/snooze,
  * ring/test, targets, sounds/list, sounds/rename, appearance/set. Removed: groups/set, sensors/set. */
 export interface CommandsV3 {
-  "wakeup/alarm/add": { person: string; alarm: Partial<Omit<AlarmConfig, "id">> & { name: string; when: AlarmWhen } }; // -> { alarm: id }
+  /** enabled defaults to true and sound to "random"; an empty name (allowed for clock alarms only) becomes "Alarm N". */
+  "wakeup/alarm/add": {
+    person: string;
+    alarm: Partial<Omit<AlarmConfig, "id">> & { name: string; when: AlarmWhen } & Partial<{ enabled: boolean; sound: string }>;
+  }; // -> { alarm: id }
   /** null resets a field to the person's default. */
   "wakeup/alarm/update": {
     person: string;
@@ -685,11 +700,12 @@ export interface CommandsV3 {
   }; // -> {}
   "wakeup/conditions/set": { person: string; conditions: ConditionSet }; // own person, else admin -> {} (invalid_format with HA's text)
   "wakeup/conditions/check": { person: string; conditions: ConditionSet; alarm?: string }; // -> ConditionCheck
-  "wakeup/triggers/set": { triggers: TriggerConfig[] }; // admin -> {} (invalid_format names the trigger; not_allowed lists alarms still using a deleted one)
-  "wakeup/trigger/preview": { trigger: TriggerConfig }; // admin -> TriggerPreview
-  "wakeup/actions/set": { person: string; actions: ActionConfig[] }; // admin -> {} (a removed action leaves the alarms that chose it)
+  /** A new trigger or action may leave out its id: the integration gives one. */
+  "wakeup/triggers/set": { triggers: WithoutId<TriggerConfig>[] }; // admin -> {} (invalid_format names the trigger; not_allowed lists alarms still using a deleted one, or ringing before a new event trigger)
+  "wakeup/trigger/preview": { trigger: WithoutId<TriggerConfig> }; // admin -> TriggerPreview
+  "wakeup/actions/set": { person: string; actions: WithoutId<ActionConfig>[] }; // admin -> {} (a removed action leaves the alarms that chose it)
   "wakeup/action/test": { person: string; action: string }; // admin -> { result }
-  "wakeup/sounds/iphone_copy": { name: string }; // admin -> { name } (not_allowed, not_found, unavailable without ffmpeg)
+  "wakeup/sounds/iphone_copy": { name: string }; // admin -> { name } (not_allowed, not_found, unavailable without ffmpeg, unknown_error with ffmpeg's text)
   "wakeup/hub/update": {
     changes: Partial<{ typed: string[]; panel: boolean; tts_engine: string | null; home_zone: string }>;
   }; // admin -> {}

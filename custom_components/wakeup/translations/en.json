@@ -55,18 +55,14 @@
       "step": {
         "user": {
           "title": "Add a person",
-          "description": "Who is woken, what counts as asleep, and which devices ring. Clock alarms are added afterwards with the person's New alarm button; prayer alarms are switched on from the person's entities.",
+          "description": "Who is woken and which devices ring. Alarms, triggers, actions and the asleep conditions are set in the Wake-up view (the sidebar panel or the card).",
           "data": {
             "person": "Person",
-            "asleep_sensors": "Asleep sensors",
-            "asleep_mode": "Asleep when",
             "ring_devices": "Ring devices",
             "ringing_flag": "Alarm-active helper (optional)",
             "snooze_timer": "Snooze timer helper (optional)"
           },
           "data_description": {
-            "asleep_sensors": "Binary sensors that mean asleep: phone Focus, bed occupancy, room occupancy. Each gets a switch. Sensors that cannot be read are left out; with none left the person counts as asleep, so an alarm is never missed.",
-            "asleep_mode": "Any or all of the sensors switched on must be on.",
             "ring_devices": "The person (their tracked phones), mobile app notify entities or media players. Empty: the person's phones.",
             "ringing_flag": "An input_boolean the ringing script turns on while the alarm is active (passed as ringing_flag).",
             "snooze_timer": "A timer the ringing script starts for each snooze (passed as snooze_timer)."
@@ -75,26 +71,18 @@
         "reconfigure": {
           "title": "Change person",
           "menu_options": {
-            "person": "Asleep sensors, ring devices and helpers",
-            "devices": "Sound, volume and repeat per ring device",
-            "add_alarm": "Add a clock alarm",
-            "pick_alarm": "Rename a clock alarm, set its custom days, or delete it",
-            "add_group": "Add a wake group",
-            "pick_group": "Change or delete a wake group"
+            "person": "Ring devices and helpers",
+            "devices": "Sound, volume, repeat and way per ring device"
           }
         },
         "person": {
-          "title": "Asleep sensors and ring devices",
+          "title": "Ring devices and helpers",
           "data": {
-            "asleep_sensors": "Asleep sensors",
-            "asleep_mode": "Asleep when",
             "ring_devices": "Ring devices",
             "ringing_flag": "Alarm-active helper (optional)",
             "snooze_timer": "Snooze timer helper (optional)"
           },
           "data_description": {
-            "asleep_sensors": "Binary sensors that mean asleep: phone Focus, bed occupancy, room occupancy. Each gets a switch. Sensors that cannot be read are left out; with none left the person counts as asleep, so an alarm is never missed.",
-            "asleep_mode": "Any or all of the sensors switched on must be on.",
             "ring_devices": "The person (their tracked phones), mobile app notify entities or media players. Empty: the person's phones.",
             "ringing_flag": "An input_boolean the ringing script turns on while the alarm is active (passed as ringing_flag).",
             "snooze_timer": "A timer the ringing script starts for each snooze (passed as snooze_timer)."
@@ -123,116 +111,6 @@
             "view_path": "Empty: the Wake-up page with Stop and Snooze for this person.",
             "message": "Placeholders {name}, {alarm} and {time}. Empty: Good morning {name}. It is {time}.",
             "tone": "A tone the siren knows; empty: its default."
-          }
-        },
-        "add_group": {
-          "title": "Add a wake group",
-          "description": "Lights and other entities that run before an alarm, the lights lead earlier, only when the person is home, asleep and in the home's city.",
-          "data": {
-            "name": "Name",
-            "lights": "Lights to turn on",
-            "light_areas": "Areas whose lights turn on",
-            "brightness_pct": "Brightness (no fade)",
-            "color_temp_kelvin": "Colour temperature (no fade)",
-            "transition": "Fade-in (no fade)",
-            "turn_off": "Entities to turn off",
-            "only_when": "Only when these are on",
-            "delete": "Delete this wake group",
-            "way": "How it wakes",
-            "script": "Script"
-          },
-          "data_description": {
-            "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always.",
-            "script": "Only for Script: called with the wake variables (name, lights, light_areas, brightness_pct, color_temp_kelvin, transition, turn_off)."
-          },
-          "sections": {
-            "sunrise": {
-              "name": "Sunrise fade",
-              "description": "Wake-up sets the lights every 30 seconds, from the start to the end values over the fade time, starting at the lights time. A light changed by hand leaves the fade; stopping the alarm ends it and the lights stay as they are. Off: the single brightness, colour temperature and fade-in above.",
-              "data": {
-                "fade": "Sunrise fade",
-                "fade_start_pct": "Start brightness",
-                "fade_end_pct": "End brightness",
-                "fade_start_kelvin": "Start colour temperature",
-                "fade_end_kelvin": "End colour temperature",
-                "fade_minutes": "Fade time"
-              },
-              "data_description": {
-                "fade_start_kelvin": "Kept within each light's own range; lights without colour temperature fade brightness only.",
-                "fade_minutes": "Empty: the person's lights lead."
-              }
-            }
-          }
-        },
-        "pick_group": {
-          "title": "Wake group",
-          "data": {
-            "choice": "Wake group"
-          }
-        },
-        "edit_group": {
-          "title": "Wake group {group}",
-          "data": {
-            "name": "Name",
-            "lights": "Lights to turn on",
-            "light_areas": "Areas whose lights turn on",
-            "brightness_pct": "Brightness (no fade)",
-            "color_temp_kelvin": "Colour temperature (no fade)",
-            "transition": "Fade-in (no fade)",
-            "turn_off": "Entities to turn off",
-            "only_when": "Only when these are on",
-            "delete": "Delete this wake group",
-            "way": "How it wakes",
-            "script": "Script"
-          },
-          "data_description": {
-            "only_when": "Every entity listed must be active (for example a room's occupancy, or the room's air conditioner being on); empty: always.",
-            "script": "Only for Script: called with the wake variables (name, lights, light_areas, brightness_pct, color_temp_kelvin, transition, turn_off)."
-          },
-          "sections": {
-            "sunrise": {
-              "name": "Sunrise fade",
-              "description": "Wake-up sets the lights every 30 seconds, from the start to the end values over the fade time, starting at the lights time. A light changed by hand leaves the fade; stopping the alarm ends it and the lights stay as they are. Off: the single brightness, colour temperature and fade-in above.",
-              "data": {
-                "fade": "Sunrise fade",
-                "fade_start_pct": "Start brightness",
-                "fade_end_pct": "End brightness",
-                "fade_start_kelvin": "Start colour temperature",
-                "fade_end_kelvin": "End colour temperature",
-                "fade_minutes": "Fade time"
-              },
-              "data_description": {
-                "fade_start_kelvin": "Kept within each light's own range; lights without colour temperature fade brightness only.",
-                "fade_minutes": "Empty: the person's lights lead."
-              }
-            }
-          }
-        },
-        "pick_alarm": {
-          "title": "Clock alarm",
-          "data": {
-            "choice": "Clock alarm"
-          }
-        },
-        "edit_alarm": {
-          "title": "Clock alarm {alarm}",
-          "description": "Custom days apply when the alarm's repeat is set to Custom days.",
-          "data": {
-            "name": "Name",
-            "days": "Custom days",
-            "delete": "Delete this alarm (the Restore deleted alarm button brings it back)"
-          }
-        },
-        "add_alarm": {
-          "title": "Add a clock alarm",
-          "description": "Custom days apply when the repeat is set to Custom days. Time, repeat, sound and on/off can be changed later from the dashboard.",
-          "data": {
-            "name": "Name",
-            "time": "Time",
-            "repeat": "Repeat",
-            "days": "Custom days",
-            "sound": "Sound",
-            "enabled": "On"
           }
         }
       },
@@ -331,12 +209,6 @@
       "next_alarm": {
         "name": "Next alarm"
       },
-      "next_fajr_alarm": {
-        "name": "Next Fajr alarm"
-      },
-      "next_dhuhr_alarm": {
-        "name": "Next Dhuhr alarm"
-      },
       "snoozes_left": {
         "name": "Snoozes left"
       },
@@ -348,6 +220,9 @@
       },
       "ring_targets": {
         "name": "Ring devices that rang"
+      },
+      "alarm_next": {
+        "name": "{alarm} next"
       }
     },
     "button": {
@@ -371,18 +246,6 @@
       }
     },
     "number": {
-      "before_fajr": {
-        "name": "Minutes before Fajr"
-      },
-      "before_dhuhr": {
-        "name": "Minutes before Dhuhr"
-      },
-      "before_jummah": {
-        "name": "Minutes before Jummah"
-      },
-      "lights_lead": {
-        "name": "Lights lead"
-      },
       "snooze_minutes": {
         "name": "Snooze length"
       },
@@ -391,12 +254,12 @@
       },
       "ring_device_volume": {
         "name": "{device} volume"
+      },
+      "alarm_offset": {
+        "name": "{alarm} offset"
       }
     },
     "select": {
-      "city": {
-        "name": "City"
-      },
       "ring_duration": {
         "name": "Ring duration",
         "state": {
@@ -438,38 +301,32 @@
           "once": "Once",
           "custom": "Custom days"
         }
+      },
+      "place": {
+        "name": "Place"
+      },
+      "alarm_trigger": {
+        "name": "{alarm} trigger"
       }
     },
     "switch": {
-      "fajr": {
-        "name": "Fajr alarm"
-      },
-      "dhuhr": {
-        "name": "Dhuhr alarm"
-      },
-      "jummah": {
-        "name": "Jummah alarm"
-      },
       "ring_when_unknown": {
         "name": "Ring when asleep is unknown"
-      },
-      "use_sensor": {
-        "name": "Use {sensor}"
       },
       "ring_device": {
         "name": "Ring {device}"
       },
-      "wake_group": {
-        "name": "Wake group {group}"
-      },
       "sound": {
         "name": "Sound {sound}"
       },
-      "clock_alarms": {
-        "name": "Clock alarms"
+      "snooze_on": {
+        "name": "Snooze"
       },
-      "prayer_alarms": {
-        "name": "Prayer alarms"
+      "alarms": {
+        "name": "Alarms"
+      },
+      "action": {
+        "name": "Action {action}"
       }
     },
     "time": {
@@ -484,6 +341,9 @@
     },
     "nothing_to_restore": {
       "message": "There is no deleted alarm to restore."
+    },
+    "event_offset_negative": {
+      "message": "An alarm on an event trigger cannot ring before the event: choose 0 or more minutes."
     }
   },
   "services": {

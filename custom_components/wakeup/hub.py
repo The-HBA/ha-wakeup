@@ -351,20 +351,27 @@ class WakeupHub:
         name: str | None = None,
         days: list[int] | None = None,
         values: dict[str, Any] | None = None,
+        alarm: dict[str, Any] | None = None,
     ) -> str:
-        """Add a clock alarm (07:00, off, unless values say otherwise); the entry reloads."""
+        """Add an alarm: ``alarm`` (a checked v0.3 alarm, from the view), else a clock alarm (07:00,
+        off, unless values say otherwise). An empty name becomes the first free "Alarm N". The
+        entity-backed ``values`` go to the store first; the entry reloads."""
         subentry = self.entry.subentries[subentry_id]
         alarms = [dict(a) for a in subentry.data.get(CONF_ALARMS) or []]
         names = {a.get(ALARM_NAME) for a in alarms}
         number = len(alarms) + 1
         while f"Alarm {number}" in names:
             number += 1
-        alarm_id = uuid.uuid4().hex[:8]
+        alarm_id = alarm[ALARM_ID] if alarm else uuid.uuid4().hex[:8]
         stored = self.store.alarm(subentry_id, alarm_id)
         stored.update(values or {})
-        time = str(stored.get("time") or "07:00")[:5]
-        alarm = model.new_alarm(name or f"Alarm {number}", {"kind": model.WHEN_CLOCK, "time": time}, alarm_id=alarm_id)
-        alarm[ALARM_DAYS] = sorted(set(days or []))
+        if alarm is None:
+            time = str(stored.get("time") or "07:00")[:5]
+            alarm = model.new_alarm(name or "", {"kind": model.WHEN_CLOCK, "time": time}, alarm_id=alarm_id)
+            alarm[ALARM_DAYS] = sorted(set(days or []))
+        alarm = dict(alarm)
+        if not (alarm.get(ALARM_NAME) or "").strip():
+            alarm[ALARM_NAME] = f"Alarm {number}"
         alarms.append(alarm)
         # The store first: updating the subentry can run the whole reload at once (L8).
         self.store.async_save()
@@ -491,7 +498,11 @@ class WakeupHub:
             if subentry is None:
                 continue
             devices = subentry.data.get(CONF_RING_DEVICES) or []
-            if not any(old in (d.get(DEV_SOUNDS) or []) for d in devices):
+            alarms = subentry.data.get(CONF_ALARMS) or []
+            in_pools = any(old in (d.get(DEV_SOUNDS) or []) for d in devices)
+            # An alarm's own device sound (v0.3) is a reference too.
+            in_alarms = any(d.get("sound") == old for a in alarms for d in a.get("devices") or [])
+            if not (in_pools or in_alarms):
                 continue
             renamed = [
                 {**d, DEV_SOUNDS: list(dict.fromkeys(new if s == old else s for s in d[DEV_SOUNDS]))}
@@ -499,12 +510,28 @@ class WakeupHub:
                 else dict(d)
                 for d in devices
             ]
+            renamed_alarms = [
+                {**a, "devices": [{**d, "sound": new} if d.get("sound") == old else dict(d) for d in a["devices"]]}
+                if a.get("devices")
+                else dict(a)
+                for a in alarms
+            ]
             self.hass.config_entries.async_update_subentry(
-                self.entry, subentry, data={**subentry.data, CONF_RING_DEVICES: renamed}
+                self.entry, subentry, data={**subentry.data, CONF_RING_DEVICES: renamed, CONF_ALARMS: renamed_alarms}
             )
             pools_changed = True
         # A changed subentry reloads the entry already; do not reload twice.
         await self.async_refresh_sounds(reload=not pools_changed)
+        return new
+
+    async def async_iphone_copy(self, name: str) -> str:
+        """Make the iPhone copy of a folder sound (Q6); refused while a ring is on, as a rename."""
+        if self.media_reason is not None:
+            raise sound_files.SoundError("not_found", sound_files.REASONS[self.media_reason])
+        if self.ring_on:
+            raise sound_files.SoundError("not_allowed", "a ring is on: make the copy after it ends")
+        new = await sound_files.async_iphone_copy(self.hass, name)
+        await self.async_refresh_sounds()
         return new
 
     @property

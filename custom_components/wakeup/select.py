@@ -1,4 +1,4 @@
-"""Selects: place, ring duration, per-device sound, per-alarm repeat and sound."""
+"""Selects: place, ring duration, per-device sound, per-alarm repeat, sound and trigger."""
 
 from __future__ import annotations
 
@@ -8,9 +8,12 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from . import model
 from .const import (
+    A_OFFSET,
     A_REPEAT,
     A_SOUND,
+    A_TRIGGER,
     ALARM_ID,
     DURATION_OPTIONS,
     REPEAT_OPTIONS,
@@ -31,11 +34,14 @@ async def async_setup_entry(
 ) -> None:
     """Add the selects of every person and alarm."""
     for subentry_id, c in entry.runtime_data.controllers.items():
-        entities: list[SelectEntity] = [PlaceSelect(c, "city"), DurationSelect(c, "ring_duration")]
+        # "city": the v0.2 city select's key, so its unique and entity IDs are kept.
+        entities: list[SelectEntity] = [PlaceSelect(c, "city", translation_key="place"), DurationSelect(c, "ring_duration")]
         entities.extend(DeviceSoundSelect(c, device_ref(d)) for d in c.ring_devices)
         for alarm in c.alarms:
             entities.append(AlarmRepeatSelect(c, alarm))
             entities.append(AlarmSoundSelect(c, alarm))
+            if (alarm.get("when") or {}).get("kind") == model.WHEN_TRIGGER:
+                entities.append(AlarmTriggerSelect(c, alarm))
         async_add_entities(entities, config_subentry_id=subentry_id)
     entry.runtime_data.platforms_done.add("select")
 
@@ -159,3 +165,48 @@ class AlarmRepeatSelect(WakeupEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Change it."""
         self.controller.async_set_alarm(self._alarm_id, A_REPEAT, option)
+
+
+def trigger_choices(triggers: list[dict[str, Any]]) -> dict[str, str]:
+    """{shown name: trigger id}; a name two triggers share gets the id beside it."""
+    names = [model.trigger_name(t) for t in triggers]
+    return {(name if names.count(name) == 1 else f"{name} ({t['id']})"): t["id"] for name, t in zip(names, triggers, strict=True)}
+
+
+class AlarmTriggerSelect(WakeupEntity, SelectEntity):
+    """The trigger an alarm rings from (alarms on a trigger only); the person's place applies on top."""
+
+    def __init__(self, controller: PersonController, alarm: dict[str, Any]) -> None:
+        """Create the select."""
+        self._alarm_id = alarm[ALARM_ID]
+        super().__init__(
+            controller,
+            f"alarm_{self._alarm_id}_trigger",
+            translation_key="alarm_trigger",
+            placeholders={"alarm": controller.alarm_name(alarm)},
+        )
+
+    def _choices(self) -> dict[str, str]:
+        return trigger_choices(self.controller.hub.triggers.triggers)
+
+    @property
+    def options(self) -> list[str]:
+        """The home's triggers by their shown names."""
+        return list(self._choices())
+
+    @property
+    def current_option(self) -> str | None:
+        """The chosen trigger (None when it is gone)."""
+        alarm = self.controller.alarm(self._alarm_id)
+        chosen = self.controller.alarm_when(alarm).get("trigger") if alarm else None
+        return next((name for name, trigger_id in self._choices().items() if trigger_id == chosen), None)
+
+    async def async_select_option(self, option: str) -> None:
+        """Choose a trigger; an event trigger cannot ring before it fires, so a negative offset becomes 0."""
+        trigger_id = self._choices()[option]
+        trigger = self.controller.hub.triggers.get(trigger_id)
+        c = self.controller
+        alarm = c.alarm(self._alarm_id)
+        if trigger is not None and trigger["kind"] == model.KIND_EVENT and alarm and c.alarm_when(alarm)["offset"] < 0:
+            c.hub.store.alarm(c.subentry_id, self._alarm_id)[A_OFFSET] = 0
+        c.async_set_alarm(self._alarm_id, A_TRIGGER, trigger_id)

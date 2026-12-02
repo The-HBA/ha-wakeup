@@ -1,4 +1,4 @@
-"""Switches: ring when unknown, ring devices, sounds, alarms (v0.3 adds more in P3.S5)."""
+"""Switches: ring when unknown, snooze on, the alarms master, ring devices, sounds, actions, alarms."""
 
 from __future__ import annotations
 
@@ -8,7 +8,16 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import A_ENABLED, ALARM_ID, S_RING_ON, S_RING_UNKNOWN, S_SOUND_ON
+from .const import (
+    A_ENABLED,
+    ALARM_ID,
+    S_ACTION_ON,
+    S_ALARMS_ON,
+    S_RING_ON,
+    S_RING_UNKNOWN,
+    S_SNOOZE_ON,
+    S_SOUND_ON,
+)
 from .controller import PersonController, device_ref, item_slug
 from .entity import WakeupEntity, friendly
 from .hub import WakeupConfigEntry
@@ -22,7 +31,11 @@ async def async_setup_entry(
     """Add the switches of every person and alarm."""
     hub = entry.runtime_data
     for subentry_id, c in hub.controllers.items():
-        entities: list[SwitchEntity] = [SettingSwitch(c, "ring_when_unknown", S_RING_UNKNOWN)]
+        entities: list[SwitchEntity] = [
+            SettingSwitch(c, "ring_when_unknown", S_RING_UNKNOWN),
+            SettingSwitch(c, "snooze_on", S_SNOOZE_ON, default=True),
+            SettingSwitch(c, "alarms", S_ALARMS_ON, default=True),
+        ]
         entities.extend(
             MapSwitch(
                 c,
@@ -38,6 +51,10 @@ async def async_setup_entry(
             MapSwitch(c, f"sound_{item_slug(s)}", S_SOUND_ON, s, "sound", {"sound": s})
             for s in hub.sounds
         )
+        entities.extend(
+            MapSwitch(c, f"action_{a['id']}", S_ACTION_ON, a["id"], "action", {"action": a.get("name") or a["id"]})
+            for a in c.actions
+        )
         entities.extend(AlarmSwitch(c, alarm) for alarm in c.alarms)
         async_add_entities(entities, config_subentry_id=subentry_id)
     entry.runtime_data.platforms_done.add("switch")
@@ -46,15 +63,17 @@ async def async_setup_entry(
 class SettingSwitch(WakeupEntity, SwitchEntity):
     """An on/off setting stored by the integration."""
 
-    def __init__(self, controller: PersonController, key: str, store_key: str) -> None:
-        """Create the switch."""
+    def __init__(self, controller: PersonController, key: str, store_key: str, *, default: bool = False) -> None:
+        """Create the switch; ``default`` is its state while the store has no value."""
         super().__init__(controller, key)
         self._store_key = store_key
+        self._default = default
 
     @property
     def is_on(self) -> bool:
         """On."""
-        return bool(self.controller.setting(self._store_key))
+        value = self.controller.setting(self._store_key)
+        return self._default if value is None else bool(value)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn on."""
@@ -66,7 +85,7 @@ class SettingSwitch(WakeupEntity, SwitchEntity):
 
 
 class MapSwitch(WakeupEntity, SwitchEntity):
-    """One item of a map setting (a device or sound), on by default."""
+    """One item of a map setting (a device, a sound or an action), on by default."""
 
     def __init__(
         self,

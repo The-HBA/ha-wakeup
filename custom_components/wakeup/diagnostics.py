@@ -35,6 +35,7 @@ async def async_get_config_entry_diagnostics(
                 }
                 for key, item in controller.planned.items()
             },
+            "actions_last": controller.action_runner.last,
             "entity_ids": controller.entity_ids,
         }
     return {

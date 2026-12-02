@@ -16,7 +16,8 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, en
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
-from . import engine, targets as target_lookup, ways
+from . import engine, model, targets as target_lookup, ways
+from .conditions import describe as describe_condition
 from .const import (
     A_ENABLED,
     A_REPEAT,
@@ -25,20 +26,27 @@ from .const import (
     ALARM_DAYS,
     ALARM_DEFAULTS,
     ALARM_ID,
-    ALARM_NAME,
     APPEARANCE_DEFAULT,
     CONF_HOME_ZONE,
     CONF_PANEL,
     CONF_SOUNDS,
-    CONF_TRIGGERS,
     CONF_TTS_ENGINE,
     DEFAULT_HOME_ZONE,
     DEFAULT_PANEL,
+    DEV_ENTITY,
+    DEV_ID,
+    DEV_WAY,
     DOMAIN,
+    KIND_CLOCK,
+    KIND_TEST,
+    KIND_TRIGGER,
     PERSON_DEFAULTS,
+    S_ACTION_ON,
     S_DELETED,
+    S_PLACE,
     S_RING_ON,
     S_RING_SOUND,
+    S_SOUND_ON,
     SOUND_RANDOM,
     WEEKDAYS,
 )
@@ -49,7 +57,6 @@ if TYPE_CHECKING:
     from .hub import WakeupHub
 
 DATA_VERSION: HassKey[str] = HassKey(f"{DOMAIN}_version")
-SETTINGS_MAPS = ("ring_on", "ring_sound", "volume", "sound_on", "action_on")
 # Device.target from the target's domain ("device": a phone picked by device).
 TARGETS = {"device": "phone", "person": "person", "media_player": "media_player", "siren": "siren"}
 TARGETS |= {"script": "script", "notify": "notify"}
@@ -89,11 +96,54 @@ def _name(hass: HomeAssistant, entity_id: str) -> str:
 # ----- the hub ----------------------------------------------------------------------------
 
 
+def _used_by(hub: WakeupHub, trigger_id: str) -> list[dict[str, str]]:
+    """The alarms that chose this trigger (before the place rule), in every person."""
+    found = []
+    for sid, c in hub.controllers.items():
+        for alarm in c.alarms:
+            when = c.alarm_when(alarm)
+            if when.get("kind") == model.WHEN_TRIGGER and when.get("trigger") == trigger_id:
+                found.append({"person": sid, "alarm": alarm[ALARM_ID], "name": c.alarm_name(alarm)})
+    return found
+
+
+def trigger_view(hass: HomeAssistant, hub: WakeupHub, trigger: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """One TriggerView: the stored trigger, its shown name, its time now and who uses it."""
+    view: dict[str, Any] = {
+        "config": copy.deepcopy(trigger),
+        "name": model.trigger_name(trigger),
+        "next": None,
+        "estimated": False,
+        "value": None,
+        "error": hub.triggers.errors.get(trigger["id"]),
+        "used_by": _used_by(hub, trigger["id"]),
+    }
+    if trigger["kind"] != model.KIND_ENTITY_TIME:
+        return view
+    state = hass.states.get(trigger["entity"])
+    value = hub.triggers.value(trigger, now)
+    if value is None:
+        if state is None:
+            view["error"] = "entity not found"
+        elif trigger.get("attribute") and trigger["attribute"] not in state.attributes:
+            view["error"] = f"no attribute {trigger['attribute']}"
+        else:
+            view["error"] = view["error"] or f"no time ({state.state})"
+        return view
+    view["value"] = _iso(value)
+    fire = engine.next_entity_time_fire(now, value, 0, range(7))
+    if fire is not None:
+        view["next"] = _iso(fire.fire)
+        view["estimated"] = fire.days_ahead > 0
+    return view
+
+
 def build_hub(hass: HomeAssistant, hub: WakeupHub | None) -> dict[str, Any]:
-    """The hub part; from the entry's options while the hub is not loaded."""
+    """The hub part; from the entry's options while the hub is not loaded (no trigger views then)."""
     entries = hass.config_entries.async_entries(DOMAIN)
     options = dict(entries[0].options) if entries else {}
     typed = [s for s in options.get(CONF_SOUNDS) or [] if s]
+    now = dt_util.now()
     return {
         "sounds": hub.sounds if hub else typed,
         "typed": typed,
@@ -101,21 +151,87 @@ def build_hub(hass: HomeAssistant, hub: WakeupHub | None) -> dict[str, Any]:
         "tts_engine": options.get(CONF_TTS_ENGINE) or None,
         "media_ok": hub is not None and hub.media_reason is None,
         "home_zone": options.get(CONF_HOME_ZONE) or DEFAULT_HOME_ZONE,
-        # Transitional until P3.S5 builds TriggerView: the stored triggers and the places.
-        "triggers": copy.deepcopy(hub.triggers.triggers) if hub else list(options.get(CONF_TRIGGERS) or []),
-        "places": hub.triggers.places if hub else [],
         "time_zone": hass.config.time_zone,
+        "triggers": [trigger_view(hass, hub, t, now) for t in hub.triggers.triggers] if hub else [],
+        "places": hub.triggers.places if hub else [],
     }
+
+
+# ----- words for the view -------------------------------------------------------------------
+
+
+def conditions_text(hass: HomeAssistant, conditions: dict[str, Any] | None) -> str:
+    """A condition set in words: "Alex bed is on and Bedroom is not off"."""
+    items = (conditions or {}).get("conditions") or []
+    if not items:
+        return "No conditions: always counts as asleep"
+    word = " or " if (conditions or {}).get("condition") == "or" else " and "
+    return word.join(describe_condition(hass, item) for item in items)
+
+
+def _names(hass: HomeAssistant, entities: list[str]) -> str:
+    return ", ".join(_name(hass, e) for e in entities)
+
+
+def action_summary(hass: HomeAssistant, action: dict[str, Any]) -> str:
+    """One action in words: "Bedside lamp on, fade 1 % to 100 % over 15 min"."""
+    kind = action.get("kind")
+    names = _names(hass, list(action.get("entities") or []))
+    if action.get("areas"):
+        registry = ar.async_get(hass)
+        areas = [(registry.async_get_area(a).name if registry.async_get_area(a) else a) for a in action["areas"]]
+        names = ", ".join(n for n in (names, "lights in " + ", ".join(areas)) if n)
+    if kind == "light":
+        parts = [f"{names} on"]
+        if fading := action.get("fade"):
+            minutes = model.fade_minutes(fading, int(action.get("offset") or 0))
+            parts.append(f"fade {fading.get('start_pct')} % to {fading.get('end_pct')} % over {minutes} min")
+        elif action.get("brightness_pct") is not None:
+            parts.append(f"{action['brightness_pct']} %")
+        return ", ".join(parts)
+    if kind in ("on", "off"):
+        return f"{names} {kind}"
+    if kind == "climate":
+        text = f"{names} to {action.get('hvac_mode')}"
+        return text + (f" at {action['temperature']}°" if action.get("temperature") is not None else "")
+    if kind == "cover":
+        text = f"{names} to {action.get('position', 100)} %"
+        return text + (f" over {action['ramp_minutes']} min" if action.get("ramp_minutes") else "")
+    if kind == "press":
+        return f"Press {names}"
+    if kind == "script":
+        return f"Run {names}"
+    if kind == "scene":
+        return f"Scene {names}"
+    return names
+
+
+def _device_word(c: PersonController, device: dict[str, Any]) -> str:
+    if device.get(DEV_ENTITY) == c.person and device.get(DEV_WAY) == ways.WAY_PHONE:
+        return f"{c.name}'s Companion phones"
+    return target_lookup.device_label(c.hass, device)
+
+
+def devices_text(c: PersonController, chosen: list[dict[str, Any]]) -> str:
+    """The devices an alarm rings on, in words (#42): names, never "(1 on)"."""
+    by_id = {d[DEV_ID]: d for d in c.ring_devices}
+    words = [_device_word(c, by_id[d["device"]]) for d in chosen if d.get("device") in by_id]
+    if not words:
+        return "Rings on no device"
+    if len(words) <= 2:
+        return "Rings on " + " and ".join(words)
+    return f"Rings on {len(words)} devices: " + ", ".join(words)
 
 
 # ----- one person -------------------------------------------------------------------------
 
 
-def _settings(c: PersonController) -> dict[str, Any]:
+def _defaults(c: PersonController) -> dict[str, Any]:
     values = {key: copy.deepcopy(c.setting(key)) for key in PERSON_DEFAULTS}
-    for key in SETTINGS_MAPS:
-        stored = c.setting(key)
-        values[key] = dict(stored) if isinstance(stored, dict) else {}
+    for key, default in PERSON_DEFAULTS.items():
+        if values[key] is None and default is not None:
+            values[key] = default
+    values["ring_duration"] = str(values["ring_duration"])
     return values
 
 
@@ -125,24 +241,57 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
         alarm_id = alarm[ALARM_ID]
         planned = c.planned.get(f"alarm:{alarm_id}")
         when = c.alarm_when(alarm)
+        trigger = c.alarm_trigger(alarm)
+        effective = c.effective(alarm)
+        clock = when.get("kind") == model.WHEN_CLOCK
+        asleep = c.alarm_set(alarm_id).evaluate(c.hass, c.frozen_items(alarm_id)).value
         alarms.append(
             {
-                "id": alarm_id,
-                "name": c.alarm_name(alarm),
-                "time": hhmm(when["time"]) if when.get("kind") == "clock" else None,
+                "config": copy.deepcopy(alarm),
+                "enabled": bool(c.alarm_setting(alarm_id, A_ENABLED)),
+                "time": hhmm(when["time"]) if clock else "",
                 "repeat": c.alarm_setting(alarm_id, A_REPEAT),
                 "days": day_names(alarm.get(ALARM_DAYS)),
                 "sound": c.alarm_setting(alarm_id, A_SOUND),
-                "enabled": bool(c.alarm_setting(alarm_id, A_ENABLED)),
+                "trigger": None if clock else when.get("trigger"),
+                "offset": 0 if clock else int(when.get("offset") or 0),
+                "effective": {
+                    "trigger": trigger["id"] if trigger else None,
+                    "trigger_name": model.trigger_name(trigger) if trigger else None,
+                    "ring_minutes": effective["ring_minutes"],
+                    "snooze": effective["snooze"],
+                    "devices_text": devices_text(c, effective["devices"]),
+                    "conditions_text": conditions_text(c.hass, effective["conditions"]),
+                    "defaults": effective["defaults"],
+                },
                 "next": _iso(planned.fire) if planned else None,
-                # Transitional until P3.S5 builds AlarmView.
-                "config": copy.deepcopy(alarm),
-                "trigger": when.get("trigger"),
-                "offset": when.get("offset"),
+                "estimated": bool(planned and planned.estimated),
+                "asleep": asleep,
                 "error": c.errors.get(alarm_id) or (c.alarm_sets[alarm_id].error if alarm_id in c.alarm_sets else None),
             }
         )
     return alarms
+
+
+def _actions(c: PersonController) -> list[dict[str, Any]]:
+    views = []
+    for action in c.actions:
+        action_id = action["id"]
+        last = c.action_runner.last.get(action_id)
+        views.append(
+            {
+                "config": copy.deepcopy(action),
+                "on": bool(c.map_value(S_ACTION_ON, action_id, True)),
+                "summary": action_summary(c.hass, action),
+                "used_by": [
+                    {"person": c.subentry_id, "alarm": alarm[ALARM_ID], "name": c.alarm_name(alarm)}
+                    for alarm in c.alarms
+                    if any(chosen.get("action") == action_id for chosen in alarm.get("actions") or [])
+                ],
+                "last": {"at": last["at"], "result": last["result"]} if last else None,
+            }
+        )
+    return views
 
 
 def _trash(c: PersonController) -> list[dict[str, Any]]:
@@ -152,15 +301,7 @@ def _trash(c: PersonController) -> list[dict[str, Any]]:
         values = {**ALARM_DEFAULTS, A_TIME: None, **(item.get("values") or {})}
         if not values.get(A_TIME):
             values[A_TIME] = (alarm.get("when") or {}).get("time") or "07:00"
-        trash.append(
-            {
-                "id": alarm.get(ALARM_ID),
-                "name": alarm.get(ALARM_NAME) or "Alarm",
-                "time": hhmm(values[A_TIME]),
-                "repeat": values[A_REPEAT],
-                "days": day_names(alarm.get(ALARM_DAYS)),
-            }
-        )
+        trash.append({"config": copy.deepcopy(alarm), "time": hhmm(values[A_TIME]), "repeat": values[A_REPEAT]})
     return trash
 
 
@@ -210,16 +351,27 @@ def _ring(c: PersonController) -> dict[str, Any] | None:
     if ring is None:
         return None
     return {
-        **c.ringing_attributes(),
+        "ring_id": ring.ring_id,
+        "name": ring.name,
+        "alarm": ring.alarm,
+        "kind": ring.kind if ring.kind in (KIND_CLOCK, KIND_TEST) else KIND_TRIGGER,
+        "started": _iso(ring.started),
+        "deadline": _iso(ring.deadline),
+        "snooze_on": ring.snooze_on,
+        "snoozes": ring.snoozes,
+        "snooze_limit": ring.snooze_limit,
+        "snoozes_left": ring.snoozes_left,
+        "snoozed_until": _iso(ring.snoozed_until),
         "snooze_minutes": ring.snooze_minutes,
         "devices": [r["label"] for r in c.ring_results.values() if r.get("rang")],
     }
 
 
-def _device_labels(c: PersonController) -> list[str]:
-    return [
-        target_lookup.device_label(c.hass, d) for d in c.ring_devices if c.map_value(S_RING_ON, device_ref(d), True)
-    ]
+def _device_labels(c: PersonController, alarm_id: str | None) -> list[str]:
+    """The labels of the devices the alarm rings on (its own, else the person's enabled ones)."""
+    by_id = {d[DEV_ID]: d for d in c.ring_devices}
+    chosen = c.effective(c.alarm(alarm_id))["devices"]
+    return [target_lookup.device_label(c.hass, by_id[d["device"]]) for d in chosen if d.get("device") in by_id]
 
 
 def _next(c: PersonController) -> dict[str, Any] | None:
@@ -230,15 +382,16 @@ def _next(c: PersonController) -> dict[str, Any] | None:
         "time": _iso(planned.fire),
         "name": planned.name,
         "kind": planned.kind,
-        "trigger": planned.trigger,
         "alarm_id": planned.alarm_id,
+        "trigger": planned.trigger,
         "estimated": planned.estimated,
-        "devices": _device_labels(c),
+        "devices": _device_labels(c, planned.alarm_id),
     }
 
 
 def build_person(c: PersonController, now: datetime) -> dict[str, Any]:
-    """One person of the snapshot."""
+    """One person of the snapshot (PersonV3)."""
+    sound_on = c.setting(S_SOUND_ON)
     return {
         "id": c.subentry_id,
         "name": c.name,
@@ -249,14 +402,18 @@ def build_person(c: PersonController, now: datetime) -> dict[str, Any]:
         "asleep_assumed": c.asleep_assumed,
         "ring": _ring(c),
         "next": _next(c),
-        "place": c.setting("place"),
-        "settings": _settings(c),
+        "place": c.setting(S_PLACE),
+        "defaults": _defaults(c),
+        "conditions": {
+            "config": copy.deepcopy(c.conditions),
+            "text": conditions_text(c.hass, c.conditions),
+            "error": c.default_set.error,
+        },
         "alarms": _alarms(c),
         "trash": _trash(c),
         "devices": _devices(c),
-        # Transitional until P3.S5 builds ConditionView and ActionView.
-        "conditions": {"config": copy.deepcopy(c.conditions), "text": c.default_set.describe(c.hass), "error": c.default_set.error},
-        "actions": copy.deepcopy(c.actions),
+        "actions": _actions(c),
+        "sound_on": dict(sound_on) if isinstance(sound_on, dict) else {},
     }
 
 
@@ -294,13 +451,15 @@ def build_snapshot(hass: HomeAssistant, hub: WakeupHub | None, user: User | None
 
 
 def watched_entities(hass: HomeAssistant, hub: WakeupHub | None) -> set[str]:
-    """Entities whose state the snapshot shows: persons, the default set's entities, trigger entities."""
+    """Entities whose state the snapshot shows: persons, the asleep sets' entities, trigger entities."""
     if hub is None:
         return set()
     watched: set[str] = set()
     for c in hub.controllers.values():
         watched.add(c.person)
         watched.update(c.default_set.entities)
+        for alarm_set in c.alarm_sets.values():  # each alarm's own asleep result
+            watched.update(alarm_set.entities)
         watched.update(c.trigger_entities())
     return watched
 
@@ -324,15 +483,12 @@ def _tones(state: Any) -> list[str]:
 
 
 def build_targets(hass: HomeAssistant, hub: WakeupHub) -> dict[str, Any]:
-    """Choices for the device, group and sensor pickers."""
+    """Choices for the device and light pickers (phones by device, media players' features)."""
     entities = er.async_get(hass)
     added = {c.person for c in hub.controllers.values()}
 
-    def plain(domain: str | None) -> list[dict[str, str]]:
-        states = _states(hass, domain) if domain else sorted(
-            hass.states.async_all(), key=lambda s: (s.name or s.entity_id).lower()
-        )
-        return [{"entity": s.entity_id, "name": s.name or s.entity_id} for s in states]
+    def plain(domain: str) -> list[dict[str, str]]:
+        return [{"entity": s.entity_id, "name": s.name or s.entity_id} for s in _states(hass, domain)]
 
     phones = []
     devices = dr.async_get(hass)
@@ -380,12 +536,6 @@ def build_targets(hass: HomeAssistant, hub: WakeupHub) -> dict[str, Any]:
             ({"id": a.id, "name": a.name} for a in ar.async_get(hass).async_list_areas()),
             key=lambda a: a["name"].lower(),
         ),
-        # Asleep sensor choices; Wake-up's own (asleep, ringing) would be circular.
-        "binary_sensors": [
-            b
-            for b in plain("binary_sensor")
-            if not ((reg := entities.async_get(b["entity"])) and reg.platform == DOMAIN)
-        ],
-        "entities": plain(None),
+        # v0.3: other entities are chosen with the view's searchable picker (RULES.md 12).
     }
 

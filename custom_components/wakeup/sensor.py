@@ -1,4 +1,4 @@
-"""Sensors: alarm state, next alarms, snoozes."""
+"""Sensors: alarm state, the next alarm and each alarm's next time, snoozes, deleted alarms, ring devices."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from . import model
 from .const import (
+    ALARM_ID,
     ALARM_NAME,
     S_DELETED,
     S_SNOOZE_LIMIT,
@@ -30,17 +32,16 @@ async def async_setup_entry(
 ) -> None:
     """Add the sensors of every person."""
     for subentry_id, controller in entry.runtime_data.controllers.items():
-        async_add_entities(
-            [
-                AlarmStateSensor(controller, "alarm_state"),
-                NextAlarmSensor(controller, "next_alarm", None),
-                SnoozesLeftSensor(controller, "snoozes_left"),
-                SnoozedUntilSensor(controller, "snoozed_until"),
-                DeletedAlarmsSensor(controller, "deleted_alarms"),
-                RingTargetsSensor(controller, "ring_targets"),
-            ],
-            config_subentry_id=subentry_id,
-        )
+        entities: list[SensorEntity] = [
+            AlarmStateSensor(controller, "alarm_state"),
+            NextAlarmSensor(controller, "next_alarm", None),
+            SnoozesLeftSensor(controller, "snoozes_left"),
+            SnoozedUntilSensor(controller, "snoozed_until"),
+            DeletedAlarmsSensor(controller, "deleted_alarms"),
+            RingTargetsSensor(controller, "ring_targets"),
+        ]
+        entities.extend(AlarmNextSensor(controller, alarm) for alarm in controller.alarms)
+        async_add_entities(entities, config_subentry_id=subentry_id)
     entry.runtime_data.platforms_done.add("sensor")
 
 
@@ -86,6 +87,42 @@ class NextAlarmSensor(WakeupEntity, SensorEntity):
             "kind": item.kind,
             "trigger": item.trigger,
             "estimated": item.estimated,
+        }
+
+
+class AlarmNextSensor(WakeupEntity, SensorEntity):
+    """When one alarm rings next (unknown: off, no time from its trigger, or an event trigger)."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, controller: PersonController, alarm: dict[str, Any]) -> None:
+        """Create the sensor."""
+        self._alarm_id = alarm[ALARM_ID]
+        super().__init__(
+            controller,
+            f"alarm_{self._alarm_id}_next",
+            translation_key="alarm_next",
+            placeholders={"alarm": controller.alarm_name(alarm)},
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        """The planned fire."""
+        item = self.controller.planned.get(f"alarm:{self._alarm_id}")
+        return item.fire if item else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Estimated (from a stale trigger value), the trigger used now, the alarm's asleep result now."""
+        c = self.controller
+        item = c.planned.get(f"alarm:{self._alarm_id}")
+        alarm = c.alarm(self._alarm_id)
+        trigger = c.alarm_trigger(alarm) if alarm else None
+        result = c.alarm_set(self._alarm_id).evaluate(c.hass, c.frozen_items(self._alarm_id))
+        return {
+            "estimated": bool(item and item.estimated),
+            "trigger": model.trigger_name(trigger) if trigger else None,
+            "asleep": result.value,
         }
 
 

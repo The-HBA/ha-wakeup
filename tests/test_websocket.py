@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, DATA_PANELS
@@ -22,37 +23,36 @@ from custom_components.wakeup.config_flow import new_person
 from custom_components.wakeup.const import DOMAIN, SIGNAL_CHANGED, SUBENTRY_PERSON
 from custom_components.wakeup.snapshot import build_snapshot
 
-from .conftest import BED, FOCUS, PERSON, SOUNDS, add_city, entity_id, person_data, setup_entry
+from .conftest import BED, FOCUS, PERSON, SOUNDS, add_city, entity_id, make_v3_entry, person_data, setup_entry
 from .test_alarms import local, move
 from .test_ringer import add_phone, messages
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
-# The contract: source-code/frontend/src/types.ts. Between P3.S3 and P3.S5 the snapshot is
-# transitional: the v0.2 shape without prayer, wake groups and asleep sensors, with the version 3
-# triggers, places, conditions and actions as stored; P3.S5 builds the V3 views of types.ts.
+# The contract: source-code/frontend/src/types.ts (SnapshotV3 and CommandsV3, built in P3.S5).
 SNAPSHOT = {"loaded", "version", "admin", "me", "hub", "appearance", "people"}
 HUB = {"sounds", "typed", "panel", "tts_engine", "media_ok", "home_zone", "triggers", "places", "time_zone"}
+TRIGGER_VIEW = {"config", "name", "next", "estimated", "value", "error", "used_by"}
 PERSON_KEYS = {
     "id", "name", "person", "picture", "state", "asleep", "asleep_assumed", "ring", "next", "place",
-    "settings", "alarms", "trash", "devices", "conditions", "actions",
+    "defaults", "conditions", "alarms", "trash", "devices", "actions", "sound_on",
 }  # fmt: skip
 RING = {
-    "ring_id", "alarm", "alarm_id", "kind", "started", "deadline", "snoozes", "snooze_limit", "snoozes_left",
-    "snoozed_until", "snooze_minutes", "devices",
+    "ring_id", "name", "alarm", "kind", "started", "deadline", "snooze_on", "snoozes", "snooze_limit",
+    "snoozes_left", "snoozed_until", "snooze_minutes", "devices",
 }  # fmt: skip
 NEXT = {"time", "name", "kind", "trigger", "alarm_id", "estimated", "devices"}
-SETTINGS = {
-    "place", "ring_duration", "snooze_on", "snooze_minutes", "snooze_limit", "ring_when_unknown", "alarms_on",
-    "ring_on", "ring_sound", "volume", "sound_on", "action_on",
+DEFAULTS = {"place", "ring_duration", "snooze_on", "snooze_minutes", "snooze_limit", "ring_when_unknown", "alarms_on"}
+ALARM = {
+    "config", "enabled", "time", "repeat", "days", "sound", "trigger", "offset", "effective", "next", "estimated",
+    "asleep", "error",
 }  # fmt: skip
-ALARM = {"id", "name", "time", "repeat", "days", "sound", "enabled", "next", "config", "trigger", "offset", "error"}
-TRASHED = {"id", "name", "time", "repeat", "days"}
+EFFECTIVE = {"trigger", "trigger_name", "ring_minutes", "snooze", "devices_text", "conditions_text", "defaults"}
+ACTION_VIEW = {"config", "on", "summary", "used_by", "last"}
+CONDITION_VIEW = {"config", "text", "error"}
+TRASHED = {"config", "time", "repeat"}
 DEVICE = {"id", "config", "key", "label", "target", "os", "on", "sound", "volume", "result"}
-TARGETS = {
-    "people", "phones", "media_players", "sirens", "scripts", "tts", "lights", "areas", "binary_sensors",
-    "entities",
-}  # fmt: skip
+TARGETS = {"people", "phones", "media_players", "sirens", "scripts", "tts", "lights", "areas"}
 GROUP_LIGHTS = {"name": "Bedroom", "way": "lights", "lights": ["light.bedside"], "fade": True, "fade_minutes": 20}
 
 
@@ -176,6 +176,17 @@ async def loaded(hass: HomeAssistant, entry: MockConfigEntry, read_only_token: s
 # ----- the snapshot -------------------------------------------------------------------------
 
 
+async def add(client, sid: str, **alarm: Any) -> str:
+    """wakeup/alarm/add of a v0.3 alarm (a clock alarm at 07:00 unless given); returns its id."""
+    alarm.setdefault("name", "Alarm")
+    alarm.setdefault("when", {"kind": "clock", "time": "07:00"})
+    return (await ok(client, type="wakeup/alarm/add", person=sid, alarm=alarm))["alarm"]
+
+
+def clock(time: str) -> dict[str, str]:
+    return {"kind": "clock", "time": time}
+
+
 async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, hass_admin_user) -> None:
     hass.states.async_set(
         PERSON, "home", {"friendly_name": "Alex", "user_id": hass_admin_user.id, "entity_picture": "/pic/alex.png"}
@@ -184,11 +195,10 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
     await ok(client, type="wakeup/person/update", person=sid, changes={"snooze_on": True, "action_on": {"g1": False}})
-    alarm = (await ok(client, type="wakeup/alarm/add", person=sid, time="07:15"))["alarm"]
+    alarm = await add(client, sid, name="Work", when=clock("07:15"), actions=[{"action": "g1", "offset": None}])
     await hass.async_block_till_done()
-    await ok(client, type="wakeup/alarm/add", person=sid, time="08:00", name="Gone")
+    gone = await add(client, sid, name="Gone", when=clock("08:00"))
     await hass.async_block_till_done()
-    gone = next(a["id"] for a in subentry_data(entry)["alarms"] if a["name"] == "Gone")
     await ok(client, type="wakeup/alarm/delete", person=sid, alarm=gone)
     await hass.async_block_till_done()
     await ok(client, type="wakeup/ring/test", person=sid)
@@ -206,24 +216,47 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
     assert person["picture"] == "/pic/alex.png" and person["name"] == "Alex" and person["person"] == PERSON
     assert person["state"] == "ringing" and person["asleep"] is True and person["asleep_assumed"] is False
     assert set(person["ring"]) == RING
-    assert person["ring"]["kind"] == "test" and person["ring"]["snooze_minutes"] == 5
-    assert set(person["next"]) == NEXT
-    assert set(person["settings"]) == SETTINGS
-    assert person["settings"]["action_on"] == {"g1": False}
-    (alarm_row,) = person["alarms"]
-    assert set(alarm_row) == ALARM
-    assert alarm_row["id"] == alarm and alarm_row["time"] == "07:15" and alarm_row["next"] is not None
-    assert alarm_row["config"]["when"] == {"kind": "clock", "time": "07:15"}
+    ring = person["ring"]
+    assert (ring["kind"], ring["name"], ring["alarm"], ring["snooze_on"], ring["snooze_minutes"]) == ("test", "Test", None, True, 5)
+    assert set(person["next"]) == NEXT and person["next"]["alarm_id"] == alarm and person["next"]["kind"] == "clock"
+    assert set(person["defaults"]) == DEFAULTS
+    assert person["defaults"] == {
+        "place": None, "ring_duration": "30", "snooze_on": True, "snooze_minutes": 5, "snooze_limit": 3,
+        "ring_when_unknown": True, "alarms_on": True,
+    }  # fmt: skip
+    assert person["place"] is None and person["sound_on"] == {}
+    # The asleep sensors and the wake group, migrated (version 3).
+    assert set(person["conditions"]) == CONDITION_VIEW
+    assert person["conditions"]["text"] == "Alex Focus is on or Alex bed is on" and person["conditions"]["error"] is None
+    assert person["conditions"]["config"]["condition"] == "or"
+    (action,) = person["actions"]
+    assert set(action) == ACTION_VIEW
+    assert action["config"]["id"] == "g1" and action["config"]["kind"] == "light" and action["on"] is False
+    assert action["summary"].startswith("light.bedside on, fade ") and action["summary"].endswith("over 20 min")
+    assert action["used_by"] == [{"person": sid, "alarm": alarm, "name": "Work"}] and action["last"] is None
+    (row,) = person["alarms"]
+    assert set(row) == ALARM and set(row["effective"]) == EFFECTIVE
+    assert row["config"]["id"] == alarm and row["config"]["when"] == clock("07:15")
+    assert (row["enabled"], row["time"], row["repeat"], row["days"], row["sound"]) == (True, "07:15", "every_day", [], "random")
+    assert (row["trigger"], row["offset"], row["estimated"], row["asleep"], row["error"]) == (None, 0, False, True, None)
+    assert row["next"] == person["next"]["time"]
+    assert row["effective"] == {
+        "trigger": None,
+        "trigger_name": None,
+        "ring_minutes": 30,
+        "snooze": {"enabled": True, "minutes": 5, "count": 3},
+        "devices_text": "Rings on Alex's Companion phones",
+        "conditions_text": "Alex Focus is on or Alex bed is on",
+        "defaults": ["ring_minutes", "snooze", "conditions", "devices"],
+    }
     (trashed,) = person["trash"]
-    assert set(trashed) == TRASHED and trashed == {"id": gone, "name": "Gone", "time": "08:00", "repeat": "every_day", "days": []}
+    assert set(trashed) == TRASHED and trashed["config"]["name"] == "Gone"
+    assert (trashed["time"], trashed["repeat"]) == ("08:00", "every_day")
     (device,) = person["devices"]
     assert set(device) == DEVICE
     assert device["config"] == {"id": "d0", "entity": PERSON, "way": "phone"}
     assert device["key"] == PERSON and device["target"] == "person" and device["label"] == "Alex"
     assert device["on"] is True and device["sound"] == "random" and device["result"] is not None
-    # The asleep sensors and the wake group, migrated (version 3).
-    assert person["conditions"]["text"] == ["Alex Focus is on", "Alex bed is on"] and person["conditions"]["error"] is None
-    assert [a["id"] for a in person["actions"]] == ["g1"] and person["actions"][0]["kind"] == "light"
     await ok(client, type="wakeup/ring/stop", person=sid)
 
 
@@ -248,17 +281,17 @@ async def test_fresh_snapshots_after_a_store_write_and_a_reload(hass, make_hub, 
     sid = sub_id(entry)
     hub = entry.runtime_data
     snap = await subscribe(client)
-    assert snap["people"][0]["settings"]["snooze_minutes"] == 5
+    assert snap["people"][0]["defaults"]["snooze_minutes"] == 5
 
     await ok(commands, type="wakeup/person/update", person=sid, changes={"snooze_minutes": 9})
     snap = await latest(hass, client)
-    assert snap["people"][0]["settings"]["snooze_minutes"] == 9
+    assert snap["people"][0]["defaults"]["snooze_minutes"] == 9
     assert entry.runtime_data is hub  # a store write does not reload
 
-    await ok(commands, type="wakeup/alarm/add", person=sid, time="06:45", name="Gym")
+    await add(commands, sid, when=clock("06:45"), name="Gym")
     snap = await latest(hass, client)
     assert entry.runtime_data is not hub  # a subentry write reloads ...
-    assert snap["loaded"] and [a["name"] for a in snap["people"][0]["alarms"]] == ["Gym"]  # ... and is sent
+    assert snap["loaded"] and [a["config"]["name"] for a in snap["people"][0]["alarms"]] == ["Gym"]  # ... and is sent
 
     await hass.config_entries.async_reload(entry.entry_id)  # the subscription survives reloads
     hass.states.async_set(FOCUS, "off", {"friendly_name": "Alex Focus"})  # a sensor the snapshot shows
@@ -275,7 +308,7 @@ async def test_a_burst_sends_one_snapshot(hass, make_hub, hass_ws_client, monkey
     for minutes in (6, 7, 8):
         controller.async_set("snooze_minutes", minutes)
     message = await client.receive_json()  # after the debounce
-    assert message["event"]["people"][0]["settings"]["snooze_minutes"] == 8
+    assert message["event"]["people"][0]["defaults"]["snooze_minutes"] == 8
     assert await drain(hass, client) == []
 
 
@@ -303,79 +336,163 @@ async def test_unsubscribe_and_close_remove_the_listeners(hass, make_hub, hass_w
 # ----- alarms -------------------------------------------------------------------------------
 
 
-async def test_alarm_add_with_every_field(hass, make_hub, hass_ws_client) -> None:
-    entry = make_hub()
+FAJR_A = "sensor.city_a_fajr"
+DOOR = "binary_sensor.bedroom_door"
+LAMP = "light.bedside_lamp"
+V3_TRIGGERS = [
+    {"id": "fajra001", "label": "Fajr", "place": "City A", "kind": "entity_time", "entity": FAJR_A, "attribute": None},
+    {"id": "door0001", "label": "Door opened", "place": None, "kind": "event", "trigger": {"platform": "state", "entity_id": DOOR, "to": "on"}},
+]
+LAMP_ACTION = {"id": "lamp0001", "name": "Bedside lamp", "kind": "on", "entities": [LAMP], "areas": [], "offset": -10, "when": None, "conditions": None}
+FOCUS_SET = {"condition": "and", "conditions": [{"condition": "state", "entity_id": FOCUS, "state": "on"}]}
+
+
+async def v3_hub(hass: HomeAssistant, **person: Any) -> MockConfigEntry:
+    """A version 3 entry: the Fajr and door triggers, a lamp action, the script ring device."""
+    hass.states.async_set(FAJR_A, (dt_util.now() + timedelta(hours=3)).isoformat(), {"device_class": "timestamp", "friendly_name": "City A Fajr"})
+    hass.states.async_set(DOOR, "off", {"friendly_name": "Bedroom door"})
+    hass.states.async_set(LAMP, "off", {"friendly_name": "Bedside lamp"})
+    person.setdefault("actions", [LAMP_ACTION])
+    return await make_v3_entry(hass, triggers=V3_TRIGGERS, **person)
+
+
+async def test_alarm_add_with_every_field(hass, hass_ws_client) -> None:
+    entry = await v3_hub(hass)
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sub = await hass_ws_client(hass)
     sid = sub_id(entry)
-    result = await ok(
-        client,
-        type="wakeup/alarm/add",
-        person=sid,
-        time="05:40",
-        name=" Work ",
-        repeat="custom",
-        days=["sun", "mon", "sun"],
-        sound="a2.wav",
-        enabled=False,
-    )
+    fields = {
+        "name": " Work ",
+        "when": clock("05:40"),
+        "repeat": "custom",
+        "days": [6, 0, 6],
+        "conditions": FOCUS_SET,
+        "devices": [{"device": "ringscript", "sound": "a1.wav", "volume": 0.5}],
+        "ring_minutes": 45,
+        "snooze": {"enabled": True, "minutes": 7, "count": 6},
+        "actions": [{"action": "lamp0001", "offset": -20}],
+        "sound": "a2.wav",
+        "enabled": False,
+    }
+    alarm_id = await add(client, sid, **fields)
     await hass.async_block_till_done()
-    alarm_id = result["alarm"]
     (stored,) = subentry_data(entry)["alarms"]
-    assert {k: stored[k] for k in ("id", "name", "days")} == {"id": alarm_id, "name": "Work", "days": [0, 6]}
-    assert stored["when"] == {"kind": "clock", "time": "05:40"}  # version 3 shape
-    snap = await subscribe(sub)
-    (alarm,) = snap["people"][0]["alarms"]
-    assert {k: v for k, v in alarm.items() if k not in ("config", "trigger", "offset", "error")} == {
-        "id": alarm_id, "name": "Work", "time": "05:40", "repeat": "custom", "days": ["mon", "sun"],
-        "sound": "a2.wav", "enabled": False, "next": None,
+    assert stored == {
+        "id": alarm_id, "name": "Work", "when": clock("05:40"), "repeat": "custom", "days": [0, 6], "window": None,
+        "conditions": FOCUS_SET, "devices": [{"device": "ringscript", "sound": "a1.wav", "volume": 0.5}],
+        "ring_minutes": 45, "snooze": {"enabled": True, "minutes": 7, "count": 6},
+        "actions": [{"action": "lamp0001", "offset": -20}],
     }  # fmt: skip
-    assert alarm["config"] == stored and alarm["error"] is None
+    controller = entry.runtime_data.controllers[sid]
+    values = entry.runtime_data.store.alarm_values(sid, alarm_id)
+    assert (values["time"], values["repeat"], values["sound"], values["enabled"]) == ("05:40:00", "custom", "a2.wav", False)
+    snap = await subscribe(sub)
+    (row,) = snap["people"][0]["alarms"]
+    assert row["config"] == stored and row["days"] == ["mon", "sun"] and row["next"] is None
+    assert row["effective"]["defaults"] == [] and row["effective"]["devices_text"] == "Rings on Alex"
+    assert row["effective"]["conditions_text"] == "Alex Focus is on"
     assert hass.states.get(entity_id(hass, entry, f"alarm_{alarm_id}")).state == "off"
-    # Defaults: on, every day, random, a free name.
-    await ok(client, type="wakeup/alarm/add", person=sid, time="06:00")
+    assert snap["people"][0]["actions"][0]["used_by"] == [{"person": sid, "alarm": alarm_id, "name": "Work"}]
+    # A trigger alarm, with the defaults: on, every day, random, every setting the person's.
+    fajr = await add(client, sid, name="Fajr", when={"kind": "trigger", "trigger": "fajra001", "offset": -15})
     await hass.async_block_till_done()
+    controller = entry.runtime_data.controllers[sid]
+    values = entry.runtime_data.store.alarm_values(sid, fajr)
+    assert (values["trigger"], values["offset"], values["enabled"], values["sound"]) == ("fajra001", -15, True, "random")
+    assert controller.alarm(fajr)["devices"] is None and controller.alarm(fajr)["actions"] == []
     snap = await latest(hass, sub)
-    second = snap["people"][0]["alarms"][1]
-    assert (second["name"], second["enabled"], second["repeat"], second["sound"]) == ("Alarm 2", True, "every_day", "random")
-    assert second["next"] is not None
-    for bad in ({"time": "7:00"}, {"time": "24:00"}, {"time": "06:00", "sound": "nope.wav"}, {"time": "06:00", "days": ["xyz"]}):
-        assert await error(client, type="wakeup/alarm/add", person=sid, **bad) == "invalid_format", bad
+    row = snap["people"][0]["alarms"][1]
+    assert (row["trigger"], row["offset"], row["effective"]["trigger"], row["effective"]["trigger_name"]) == (
+        "fajra001", -15, "fajra001", "Fajr - City A"
+    )
+    assert row["next"] is not None and row["time"] == ""
+    bad = [
+        {"name": "x", "when": clock("7:00")},
+        {"name": "x", "when": clock("24:00")},
+        {"name": "x", "when": clock("06:00"), "sound": "nope.wav"},
+        {"name": "x", "when": clock("06:00"), "days": [7]},
+        {"name": "x", "when": clock("06:00"), "ring_minutes": 7},
+        {"name": "x", "when": clock("06:00"), "actions": [{"action": "nope0001", "offset": None}]},
+        {"name": "x", "when": clock("06:00"), "devices": [{"device": "nope", "sound": None, "volume": None}]},
+        {"name": "x", "when": clock("06:00"), "window": {"after": "05:00", "before": "09:00"}},
+        {"name": "x", "when": {"kind": "trigger", "trigger": "nope0001", "offset": 0}},
+        {"name": "x", "when": {"kind": "trigger", "trigger": "door0001", "offset": -5}},  # an event cannot ring before
+        {"name": " ", "when": {"kind": "trigger", "trigger": "fajra001", "offset": 0}},  # a trigger alarm needs a name
+        {"name": "x", "when": clock("06:00"), "conditions": {"condition": "and", "conditions": [{"condition": "state", "state": "on"}]}},
+        {"name": "x", "when": clock("06:00"), "id": "mine0001"},
+    ]
+    for alarm in bad:
+        assert await error(client, type="wakeup/alarm/add", person=sid, alarm=alarm) == "invalid_format", alarm
+    assert len(subentry_data(entry)["alarms"]) == 2
 
 
-async def test_alarm_update_store_and_subentry_parts(hass, make_hub, hass_ws_client) -> None:
-    entry = make_hub()
+async def test_alarm_update_store_and_subentry_parts(hass, hass_ws_client) -> None:
+    entry = await v3_hub(hass)
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
-    alarm_id = (await ok(client, type="wakeup/alarm/add", person=sid, time="06:00", enabled=False))["alarm"]
+    alarm_id = await add(client, sid, name="Work", when=clock("06:00"), enabled=False)
     await hass.async_block_till_done()
     hub = entry.runtime_data
-    changes = {"time": "06:20", "sound": "a3.wav", "enabled": True, "repeat": "mon_fri"}
+    # The entity-backed values go to the store: no reload.
+    changes = {"when": clock("06:20"), "sound": "a3.wav", "enabled": True, "repeat": "mon_fri"}
     await ok(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes=changes)
     await hass.async_block_till_done()
-    assert entry.runtime_data is hub  # store values: no reload
+    assert entry.runtime_data is hub
     assert hass.states.get(entity_id(hass, entry, f"alarm_{alarm_id}_time")).state == "06:20:00"
     assert hass.states.get(entity_id(hass, entry, f"alarm_{alarm_id}")).state == "on"
-    # A name set in the entity settings gives way to the view's new name.
+    assert hass.states.get(entity_id(hass, entry, f"alarm_{alarm_id}_repeat")).state == "mon_fri"
+    # A name set in the entity settings gives way to the view's new name; definitions reload.
     switch = entity_id(hass, entry, f"alarm_{alarm_id}")
     er.async_get(hass).async_update_entity(switch, name="Old name")
-    await ok(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes={"name": "Early", "days": ["fri"]})
+    changes = {"name": "Early", "days": [4], "ring_minutes": 45, "snooze": {"enabled": False, "minutes": 5, "count": 0}}
+    await ok(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes=changes)
     await hass.async_block_till_done()
     assert entry.runtime_data is not hub
     (stored,) = subentry_data(entry)["alarms"]
-    assert {k: stored[k] for k in ("id", "name", "days")} == {"id": alarm_id, "name": "Early", "days": [4]}
+    assert (stored["name"], stored["days"], stored["ring_minutes"], stored["snooze"]["enabled"]) == ("Early", [4], 45, False)
+    assert stored["when"] == clock("06:20") and stored["repeat"] == "mon_fri"  # kept in step with the store
     assert er.async_get(hass).async_get(switch).name is None
+    # null resets a field to the person's default.
+    await ok(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes={"ring_minutes": None, "snooze": None})
+    await hass.async_block_till_done()
+    (stored,) = subentry_data(entry)["alarms"]
+    assert stored["ring_minutes"] is None and stored["snooze"] is None
+    # A clock alarm becomes a trigger alarm: its entities change at the reload.
+    when = {"kind": "trigger", "trigger": "fajra001", "offset": -10}
+    await ok(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes={"when": when})
+    await hass.async_block_till_done()
+    (stored,) = subentry_data(entry)["alarms"]
+    assert stored["when"] == when
+    values = entry.runtime_data.store.alarm_values(sid, alarm_id)
+    assert (values["trigger"], values["offset"]) == ("fajra001", -10)
+    assert float(hass.states.get(entity_id(hass, entry, f"alarm_{alarm_id}_offset")).state) == -10
+    with pytest.raises(KeyError):  # the time entity left with the clock
+        entity_id(hass, entry, f"alarm_{alarm_id}_time")
+    hub = entry.runtime_data
+    await ok(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes={"when": {**when, "offset": -25}})
+    await hass.async_block_till_done()
+    assert entry.runtime_data is hub and entry.runtime_data.store.alarm_values(sid, alarm_id)["offset"] == -25
+    bad = [
+        {"when": {"kind": "trigger", "trigger": "door0001", "offset": -5}},
+        {"window": {"after": "05:00", "before": "09:00"}},
+        {"x": 1},
+        {"id": "other001"},
+        {"name": " "},
+        {"actions": [{"action": "nope0001", "offset": None}]},
+    ]
+    for changes in bad:
+        assert await error(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes=changes) == "invalid_format", changes
     assert await error(client, type="wakeup/alarm/update", person=sid, alarm="nope", changes={}) == "not_found"
-    assert await error(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes={"x": 1}) == "invalid_format"
+    assert entry.runtime_data.store.alarm_values(sid, alarm_id)["offset"] == -25
 
 
 async def test_delete_then_restore_by_id(hass, make_hub, hass_ws_client) -> None:
     entry = make_hub()
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
-    first = (await ok(client, type="wakeup/alarm/add", person=sid, time="05:10", name="First"))["alarm"]
+    first = await add(client, sid, when=clock("05:10"), name="First")
     await hass.async_block_till_done()
-    second = (await ok(client, type="wakeup/alarm/add", person=sid, time="05:20", name="Second"))["alarm"]
+    second = await add(client, sid, when=clock("05:20"), name="Second")
     await hass.async_block_till_done()
     assert await ok(client, type="wakeup/alarm/delete", person=sid, alarm=first) == {"alarm": first}
     await hass.async_block_till_done()
@@ -387,8 +504,9 @@ async def test_delete_then_restore_by_id(hass, make_hub, hass_ws_client) -> None
     await hass.async_block_till_done()
     snap = await subscribe(client)
     person = snap["people"][0]
-    assert [(a["id"], a["name"], a["time"], a["enabled"]) for a in person["alarms"]] == [(first, "First", "05:10", True)]
-    assert [t["id"] for t in person["trash"]] == [second]
+    rows = [(a["config"]["id"], a["config"]["name"], a["time"], a["enabled"]) for a in person["alarms"]]
+    assert rows == [(first, "First", "05:10", True)]
+    assert [t["config"]["id"] for t in person["trash"]] == [second]
     assert await error(client, type="wakeup/alarm/restore", person=sid, alarm=first) == "not_found"
     assert await ok(client, type="wakeup/alarm/restore", person=sid) == {"alarm": second}  # the newest
     await hass.async_block_till_done()
@@ -442,7 +560,11 @@ async def test_unknown_person_is_not_found(hass, make_hub, hass_ws_client) -> No
     entry = make_hub()
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     commands = [
-        {"type": "wakeup/alarm/add", "time": "06:00"},
+        {"type": "wakeup/alarm/add", "alarm": {"name": "x", "when": {"kind": "clock", "time": "06:00"}}},
+        {"type": "wakeup/conditions/set", "conditions": {"condition": "and", "conditions": []}},
+        {"type": "wakeup/conditions/check", "conditions": {"condition": "and", "conditions": []}},
+        {"type": "wakeup/actions/set", "actions": []},
+        {"type": "wakeup/action/test", "action": "a"},
         {"type": "wakeup/alarm/update", "alarm": "a", "changes": {}},
         {"type": "wakeup/alarm/delete", "alarm": "a"},
         {"type": "wakeup/alarm/restore"},
@@ -616,8 +738,6 @@ async def test_targets(hass, make_hub, hass_ws_client, hass_read_only_access_tok
     ]
     assert targets["sirens"] == [{"entity": "siren.hall", "name": "Hall siren", "tones": ["bell", "horn"]}]
     assert any(s["entity"] == "script.wake_up" for s in targets["scripts"])
-    assert [s["entity"] for s in targets["binary_sensors"]] == [BED, FOCUS]
-    assert any(e["entity"] == "switch.bedroom_ac" for e in targets["entities"])
 
 
 async def test_appearance_home_and_per_user(
@@ -701,8 +821,8 @@ async def test_commands_wait_for_a_reload_in_progress(hass, make_hub, hass_ws_cl
     await subscribe(sub)
     sid = sub_id(entry)
     sent = [
-        {"type": "wakeup/alarm/add", "person": sid, "time": "06:10", "name": "One"},
-        {"type": "wakeup/alarm/add", "person": sid, "time": "06:20", "name": "Two"},
+        {"type": "wakeup/alarm/add", "person": sid, "alarm": {"name": "One", "when": clock("06:10")}},
+        {"type": "wakeup/alarm/add", "person": sid, "alarm": {"name": "Two", "when": clock("06:20")}},
         {"type": "wakeup/person/add", "entity": "person.blake"},
         {"type": "wakeup/person/add", "entity": "person.casey"},
     ]
@@ -714,7 +834,7 @@ async def test_commands_wait_for_a_reload_in_progress(hass, make_hub, hass_ws_cl
     assert snap["loaded"]
     people = {p["person"]: p for p in snap["people"]}
     assert set(people) == {PERSON, "person.blake", "person.casey"}
-    assert [a["name"] for a in people[PERSON]["alarms"]] == ["One", "Two"]
+    assert [a["config"]["name"] for a in people[PERSON]["alarms"]] == ["One", "Two"]
 
 
 # ----- review 32c ---------------------------------------------------------------------------
@@ -725,19 +845,19 @@ async def test_alarm_with_a_removed_sound_can_still_be_saved(hass, make_hub, has
     entry = make_hub()
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
-    alarm_id = (await ok(client, type="wakeup/alarm/add", person=sid, time="06:00", sound="a3.wav"))["alarm"]
+    alarm_id = await add(client, sid, name="Work", when=clock("06:00"), sound="a3.wav")
     await hass.async_block_till_done()
     await ok(client, type="wakeup/hub/update", changes={"typed": ["a1.wav", "a2.wav"]})
     await hass.async_block_till_done()
     assert "a3.wav" not in entry.runtime_data.sounds
     controller = entry.runtime_data.controllers[sid]
-    editor = {"name": "Work", "time": "06:40", "repeat": "every_day", "days": [], "sound": "a3.wav", "enabled": True}
+    editor = {"name": "Work", "when": clock("06:40"), "repeat": "every_day", "days": [], "sound": "a3.wav", "enabled": True}
     await ok(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes=editor)
     await hass.async_block_till_done()
     controller = entry.runtime_data.controllers[sid]
     assert controller.alarm_setting(alarm_id, "time") == "06:40:00"
     # Choosing a sound the hub does not have is still refused, and nothing is written.
-    bad = {"time": "07:00", "sound": "nope.wav"}
+    bad = {"when": clock("07:00"), "sound": "nope.wav"}
     assert await error(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes=bad) == "invalid_format"
     assert controller.alarm_setting(alarm_id, "time") == "06:40:00"
 
@@ -781,3 +901,180 @@ async def test_undo_of_a_removed_device_keeps_its_dashboard_volume(hass, make_hu
     await ok(client, type="wakeup/devices/set", person=sid, devices=[phone, speaker])  # Undo
     await hass.async_block_till_done()
     assert entry.runtime_data.controllers[sid].device_volume("media_player.bedside") == 0.3
+
+
+# ----- v0.3: triggers, conditions, actions (P3.S5) ------------------------------------------------
+
+
+async def test_trigger_views(hass, hass_ws_client) -> None:
+    missing = {"id": "gone0001", "label": "Sunrise", "place": None, "kind": "entity_time", "entity": "sensor.nowhere", "attribute": None}
+    entry = await v3_hub(hass)
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "triggers": [*V3_TRIGGERS, missing]})
+    fajr_at = dt_util.parse_datetime(hass.states.get(FAJR_A).state)
+    client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
+    sid = sub_id(entry)
+    alarm_id = await add(client, sid, name="Fajr", when={"kind": "trigger", "trigger": "fajra001", "offset": -15})
+    await hass.async_block_till_done()
+    snap = await subscribe(client)
+    assert snap["hub"]["places"] == ["City A"]
+    fajr, door, gone = snap["hub"]["triggers"]
+    assert set(fajr) == TRIGGER_VIEW
+    assert fajr["config"] == V3_TRIGGERS[0] and fajr["name"] == "Fajr - City A"
+    assert dt_util.parse_datetime(fajr["value"]) == fajr_at and dt_util.parse_datetime(fajr["next"]) == fajr_at
+    assert fajr["estimated"] is False and fajr["error"] is None
+    assert fajr["used_by"] == [{"person": sid, "alarm": alarm_id, "name": "Fajr"}]
+    assert door["name"] == "Door opened" and door["next"] is None and door["value"] is None and door["used_by"] == []
+    assert gone["error"] == "entity not found" and gone["next"] is None
+    (row,) = snap["people"][0]["alarms"]
+    assert dt_util.parse_datetime(row["next"]) == fajr_at - timedelta(minutes=15)
+
+
+async def test_triggers_set_checks_and_saves(hass, hass_ws_client, hass_read_only_access_token) -> None:
+    entry = await v3_hub(hass)
+    client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
+    sid = sub_id(entry)
+    await add(client, sid, name="Fajr", when={"kind": "trigger", "trigger": "fajra001", "offset": -15})
+    await hass.async_block_till_done()
+    lux = {"label": "Sunlight", "place": None, "kind": "event", "trigger": {"platform": "numeric_state", "entity_id": "sensor.outdoor_lux", "above": 2000}}
+    new = [V3_TRIGGERS[0], lux]
+    assert await error(reader, type="wakeup/triggers/set", triggers=new) == "unauthorized"
+    assert await ok(client, type="wakeup/triggers/set", triggers=new) == {}
+    await hass.async_block_till_done()
+    saved = entry.options["triggers"]
+    assert saved[0] == V3_TRIGGERS[0] and saved[1]["label"] == "Sunlight" and len(saved[1]["id"]) == 8  # a new id
+    snap = await subscribe(client)
+    assert [t["name"] for t in snap["hub"]["triggers"]] == ["Fajr - City A", "Sunlight"]
+    # A trigger an alarm still uses cannot go; the answer names the alarm.
+    answer = await ws(client, type="wakeup/triggers/set", triggers=[lux | {"id": saved[1]["id"]}])
+    assert answer["error"]["code"] == "not_allowed" and "Fajr" in answer["error"]["message"]
+    # Neither can it become an event trigger while the alarm rings before it.
+    event = {**V3_TRIGGERS[1], "id": "fajra001"}
+    assert await error(client, type="wakeup/triggers/set", triggers=[event]) == "not_allowed"
+    bad_platform = {"label": "Clock", "place": None, "kind": "event", "trigger": {"platform": "time", "at": "06:00"}}
+    answer = await ws(client, type="wakeup/triggers/set", triggers=[V3_TRIGGERS[0], bad_platform])
+    assert answer["error"]["code"] == "invalid_format" and "Clock" in answer["error"]["message"]
+    no_limit = {"label": "Dark", "place": None, "kind": "event", "trigger": {"platform": "numeric_state", "entity_id": "sensor.outdoor_lux"}}
+    answer = await ws(client, type="wakeup/triggers/set", triggers=[V3_TRIGGERS[0], no_limit])
+    assert answer["error"]["code"] == "invalid_format" and "Dark" in answer["error"]["message"]
+    twice = [V3_TRIGGERS[0], V3_TRIGGERS[0]]
+    assert await error(client, type="wakeup/triggers/set", triggers=twice) == "invalid_format"
+    assert entry.options["triggers"] == saved
+
+
+async def test_trigger_preview(hass, hass_ws_client, hass_read_only_access_token) -> None:
+    entry = await v3_hub(hass)
+    client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
+    fajr_at = dt_util.parse_datetime(hass.states.get(FAJR_A).state)
+    preview = await ok(client, type="wakeup/trigger/preview", trigger=V3_TRIGGERS[0])
+    assert preview["ok"] is True and preview["error"] is None
+    assert dt_util.parse_datetime(preview["value"]) == fajr_at and dt_util.parse_datetime(preview["next"]) == fajr_at
+    missing = {**V3_TRIGGERS[0], "entity": "sensor.nowhere"}
+    preview = await ok(client, type="wakeup/trigger/preview", trigger=missing)
+    assert preview["ok"] is False and preview["error"]
+    assert (await ok(client, type="wakeup/trigger/preview", trigger=V3_TRIGGERS[1]))["ok"] is True
+    unsaved = {k: v for k, v in V3_TRIGGERS[1].items() if k != "id"}  # a trigger not saved yet has no id
+    assert (await ok(client, type="wakeup/trigger/preview", trigger=unsaved))["ok"] is True
+    assert await error(reader, type="wakeup/trigger/preview", trigger=V3_TRIGGERS[0]) == "unauthorized"
+
+
+async def test_conditions_set_own_person_or_admin(hass, hass_ws_client, hass_read_only_access_token, hass_read_only_user) -> None:
+    entry = await v3_hub(hass)
+    client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
+    sid = sub_id(entry)
+    bed_set = {"condition": "or", "conditions": [{"condition": "state", "entity_id": BED, "state": "on"}]}
+    assert await error(reader, type="wakeup/conditions/set", person=sid, conditions=bed_set) == "unauthorized"
+    hass.states.async_set(PERSON, "home", {"friendly_name": "Alex", "user_id": hass_read_only_user.id})
+    assert await ok(reader, type="wakeup/conditions/set", person=sid, conditions=bed_set) == {}
+    await hass.async_block_till_done()
+    assert subentry_data(entry)["conditions"] == bed_set
+    assert await ok(client, type="wakeup/conditions/set", person=sid, conditions=FOCUS_SET) == {}
+    await hass.async_block_till_done()
+    assert subentry_data(entry)["conditions"] == FOCUS_SET
+    refused = {"condition": "and", "conditions": [{"condition": "numeric_state", "entity_id": "sensor.bedroom_lux"}]}
+    answer = await ws(client, type="wakeup/conditions/set", person=sid, conditions=refused)
+    assert answer["error"]["code"] == "invalid_format" and "above" in answer["error"]["message"]  # Home Assistant's text
+    assert await error(client, type="wakeup/conditions/set", person=sid, conditions={"condition": "xor", "conditions": []}) == "invalid_format"
+    assert subentry_data(entry)["conditions"] == FOCUS_SET
+
+
+async def test_conditions_check_right_now(hass, hass_ws_client) -> None:
+    entry = await v3_hub(hass)
+    client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
+    sid = sub_id(entry)
+    both = {"condition": "and", "conditions": [{"condition": "state", "entity_id": FOCUS, "state": "on"}, {"condition": "state", "entity_id": BED, "state": "on"}]}
+    check = await ok(client, type="wakeup/conditions/check", person=sid, conditions=both)
+    assert check == {
+        "result": True,
+        "assumed": False,
+        "items": [{"text": "Alex Focus is on", "result": True, "frozen": False}, {"text": "Alex bed is on", "result": None, "frozen": False}],
+    }
+    only_bed = {"condition": "and", "conditions": [{"condition": "state", "entity_id": BED, "state": "on"}]}
+    check = await ok(client, type="wakeup/conditions/check", person=sid, conditions=only_bed)
+    assert (check["result"], check["assumed"]) == (True, True)  # every item unknown: ring_when_unknown (on)
+    await ok(client, type="wakeup/person/update", person=sid, changes={"ring_when_unknown": False})
+    check = await ok(client, type="wakeup/conditions/check", person=sid, conditions=only_bed)
+    assert (check["result"], check["assumed"]) == (False, True)
+    # An alarm's occurrence keeps the result of an entity its own action changes (frozen).
+    alarm_id = await add(client, sid, name="Work", when=clock("23:59"))
+    await hass.async_block_till_done()
+    controller = entry.runtime_data.controllers[sid]
+    fire = (dt_util.now() + timedelta(hours=1)).isoformat()
+    controller.settings["occurrence"] = {alarm_id: {"fire": fire, "first_check": fire, "gate": True, "frozen": {FOCUS: False}, "done": []}}
+    check = await ok(client, type="wakeup/conditions/check", person=sid, conditions=both, alarm=alarm_id)
+    assert check["items"][0] == {"text": "Alex Focus is on", "result": False, "frozen": True} and check["result"] is False
+    assert await error(client, type="wakeup/conditions/check", person=sid, conditions=both, alarm="nope") == "not_found"
+    refused = {"condition": "and", "conditions": [{"condition": "numeric_state", "entity_id": "sensor.bedroom_lux"}]}
+    assert await error(client, type="wakeup/conditions/check", person=sid, conditions=refused) == "invalid_format"
+
+
+async def test_actions_set_and_removed_actions_leave_the_alarms(hass, hass_ws_client, hass_read_only_access_token) -> None:
+    entry = await v3_hub(hass)
+    client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
+    sid = sub_id(entry)
+    alarm_id = await add(client, sid, name="Work", when=clock("06:00"), actions=[{"action": "lamp0001", "offset": None}])
+    await hass.async_block_till_done()
+    await ok(client, type="wakeup/person/update", person=sid, changes={"action_on": {"lamp0001": False}})
+    heater = {"name": "Heater", "kind": "on", "entities": ["switch.bedroom_heater"], "areas": [], "offset": -30, "when": None, "conditions": None}
+    assert await error(reader, type="wakeup/actions/set", person=sid, actions=[heater]) == "unauthorized"
+    assert await ok(client, type="wakeup/actions/set", person=sid, actions=[heater]) == {}
+    await hass.async_block_till_done()
+    (saved,) = subentry_data(entry)["actions"]
+    assert saved["name"] == "Heater" and len(saved["id"]) == 8
+    (stored,) = subentry_data(entry)["alarms"]
+    assert stored["id"] == alarm_id and stored["actions"] == []  # the lamp left the alarm
+    assert "lamp0001" not in (entry.runtime_data.controllers[sid].setting("action_on") or {})
+    assert hass.states.get(entity_id(hass, entry, f"action_{saved['id']}")).state == "on"
+    bad = [
+        [{**heater, "kind": "shout"}],
+        [{**heater, "entities": ["not an entity"]}],
+        [{**heater, "conditions": {"condition": "and", "conditions": [{"condition": "numeric_state", "entity_id": "sensor.x"}]}}],
+        [{**heater, "id": "same0001"}, {**heater, "id": "same0001"}],
+    ]
+    for actions in bad:
+        assert await error(client, type="wakeup/actions/set", person=sid, actions=actions) == "invalid_format", actions
+    assert subentry_data(entry)["actions"] == [saved]
+
+
+async def test_action_test_runs_it_now(hass, hass_ws_client, hass_read_only_access_token) -> None:
+    entry = await v3_hub(hass)
+    client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
+    sid = sub_id(entry)
+    calls = []
+
+    async def turn_on(call) -> None:
+        calls.append(call)
+
+    hass.services.async_register("homeassistant", "turn_on", turn_on)
+    assert await error(reader, type="wakeup/action/test", person=sid, action="lamp0001") == "unauthorized"
+    assert await ok(client, type="wakeup/action/test", person=sid, action="lamp0001") == {"result": "done"}
+    assert [c.data["entity_id"] for c in calls] == [[LAMP]]
+    snap = await subscribe(client)
+    last = snap["people"][0]["actions"][0]["last"]
+    assert last["result"] == "done" and dt_util.parse_datetime(last["at"]) is not None
+    assert await error(client, type="wakeup/action/test", person=sid, action="nope0001") == "not_found"
+
+    async def broken(call) -> None:
+        raise RuntimeError("no answer")
+
+    hass.services.async_register("homeassistant", "turn_on", broken)
+    assert await ok(client, type="wakeup/action/test", person=sid, action="lamp0001") == {"result": "failed"}

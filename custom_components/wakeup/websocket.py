@@ -14,7 +14,6 @@ import copy
 from datetime import timedelta
 import functools
 import logging
-import re
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 import uuid
@@ -29,13 +28,14 @@ from homeassistant.config_entries import (
     ConfigSubentry,
 )
 from homeassistant.core import CALLBACK_TYPE, HassJob, HomeAssistant, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.trigger import async_validate_trigger_config
 import voluptuous as vol
 
-from . import sounds as sound_files, ways
+from . import conditions as condition_sets, model, sounds as sound_files, ways
 from .config_flow import (
     WAY_KEYS,
     _apply_way_fields,
@@ -44,18 +44,22 @@ from .config_flow import (
 )
 from .const import (
     A_ENABLED,
+    A_OFFSET,
     A_REPEAT,
     A_SOUND,
     A_TIME,
+    A_TRIGGER,
     ACCENT_THEME,
-    ALARM_DAYS,
     ALARM_ID,
     ALARM_NAME,
+    CONF_ACTIONS,
     CONF_ALARMS,
+    CONF_CONDITIONS,
     CONF_HOME_ZONE,
     CONF_PANEL,
     CONF_RING_DEVICES,
     CONF_SOUNDS,
+    CONF_TRIGGERS,
     CONF_TTS_ENGINE,
     DEV_DEVICE_ID,
     DEV_ENTITY,
@@ -69,17 +73,18 @@ from .const import (
     DURATION_OPTIONS,
     KIND_TEST,
     MODES,
-    REPEAT_OPTIONS,
+    S_ACTION_ON,
     S_RING_SOUND,
+    S_RING_UNKNOWN,
     S_SOUND_ON,
     S_VOLUME,
     SIGNAL_CHANGED,
     SOUND_RANDOM,
     SUBENTRY_PERSON,
-    WEEKDAYS,
 )
-from .snapshot import build_snapshot, build_targets, watched_entities
+from .snapshot import build_snapshot, build_targets, hhmm, watched_entities
 from .targets import default_way_for, device_ref, phone_from_device, target_domain
+from .triggers import ha_config as ha_trigger_config
 
 if TYPE_CHECKING:
     from .controller import PersonController
@@ -120,6 +125,13 @@ def async_register(hass: HomeAssistant) -> None:
         ws_sounds_rename,
         ws_appearance_set,
         ws_hub_update,
+        ws_conditions_set,
+        ws_conditions_check,
+        ws_triggers_set,
+        ws_trigger_preview,
+        ws_actions_set,
+        ws_action_test,
+        ws_sounds_iphone_copy,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -211,13 +223,6 @@ def _subentry(hub: WakeupHub, controller: PersonController) -> tuple[ConfigSuben
 # ----- validators ---------------------------------------------------------------------------
 
 
-def _time(value: Any) -> str:
-    """"HH:MM" (or "HH:MM:SS") as stored: "HH:MM:SS"."""
-    if not isinstance(value, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?", value):
-        raise vol.Invalid("a time HH:MM")
-    return value if len(value) == 8 else f"{value}:00"
-
-
 def _whole(low: int, high: int) -> Callable[[Any], int]:
     def validate(value: Any) -> int:
         if isinstance(value, bool) or not isinstance(value, int | float) or value != int(value):
@@ -240,22 +245,9 @@ def _number(low: float, high: float) -> Callable[[Any], float]:
     return validate
 
 
-def _days(days: list[str]) -> list[int]:
-    return sorted({WEEKDAYS.index(d) for d in days})
-
-
 def _name(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
-
-ALARM_FIELDS = {
-    vol.Optional("name"): str,
-    vol.Optional("time"): _time,
-    vol.Optional("repeat"): vol.In(REPEAT_OPTIONS),
-    vol.Optional("days"): [vol.In(WEEKDAYS)],
-    vol.Optional("sound"): str,
-    vol.Optional("enabled"): bool,
-}
 
 PERSON_CHANGES = vol.Schema(
     {
@@ -402,35 +394,70 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
     subscription.async_send()
 
 
-# ----- clock alarms -------------------------------------------------------------------------
+# ----- alarms (v0.3) -----------------------------------------------------------------------
+
+# Entity-backed values of an alarm (the store, no reload); the rest is the subentry's Alarm.
+ALARM_VALUES = {vol.Optional("enabled"): bool, vol.Optional("sound"): str}
+ALARM_KEYS = ("name", "when", "repeat", "days", "window", "conditions", "devices", "ring_minutes", "snooze", "actions")
+ALARM_SCHEMA = vol.Schema({**{vol.Optional(k): object for k in ALARM_KEYS}, **ALARM_VALUES})
+
+
+def _model_error(err: model.ModelError) -> Refused:
+    return _invalid(str(err))
+
+
+async def _check_conditions(hass: HomeAssistant, value: Any, where: str) -> dict[str, Any] | None:
+    """A ConditionSet checked for its shape, then by Home Assistant (its text in the error)."""
+    if value is None:
+        return None
+    try:
+        checked = model.validate_condition_set(value, where)
+    except model.ModelError as err:
+        raise _model_error(err) from err
+    if (problem := await condition_sets.async_validate(hass, checked)) is not None:
+        raise _invalid(f"{where}: {problem}")
+    return checked
+
+
+async def _checked_alarm(hass: HomeAssistant, hub: WakeupHub, c: PersonController, alarm: dict[str, Any]) -> dict[str, Any]:
+    """One alarm checked against the home's triggers, the person's actions and ring devices."""
+    try:
+        checked = model.validate_alarm(alarm, hub.triggers.triggers, c.actions)
+    except model.ModelError as err:
+        raise _model_error(err) from err
+    known = {d[DEV_ID] for d in c.ring_devices}
+    for device in checked["devices"] or []:
+        if device["device"] not in known:
+            raise _invalid(f"Unknown ring device {device['device']}")
+    checked["conditions"] = await _check_conditions(hass, checked["conditions"], "the alarm's conditions")
+    return checked
+
+
+def _when_values(when: dict[str, Any]) -> dict[str, Any]:
+    """The store values that hold an alarm's when (#47: the store wins at run time)."""
+    if when["kind"] == model.WHEN_CLOCK:
+        return {A_TIME: f"{when['time'][:5]}:00"}
+    return {A_TRIGGER: when["trigger"], A_OFFSET: when["offset"]}
 
 
 @websocket_api.websocket_command(
-    {
-        vol.Required("type"): "wakeup/alarm/add",
-        vol.Required("person"): str,
-        vol.Required("time"): _time,
-        **{k: v for k, v in ALARM_FIELDS.items() if str(k) != "time"},
-    }
+    {vol.Required("type"): "wakeup/alarm/add", vol.Required("person"): str, vol.Required("alarm"): ALARM_SCHEMA}
 )
 @websocket_api.async_response
 @_refusals
 async def ws_alarm_add(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """A new clock alarm with every given field (on unless enabled is false); the entry reloads."""
+    """A new alarm (fields left out are the person's defaults; on unless enabled is false); the entry reloads."""
     hub, controller = await _person(hass, msg)
-    sound = msg.get("sound", SOUND_RANDOM)
+    fields = dict(msg["alarm"])
+    sound = fields.pop("sound", SOUND_RANDOM)
+    enabled = fields.pop("enabled", True)
     _sound_ok(hub, sound)
-    alarm_id = hub.async_add_alarm(
-        controller.subentry_id,
-        name=_name(msg.get("name")) or None,
-        days=_days(msg.get("days") or []),
-        values={
-            A_TIME: msg["time"],
-            A_REPEAT: msg.get("repeat", "every_day"),
-            A_SOUND: sound,
-            A_ENABLED: msg.get("enabled", True),
-        },
-    )
+    if "name" not in fields or "when" not in fields:
+        raise _invalid("An alarm needs a name and a when")
+    fields["name"] = _name(fields["name"])
+    checked = await _checked_alarm(hass, hub, controller, {**fields, "id": model.new_id()})
+    values = {**_when_values(checked["when"]), A_REPEAT: checked["repeat"], A_SOUND: sound, A_ENABLED: enabled}
+    alarm_id = hub.async_add_alarm(controller.subentry_id, alarm=checked, values=values)
     connection.send_result(msg["id"], {"alarm": alarm_id})
 
 
@@ -446,38 +473,52 @@ def _alarm(controller: PersonController, alarm_id: str) -> dict[str, Any]:
         vol.Required("type"): "wakeup/alarm/update",
         vol.Required("person"): str,
         vol.Required("alarm"): str,
-        vol.Required("changes"): vol.Schema(ALARM_FIELDS),
+        vol.Required("changes"): ALARM_SCHEMA,
     }
 )
 @websocket_api.async_response
 @_refusals
 async def ws_alarm_update(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Time, repeat, sound and on/off go to the store; a new name or days reload the entry."""
+    """Any Alarm field (null: the person's default), plus enabled and sound.
+
+    The entity-backed values (on/off, sound, repeat, and the time or the trigger and offset while
+    the kind stays) go to the store without a reload; any other change writes the subentry and
+    the entry reloads, with the subentry's when and repeat kept in step with the store.
+    """
     hub, controller = await _person(hass, msg)
-    alarm = _alarm(controller, msg["alarm"])
-    changes = msg["changes"]
+    old = _alarm(controller, msg["alarm"])
+    alarm_id = old[ALARM_ID]
+    changes = dict(msg["changes"])
     # The editor sends every field: a sound removed from the hub stays allowed while unchanged
     # (it counts as random), so the alarm's other fields can still be saved.
-    if "sound" in changes and changes["sound"] != controller.alarm_setting(alarm[ALARM_ID], A_SOUND):
+    if "sound" in changes and changes["sound"] != controller.alarm_setting(alarm_id, A_SOUND):
         _sound_ok(hub, changes["sound"])
-    for key, store_key in (("time", A_TIME), ("repeat", A_REPEAT), ("sound", A_SOUND), ("enabled", A_ENABLED)):
+    current = {**copy.deepcopy(old), "when": controller.alarm_when(old), "repeat": controller.alarm_setting(alarm_id, A_REPEAT)}
+    if current["when"]["kind"] == model.WHEN_CLOCK:
+        current["when"] = {"kind": model.WHEN_CLOCK, "time": hhmm(current["when"]["time"])}
+    new = {**current, **{k: v for k, v in changes.items() if k in ALARM_KEYS}}
+    if "name" in changes:
+        new["name"] = _name(changes["name"])
+    checked = await _checked_alarm(hass, hub, controller, new)
+    store = hub.store.alarm(controller.subentry_id, alarm_id)
+    for key in ("enabled", "sound"):
         if key in changes:
-            controller.async_set_alarm(alarm[ALARM_ID], store_key, changes[key])
-    new = dict(alarm)
-    if name := _name(changes.get("name")):
-        new[ALARM_NAME] = name
-    if "days" in changes:
-        new[ALARM_DAYS] = _days(changes["days"])
-    if new != alarm:
-        if new.get(ALARM_NAME) != alarm.get(ALARM_NAME):
+            controller.async_set_alarm(alarm_id, key, changes[key])
+    store.update({**_when_values(checked["when"]), A_REPEAT: checked["repeat"]})
+    controller.async_set_alarm(alarm_id, A_REPEAT, checked["repeat"])  # saves and plans again
+    # The subentry changes only when more than the entity-backed values did.
+    same_kind = (old.get("when") or {}).get("kind") == checked["when"]["kind"]
+    comparable = {**checked, "when": old.get("when"), "repeat": old.get("repeat")} if same_kind else checked
+    if comparable != {k: old.get(k) for k in checked}:
+        if checked["name"] != old.get(ALARM_NAME):
             # A name given in the entity settings would hide the new one (controller.alarm_name).
             registry = er.async_get(hass)
-            if (entity_id := controller.entity_ids.get(f"alarm_{alarm[ALARM_ID]}")) and (
+            if (entity_id := controller.entity_ids.get(f"alarm_{alarm_id}")) and (
                 reg := registry.async_get(entity_id)
             ) and reg.name:
                 registry.async_update_entity(entity_id, name=None)
         subentry, data = _subentry(hub, controller)
-        data[CONF_ALARMS] = [new if a[ALARM_ID] == alarm[ALARM_ID] else a for a in data.get(CONF_ALARMS) or []]
+        data[CONF_ALARMS] = [checked if a[ALARM_ID] == alarm_id else a for a in data.get(CONF_ALARMS) or []]
         hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
     connection.send_result(msg["id"], {})
 
@@ -762,6 +803,169 @@ async def ws_hub_update(hass: HomeAssistant, connection: websocket_api.ActiveCon
     connection.send_result(msg["id"], {})
 
 
+# ----- conditions, triggers, actions (v0.3) ------------------------------------------------------
+
+
+def _own_person(hass: HomeAssistant, connection: websocket_api.ActiveConnection, controller: PersonController) -> bool:
+    state = hass.states.get(controller.person)
+    return state is not None and state.attributes.get("user_id") == connection.user.id
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "wakeup/conditions/set", vol.Required("person"): str, vol.Required("conditions"): dict}
+)
+@websocket_api.async_response
+@_refusals
+async def ws_conditions_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The person's default asleep set (their own, or any person for an admin); the entry reloads."""
+    hub, controller = await _person(hass, msg)
+    if not connection.user.is_admin and not _own_person(hass, connection, controller):
+        raise Refused(websocket_api.ERR_UNAUTHORIZED, "Only an admin can change another person's conditions")
+    checked = await _check_conditions(hass, msg["conditions"], "the asleep conditions")
+    subentry, data = _subentry(hub, controller)
+    data[CONF_CONDITIONS] = checked
+    hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
+    connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "wakeup/conditions/check",
+        vol.Required("person"): str,
+        vol.Required("conditions"): dict,
+        vol.Optional("alarm"): str,
+    }
+)
+@websocket_api.async_response
+@_refusals
+async def ws_conditions_check(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """An unsaved set now, item by item (the form's "Right now" line), with the unknown rule and,
+    for an alarm, the items its occurrence keeps (frozen)."""
+    _, controller = await _person(hass, msg)
+    frozen = None
+    if (alarm_id := msg.get("alarm")) is not None:
+        frozen = controller.frozen_items(_alarm(controller, alarm_id)[ALARM_ID])
+    checked = await _check_conditions(hass, msg["conditions"], "the conditions")
+    compiled = await condition_sets.async_compile(hass, checked)
+    result = compiled.evaluate(hass, frozen)
+    unknown_rule = bool(controller.setting(S_RING_UNKNOWN))
+    items = [
+        {"text": text, "result": value, "frozen": bool(frozen and item.entities and item.key in frozen)}
+        for item, text, value in zip(compiled.items, compiled.describe(hass), result.items, strict=True)
+    ]
+    connection.send_result(
+        msg["id"],
+        {"result": unknown_rule if result.unknown else bool(result.value), "assumed": result.unknown, "items": items},
+    )
+
+
+def _with_ids(items: list[Any]) -> list[Any]:
+    """New items from the view come without an id: give each one."""
+    return [{**item, "id": item.get("id") or model.new_id()} if isinstance(item, dict) else item for item in items]
+
+
+@websocket_api.websocket_command({vol.Required("type"): "wakeup/triggers/set", vol.Required("triggers"): list})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_refusals
+async def ws_triggers_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The home's whole trigger list; refused while an alarm still uses a trigger left out, or
+    rings before one that became an event trigger. The entry reloads."""
+    hub = await _loaded_hub(hass)
+    raw = _with_ids(msg["triggers"])
+    for item in raw:
+        try:
+            model.validate_trigger(item)
+        except model.ModelError as err:
+            label = item.get("label") if isinstance(item, dict) else None
+            raise _invalid(f"The trigger {label or '(no name)'}: {err}") from err
+    try:
+        triggers = model.validate_triggers(raw)
+    except model.ModelError as err:
+        raise _model_error(err) from err
+    for trigger in triggers:
+        if trigger["kind"] == model.KIND_EVENT:
+            try:
+                await async_validate_trigger_config(hass, ha_trigger_config(trigger))
+            except (vol.Invalid, HomeAssistantError) as err:
+                raise _invalid(f"The trigger {model.trigger_name(trigger)}: {err}") from err
+    by_id = {t["id"]: t for t in triggers}
+    gone, before = [], []
+    for c in hub.controllers.values():
+        for alarm in c.alarms:
+            when = c.alarm_when(alarm)
+            if when.get("kind") != model.WHEN_TRIGGER:
+                continue
+            trigger = by_id.get(when.get("trigger"))
+            if trigger is None and hub.triggers.get(when.get("trigger")) is not None:
+                gone.append(f"{c.alarm_name(alarm)} ({c.name})")
+            elif trigger is not None and trigger["kind"] == model.KIND_EVENT and when["offset"] < 0:
+                before.append(f"{c.alarm_name(alarm)} ({c.name})")
+    if gone:
+        raise Refused(ERR_NOT_ALLOWED, "A trigger left out is still used by: " + ", ".join(gone))
+    if before:
+        raise Refused(ERR_NOT_ALLOWED, "An event trigger cannot ring before it fires; these alarms do: " + ", ".join(before))
+    hass.config_entries.async_update_entry(hub.entry, options={**hub.entry.options, CONF_TRIGGERS: triggers})
+    connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "wakeup/trigger/preview", vol.Required("trigger"): dict})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_refusals
+async def ws_trigger_preview(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """One unsaved trigger: its value and next time now, or why it has none."""
+    hub = await _loaded_hub(hass)
+    trigger = msg["trigger"]
+    connection.send_result(msg["id"], await hub.triggers.async_preview({**trigger, "id": trigger.get("id") or model.new_id()}))
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "wakeup/actions/set", vol.Required("person"): str, vol.Required("actions"): list}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_refusals
+async def ws_actions_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The person's whole action library; an action left out leaves the alarms that chose it. The entry reloads."""
+    hub, controller = await _person(hass, msg)
+    try:
+        actions = model.validate_actions(_with_ids(msg["actions"]))
+    except model.ModelError as err:
+        raise _model_error(err) from err
+    for action in actions:
+        action["conditions"] = await _check_conditions(hass, action["conditions"], f"the conditions of {action['name']}")
+    kept = {a["id"] for a in actions}
+    # The switches of removed actions go (the store first: the subentry write can reload at once, L8).
+    action_on = controller.settings.get(S_ACTION_ON)
+    if isinstance(action_on, dict):
+        for action_id in [a for a in action_on if a not in kept]:
+            action_on.pop(action_id)
+    hub.store.async_save()
+    subentry, data = _subentry(hub, controller)
+    data[CONF_ACTIONS] = actions
+    data[CONF_ALARMS] = [
+        {**a, "actions": [chosen for chosen in a.get("actions") or [] if chosen.get("action") in kept]}
+        for a in data.get(CONF_ALARMS) or []
+    ]
+    hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
+    connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "wakeup/action/test", vol.Required("person"): str, vol.Required("action"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_refusals
+async def ws_action_test(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Run one action now without its gate (the Test button); answers done or failed."""
+    _, controller = await _person(hass, msg)
+    if controller.action_runner.action(msg["action"]) is None:
+        raise Refused(websocket_api.ERR_NOT_FOUND, f"Unknown action {msg['action']}")
+    connection.send_result(msg["id"], {"result": await controller.action_runner.async_test(msg["action"])})
+
+
 # ----- sounds (P2.S7) -------------------------------------------------------------------------
 
 
@@ -801,6 +1005,7 @@ async def ws_sounds_list(
             "sounds": hub.sounds,
             "types": dict(sound_files.CONTENT_TYPES),
             "iphone_max_seconds": sound_files.IPHONE_MAX_SECONDS,
+            "ffmpeg_ok": await sound_files.async_ffmpeg_ok(hass),
             "help": sound_files.HELP,
         },
     )
@@ -828,6 +1033,25 @@ async def ws_sounds_rename(
         return
     try:
         new = await hub.async_rename_sound(msg["name"], msg["new_name"])
+    except sound_files.SoundError as err:
+        connection.send_error(msg["id"], err.code, str(err))
+        return
+    connection.send_result(msg["id"], {"name": new})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "wakeup/sounds/iphone_copy", vol.Required("name"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_sounds_iphone_copy(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Make "<stem> iPhone.wav" beside a sound with Home Assistant's ffmpeg (Q6); answers its name."""
+    hub = await _async_hub(hass)
+    if hub is None:
+        _no_hub(connection, msg)
+        return
+    try:
+        new = await hub.async_iphone_copy(msg["name"])
     except sound_files.SoundError as err:
         connection.send_error(msg["id"], err.code, str(err))
         return

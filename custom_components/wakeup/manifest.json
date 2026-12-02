@@ -2,6 +2,7 @@
   "domain": "wakeup",
   "name": "Wake-up",
   "after_dependencies": [
+    "ffmpeg",
     "islamic_prayer_times",
     "media_player",
     "media_source",

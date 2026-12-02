@@ -68,7 +68,7 @@ async def choose_actions(hass, entry, alarm_id: str, offset: int | None = None) 
 
 
 def set_action_on(entry, action_id: str, value: bool) -> None:
-    """The action's switch (its entity comes in P3.S5; the store value is what the gate reads)."""
+    """The action's switch (the store value action_on is what the gate reads)."""
     next(iter(entry.runtime_data.controllers.values())).async_set_map("action_on", action_id, value)
 
 
