@@ -1,7 +1,8 @@
 /** Bottom sheets: the person picker (with "Add a person") and "Restore an alarm". */
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
-import { clock, repeatText } from "../format";
+import { clock, dayNames, offsetText, repeatText } from "../format";
+import { triggerById } from "../words";
 import { icon } from "../icons";
 import { avatar } from "../ui";
 
@@ -66,26 +67,29 @@ export function renderRestore(app: WakeupApp): TemplateResult {
   if (!person) return html``;
   const trash = [...person.trash].reverse();
   return html`<div class="card flat">
-      ${trash.map(
-        (t) =>
-          html`<div class="row">
+      ${trash.map((t) => {
+        const c = t.config;
+        const when = c.when;
+        const time = when?.kind === "trigger" ? offsetText(when.offset, triggerById(app, when.trigger)?.name ?? "a trigger") : t.time;
+        const repeat = repeatText({ repeat: t.repeat, days: dayNames(c.days ?? []) }, app.now, app.zone);
+        return html`<div class="row">
             <span class="rl">
-              <span class="t num sm">${t.time}</span>
-              <span class="s">${t.name || "Alarm"} · ${repeatText(t, app.now, app.zone)}</span>
+              <span class="t num sm ${when?.kind === "trigger" ? "ev" : ""}">${time}</span>
+              <span class="s">${c.name || "Alarm"} · ${repeat}</span>
             </span>
             <button
               class="btn ghost"
               @click=${async () => {
-                if (await app.call("wakeup/alarm/restore", { person: person.id, alarm: t.id })) {
+                if (await app.call("wakeup/alarm/restore", { person: person.id, alarm: c.id })) {
                   app.sheet = person.trash.length > 1 ? "restore" : null;
-                  app.toast(`Restored ${t.name || t.time}`);
+                  app.toast(`Restored ${c.name || time}`);
                 }
               }}
             >
               ${icon("restore")} Restore
             </button>
-          </div>`,
-      )}
+          </div>`;
+      })}
     </div>
     ${trash.length ? nothing : html`<div class="hint">No deleted alarms.</div>`}`;
 }

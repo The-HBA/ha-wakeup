@@ -1,104 +1,86 @@
-/** Alarms tab (next alarm, clock alarms, prayer alarms) and the bedside home. */
+/** Alarms tab (the next alarm and one card of alarms) and the bedside layout (DESIGN.md v0.3 2). */
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
-import type { Alarm, Person, PrayerRow } from "../types";
-import { clock, prayerAlarmTime, PRAYER_NAMES, repeatText, soundLabel, until } from "../format";
+import type { AlarmView, PersonV3 } from "../types";
+import { clock, repeatText, until } from "../format";
 import { icon } from "../icons";
-import { avatar, section, stepper, toggle } from "../ui";
+import { avatar, section, toggle } from "../ui";
+import { isEvent, ringsLine, triggerById, whenLine } from "../words";
 
-const OFFSET_MAX = 120;
-const OFFSET_STEP = 5;
-
-/** "Fajr · in 6 h 18 min · phone, speaker". */
-function nextText(app: WakeupApp, person: Person, withDevices: boolean): string {
+/** "Night · in 1 h 53 min · Echo Show". */
+function nextText(app: WakeupApp, person: PersonV3): string {
   const next = person.next;
   if (!next) return "No alarm set";
   const parts = [next.name, `${next.estimated ? "about " : ""}${until(next.time, app.now)}`];
-  if (withDevices && next.devices.length) parts.push(next.devices.join(", "));
+  if (next.devices.length) parts.push(next.devices.join(", "));
   return parts.join(" · ");
 }
 
-function nextCard(app: WakeupApp, person: Person): TemplateResult {
+function nextCard(app: WakeupApp, person: PersonV3): TemplateResult {
   const next = person.next;
   return html`<div class="hero">
     <div class="hero-l">Next alarm</div>
     <div class="hero-t num">${next ? clock(next.time, app.zone) : "--:--"}</div>
-    <div class="hero-s">${nextText(app, person, true)}</div>
+    <div class="hero-s">${nextText(app, person)}</div>
   </div>`;
 }
 
-export function alarmRow(app: WakeupApp, person: Person, alarm: Alarm, compact = false): TemplateResult {
-  const key = `alarm:${alarm.id}`;
+/** The time shown in a row: the clock time, the next ring of a trigger alarm, or "On event". */
+function rowTime(app: WakeupApp, alarm: AlarmView): string {
+  if (alarm.config.when.kind === "clock") return alarm.time;
+  if (isEvent(app, alarm)) return "On event";
+  if (alarm.next) return clock(alarm.next, app.zone);
+  // Off: the time it would ring at, from the trigger's next time.
+  const trigger = triggerById(app, alarm.effective.trigger ?? alarm.trigger);
+  return trigger?.next ? clock(Date.parse(trigger.next) + alarm.offset * 60_000, app.zone) : "--:--";
+}
+
+/** The repeat, or an event alarm's window ("05:00 to 10:00"). */
+function rowRepeat(app: WakeupApp, alarm: AlarmView): string {
+  const repeat = repeatText(alarm, app.now, app.zone);
+  if (!isEvent(app, alarm)) return repeat;
+  const w = alarm.config.window;
+  return w ? `${w.after} to ${w.before}` : repeat;
+}
+
+export function alarmRow(app: WakeupApp, person: PersonV3, alarm: AlarmView, compact = false): TemplateResult {
+  const key = `alarm:${alarm.config.id}`;
   const on = app.val(key, alarm.enabled);
+  const name = alarm.config.name || "Alarm";
+  const time = rowTime(app, alarm);
+  const event = time === "On event";
+  const when = alarm.config.when;
+  const missing = when.kind === "trigger" && !triggerById(app, when.trigger);
+  const error = alarm.error ?? (missing ? "Its trigger was deleted: choose another one." : null);
   return html`<div class="row al ${on ? "" : "off"}">
     <button
       class="rl rowbtn"
-      data-alarm=${alarm.id}
-      aria-label="Edit ${alarm.name || "alarm"} ${alarm.time}"
-      @click=${() => app.openEditor(alarm.id)}
+      data-alarm=${alarm.config.id}
+      aria-label="Edit ${name} ${time}"
+      @click=${() => app.openEditor(alarm.config.id)}
     >
-      <span class="t num ${compact ? "sm" : ""}">${alarm.time}</span>
-      <span class="s">${alarm.name || "Alarm"} · ${repeatText(alarm, app.now, app.zone)}</span>
-      ${compact ? nothing : html`<span class="s2">${icon("music")} ${soundLabel(alarm.sound)}</span>`}
+      <span class="t num ${event ? "ev" : ""}">${time}${alarm.estimated && !event ? html`<small> about</small>` : nothing}</span>
+      <span class="s"><b class="nm">${name}</b> · ${rowRepeat(app, alarm)}</span>
+      ${compact
+        ? nothing
+        : html`<span class="s2">${icon(when.kind === "clock" ? "clock" : "bolt")} ${whenLine(app, alarm)}</span>
+            <span class="s2">${icon("bell")} ${ringsLine(person, alarm)}</span>`}
+      ${error ? html`<span class="s2 warn">${icon("info")} ${error}</span>` : nothing}
     </button>
-    ${toggle(on, `${alarm.name || "Alarm"} ${alarm.time} on`, (value) => {
+    ${toggle(on, `${name} on`, (value) => {
       app.pending = { ...app.pending, [key]: value };
-      void app.call("wakeup/alarm/update", { person: person.id, alarm: alarm.id, changes: { enabled: value } });
+      void app.call("wakeup/alarm/update", { person: person.id, alarm: alarm.config.id, changes: { enabled: value } });
     })}
   </div>`;
 }
 
-/** Prayer times exist: an Islamic Prayer Times entry is set up. */
-export function hasPrayerTimes(app: WakeupApp): boolean {
-  const hub = app.snapshot?.hub;
-  return !!hub && (!!hub.prayer_entry || hub.cities.length > 0);
-}
-
-function prayerDetail(app: WakeupApp, row: PrayerRow): string {
-  if (!row.prayer_time) return `${row.offset} min before; prayer time not known yet`;
-  const before = `${row.offset} min before ${clock(row.prayer_time, app.zone)}`;
-  const about = row.estimated ? "about " : "";
-  return row.prayer === "jummah" ? `Fridays, ${about}${before}` : `${about}${before}`;
-}
-
-export function prayerRow(app: WakeupApp, person: Person, row: PrayerRow, compact = false): TemplateResult {
-  const key = `prayer_${row.prayer}` as const;
-  const on = app.val(key, person.settings[key]);
-  const name = PRAYER_NAMES[row.prayer];
-  const open = !compact && app.ui.prayer === row.prayer;
-  const offsetKey = `offset_${row.prayer}`;
-  const offset = app.val(offsetKey, row.offset);
-  return html`<div class="row al ${on ? "" : "off"}">
-      <button
-        class="rl rowbtn"
-        aria-expanded=${open ? "true" : "false"}
-        aria-label="${name}: minutes before"
-        ?disabled=${compact}
-        @click=${() => app.setUi("prayer", open ? null : row.prayer)}
-      >
-        <span class="t num sm">${prayerAlarmTime({ ...row, offset }, app.zone)}</span>
-        <span class="s">${name} · ${prayerDetail(app, { ...row, offset })}</span>
-      </button>
-      ${toggle(on, `${name} alarm on`, (value) => void app.setSettings({ [key]: value }, key, value))}
-    </div>
-    ${open
-      ? html`<div class="exp inline">
-          <span class="s">Ring before ${name}</span>
-          ${stepper(offset, `${name}: minutes before`, 0, OFFSET_MAX, OFFSET_STEP, (v) =>
-            void app.setPrayerOffset(row.prayer, v),
-          "min")}
-        </div>`
-      : nothing}`;
-}
-
-export function renderAlarms(app: WakeupApp, person: Person): TemplateResult {
-  const settings = person.settings;
+export function renderAlarms(app: WakeupApp, person: PersonV3): TemplateResult {
   const trash = person.trash.length;
-  const prayer = person.prayer;
+  const masterOn = app.val("alarms_on", person.defaults.alarms_on);
   return html`
     ${nextCard(app, person)}
     ${section(
-      "Clock alarms",
+      "Alarms",
       html`<span class="links">
         ${trash
           ? html`<button class="lnk" data-action="restore" @click=${() => (app.sheet = "restore")}>Restore</button
@@ -107,37 +89,17 @@ export function renderAlarms(app: WakeupApp, person: Person): TemplateResult {
         <button class="lnk" data-action="add-alarm" @click=${() => app.openEditor(null)}>+ Add alarm</button>
       </span>`,
     )}
-    ${settings.clock_alarms_on
+    ${masterOn
       ? nothing
-      : html`<div class="hint warnbox">Clock alarms are switched off for ${person.name} (Person tab).</div>`}
+      : html`<div class="hint warnbox">All of ${person.name}'s alarms are switched off (Settings).</div>`}
     ${person.alarms.length
       ? html`<div class="card">${person.alarms.map((a) => alarmRow(app, person, a))}</div>`
-      : html`<div class="card pad s">No clock alarms yet.</div>`}
-    ${!hasPrayerTimes(app)
-      ? html`${section("Prayer alarms")}
-          <div class="card pad s">
-            ${app.admin
-              ? "Add the Islamic Prayer Times integration to use prayer alarms."
-              : "Prayer alarms need the Islamic Prayer Times integration; an admin can add it."}
-          </div>`
-      : prayer.rows.length
-      ? html`${section("Prayer alarms", html`<span class="lnk plain">${prayer.city_name ?? "Home city"}</span>`)}
-          ${settings.prayer_alarms_on
-            ? nothing
-            : html`<div class="hint warnbox">Prayer alarms are switched off for ${person.name} (Person tab).</div>`}
-          ${prayer.home_city
-            ? nothing
-            : html`<div class="hint warnbox">
-                Prayer alarms ring only in the home city; ${person.name} is elsewhere now.
-              </div>`}
-          <div class="card">${prayer.rows.map((r) => prayerRow(app, person, r))}</div>
-          <div class="hint">Tap a prayer alarm to change how many minutes before it rings.</div>`
-      : nothing}
+      : html`<div class="card pad s">No alarms yet. An alarm rings at a clock time or at a trigger, such as a prayer time.</div>`}
   `;
 }
 
-/** Bedside (600 px or wider, under 560 px high): clock and actions left, the alarms right. */
-export function renderBedside(app: WakeupApp, person: Person): TemplateResult {
+/** Bedside (600 px or wider, under 560 px high): the clock card left, the chosen tab right. */
+export function renderBedside(app: WakeupApp, person: PersonV3): TemplateResult {
   const next = person.next;
   return html`<div class="bed">
     <section class="bl" aria-label="Clock">
@@ -152,10 +114,6 @@ export function renderBedside(app: WakeupApp, person: Person): TemplateResult {
               ${avatar(p.name, p.picture)}<b>${p.name}</b>
             </button>`,
         )}
-        <span class="grow"></span>
-        <button class="ib" aria-label="Settings" data-action="settings" @click=${() => app.openTab("person")}>
-          ${icon("cog")}
-        </button>
       </div>
       <div class="b-clock num">${clock(app.now, app.zone)}</div>
       <div class="b-next">
@@ -168,13 +126,15 @@ export function renderBedside(app: WakeupApp, person: Person): TemplateResult {
         <button class="btn ghost" @click=${() => void app.testRing()}>${icon("bell")} Test ring</button>
       </div>
     </section>
-    <section class="br" aria-label="Alarms">
-      <div class="card">
-        ${person.alarms.map((a) => alarmRow(app, person, a, true))}
-        ${hasPrayerTimes(app) ? person.prayer.rows.map((r) => prayerRow(app, person, r, true)) : nothing}
-        ${person.alarms.length || (hasPrayerTimes(app) && person.prayer.rows.length)
-          ? nothing
-          : html`<div class="row s">No alarms yet.</div>`}
+    <section class="br" aria-label="Wake-up">
+      ${app.renderTabs()}
+      <div class="br-body" role="tabpanel">
+        ${app.tab === "alarms"
+          ? html`<div class="card">
+              ${person.alarms.map((a) => alarmRow(app, person, a, true))}
+              ${person.alarms.length ? nothing : html`<div class="row s">No alarms yet.</div>`}
+            </div>`
+          : app.renderTab(person)}
       </div>
     </section>
   </div>`;

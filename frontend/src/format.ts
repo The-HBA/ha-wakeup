@@ -1,5 +1,5 @@
 /** Times, durations and labels shown by the view (times in the home's zone, 24-hour). */
-import type { Alarm, Prayer, PrayerRow, Repeat, TrashedAlarm, Weekday } from "./types";
+import type { Repeat, Weekday } from "./types";
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -107,18 +107,69 @@ export function daysOf(repeat: Repeat, days: Weekday[]): Weekday[] {
   return REPEATS.find((r) => r.repeat === repeat)?.days ?? [];
 }
 
+/** Something with a repeat: an alarm view, a draft, a deleted alarm. */
+export interface Repeating {
+  repeat: Repeat;
+  days: Weekday[];
+  next?: string | null;
+}
+
 /** "Sun to Thu", "Once, tomorrow", "Mon, Wed". */
-export function repeatText(alarm: Alarm | TrashedAlarm, now: number, zone: string): string {
+export function repeatText(alarm: Repeating, now: number, zone: string): string {
   if (alarm.repeat === "custom") {
     const set = new Set(alarm.days);
     const names = WEEK.filter((w) => set.has(w.day)).map((w) => w.short);
     return names.length ? names.join(", ") : "No days";
   }
   const preset = REPEATS.find((r) => r.repeat === alarm.repeat);
-  if (alarm.repeat === "once" && "next" in alarm && alarm.next) {
-    return `Once, ${dayWord(alarm.next, now, zone)}`;
-  }
+  if (alarm.repeat === "once" && alarm.next) return `Once, ${dayWord(alarm.next, now, zone)}`;
   return preset?.label ?? alarm.repeat;
+}
+
+/** AlarmConfig days count Monday 0 to Sunday 6. */
+const MONDAY_FIRST: Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+export function dayNames(days: number[]): Weekday[] {
+  return days.filter((d) => d >= 0 && d < 7).map((d) => MONDAY_FIRST[d]);
+}
+
+export function dayNumbers(days: Weekday[]): number[] {
+  return days.map((d) => MONDAY_FIRST.indexOf(d)).filter((n) => n >= 0).sort((x, y) => x - y);
+}
+
+/** "15 min", "1 h", "1 h 30 min" for whole minutes. */
+export function minutesText(minutes: number): string {
+  const m = Math.abs(Math.round(minutes));
+  if (m < 60) return `${m} min`;
+  return m % 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 60)} h`;
+}
+
+/** "15 min after Midnight - City A", "20 min before Fajr", "At Fajr". */
+export function offsetText(offset: number, name: string): string {
+  if (!offset) return `At ${name}`;
+  return `${minutesText(offset)} ${offset < 0 ? "before" : "after"} ${name}`;
+}
+
+/** "Tonight 23:52", "Tomorrow 04:32", "Wed 04:32" for an ISO moment. */
+export function whenText(moment: string, now: number, zone: string): string {
+  const ms = Date.parse(moment);
+  if (Number.isNaN(ms)) return "";
+  const word = dayWord(moment, now, zone);
+  const time = clock(ms, zone);
+  if (word === "today") {
+    const hour = parseInt(time.slice(0, 2), 10);
+    return `${hour >= 18 ? "Tonight" : "Today"} ${time}`;
+  }
+  return `${word.charAt(0).toUpperCase()}${word.slice(1)} ${time}`;
+}
+
+/** The full weekday name ("Wednesday") of a moment in the zone. */
+export function longWeekday(moment: number, zone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: zone }).format(moment);
+  } catch {
+    return new Intl.DateTimeFormat("en-GB", { weekday: "long" }).format(moment);
+  }
 }
 
 const SOUND_EXT = /\.(mp3|wav|caf|aiff?|aifc|ogg|oga|opus|flac|m4a|aac)$/i;
@@ -127,19 +178,6 @@ const SOUND_EXT = /\.(mp3|wav|caf|aiff?|aifc|ogg|oga|opus|flac|m4a|aac)$/i;
 export function soundLabel(sound: string): string {
   if (!sound || sound === "random") return "Random";
   return sound.replace(SOUND_EXT, "");
-}
-
-export const PRAYER_NAMES: Record<Prayer, string> = {
-  fajr: "Fajr",
-  dhuhr: "Dhuhr",
-  jummah: "Jummah",
-};
-
-/** When a prayer alarm rings (or would ring when switched on). */
-export function prayerAlarmTime(row: PrayerRow, zone: string): string {
-  if (row.alarm_time) return clock(row.alarm_time, zone);
-  if (row.prayer_time) return clock(Date.parse(row.prayer_time) - row.offset * 60_000, zone);
-  return "--:--";
 }
 
 /** "0:28" for seconds. */
@@ -162,4 +200,14 @@ export function two(n: number): string {
 /** "Alex's" (and "James'" for a name ending in s). */
 export function possessive(name: string): string {
   return name.endsWith("s") ? `${name}'` : `${name}'s`;
+}
+
+/** "Alex's phone and Bedside screen"; "3 devices: a, b and c" past two. */
+export function listWords(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+export function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
 }

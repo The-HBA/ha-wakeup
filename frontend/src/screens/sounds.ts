@@ -1,7 +1,7 @@
 /** Sounds tab: upload, the folder's files (play, rename, delete, iPhone help), typed names. */
 import { html, nothing, type TemplateResult } from "lit";
 import { errorText, type WakeupApp } from "../app";
-import type { Person, SoundFile, SoundsList } from "../types";
+import type { PersonV3, SoundFile, SoundsList } from "../types";
 import { bytes, length } from "../format";
 import { icon } from "../icons";
 import { section } from "../ui";
@@ -63,6 +63,22 @@ async function upload(app: WakeupApp, list: SoundsList, files: File[]): Promise<
   }
   app.setUi("uploading", null);
   await app.loadSounds();
+  // A file an iPhone cannot play gets an iPhone copy (Q6), when Home Assistant has ffmpeg.
+  const after = app.sounds;
+  if (!after?.ffmpeg_ok) return;
+  for (const file of files) {
+    const found = after.files.find((f) => f.name === file.name);
+    if (found && (!found.iphone_ok || found.too_long)) await iphoneCopy(app, found, true);
+  }
+}
+
+/** `wakeup/sounds/iphone_copy`: "<name> iPhone.wav", at most 29 s, in the same folder. */
+async function iphoneCopy(app: WakeupApp, file: SoundFile, quiet = false): Promise<void> {
+  app.setUi("copying", file.name);
+  const answer = await app.call("wakeup/sounds/iphone_copy", { name: file.name });
+  app.setUi("copying", null);
+  if (answer) app.toast(`${quiet ? "Uploaded; made" : "Made"} ${typeof answer.name === "string" ? answer.name : "an iPhone copy"}`);
+  await app.loadSounds();
 }
 
 async function removeFile(app: WakeupApp, file: SoundFile): Promise<void> {
@@ -96,6 +112,12 @@ function notes(file: SoundFile, list: SoundsList): TemplateResult {
   if (!file.playable) parts.push(html`Phones only`);
   else if (!file.iphone_ok) parts.push(html`Speakers only`);
   return html`${parts.map((p, i) => html`${i ? " · " : ""}${p}`)}`;
+}
+
+/** The folder already has "<stem> iPhone.wav" for this file. */
+function hasCopy(list: SoundsList, file: SoundFile): boolean {
+  const stem = file.name.replace(/\.[^.]+$/, "");
+  return list.files.some((f) => f.name === `${stem} iPhone.wav`);
 }
 
 function fileRow(app: WakeupApp, list: SoundsList, file: SoundFile): TemplateResult {
@@ -139,7 +161,19 @@ function fileRow(app: WakeupApp, list: SoundsList, file: SoundFile): TemplateRes
             </div>
             ${iphone ? html`<div class="s">${helpBlock((iphone as unknown as Record<string, unknown>).rename_note)}</div>` : nothing}`
           : html`<span class="pn">${file.name}</span>
-              <span class="s">${notes(file, list)}</span>`}
+              <span class="s">${notes(file, list)}</span>
+              ${admin && (!file.iphone_ok || file.too_long) && !hasCopy(list, file)
+                ? list.ffmpeg_ok
+                  ? html`<button
+                      class="lnk small-lnk"
+                      data-action="iphone-copy"
+                      ?disabled=${app.ui.copying === file.name}
+                      @click=${() => void iphoneCopy(app, file)}
+                    >
+                      ${icon("copy")} ${app.ui.copying === file.name ? "Making an iPhone copy…" : "Make an iPhone copy"}
+                    </button>`
+                  : html`<span class="s">No ffmpeg in Home Assistant: convert it on a computer for an iPhone.</span>`
+                : nothing}`}
         ${confirming
           ? html`<div class="exp-btns">
               <button class="btn danger-btn" @click=${() => void removeFile(app, file)}>Delete the file</button>
@@ -227,7 +261,7 @@ function typedNames(app: WakeupApp, list: SoundsList): TemplateResult {
     if (name && !typed.includes(name)) void setTyped(app, [...typed, name]);
     app.setUi("addTyped", false);
   };
-  const others = Object.entries(list.help).filter(([k]) => k !== "iphone");
+  const others = Object.entries(list.help).filter(([k]) => k === "android");
   return html`${section(
       "Sounds already on the phones",
       app.admin
@@ -276,7 +310,7 @@ function typedNames(app: WakeupApp, list: SoundsList): TemplateResult {
     </div>`;
 }
 
-export function renderSounds(app: WakeupApp, _person: Person): TemplateResult {
+export function renderSounds(app: WakeupApp, _person: PersonV3): TemplateResult {
   const list = app.sounds;
   if (!list) return html`<div class="empty">Loading sounds…</div>`;
   return html`
@@ -285,7 +319,12 @@ export function renderSounds(app: WakeupApp, _person: Person): TemplateResult {
     ${list.media_ok
       ? html`${section(
             "In the Wake-up folder",
-            html`<span class="lnk plain">${list.files.length} ${list.files.length === 1 ? "sound" : "sounds"}</span>`,
+            html`<span class="links"
+              ><span class="lnk plain">${list.files.length} ${list.files.length === 1 ? "sound" : "sounds"}</span>
+              <button class="ib acc" data-action="sounds-help" aria-label="About sounds" @click=${() => (app.sheet = "sounds-help")}>
+                ${icon("help")}
+              </button></span
+            >`,
           )}
           <div class="card">
             ${list.files.map((f) => fileRow(app, list, f))}
@@ -294,4 +333,27 @@ export function renderSounds(app: WakeupApp, _person: Person): TemplateResult {
       : nothing}
     ${typedNames(app, list)}
   `;
+}
+
+/** "About sounds" (the "?" sheet, #42): what is stored, what each device plays, the iPhone rule. */
+export function renderSoundsHelp(app: WakeupApp): TemplateResult {
+  const list = app.sounds;
+  const help = (list?.help ?? {}) as Record<string, unknown>;
+  const iphone = (help.iphone ?? {}) as Record<string, unknown>;
+  const formats = Array.isArray(iphone.formats) ? (iphone.formats as unknown[]).map(String).join(", ") : ".wav, .caf or .aiff";
+  const seconds = typeof iphone.max_seconds === "number" ? iphone.max_seconds : (list?.iphone_max_seconds ?? 30);
+  const converted =
+    typeof help.not_converted === "string"
+      ? help.not_converted
+      : "Uploads are stored as they are: Wake-up does not convert them, except the iPhone copy.";
+  return html`<div class="helpsheet">
+    <p><b>${converted}</b>${list?.ffmpeg_ok
+        ? " Home Assistant has ffmpeg, so a sound an iPhone cannot play gets an iPhone copy."
+        : " Home Assistant has no ffmpeg now, so convert sounds for an iPhone on a computer."}</p>
+    <p><b>iPhone</b> plays ${formats}, up to ${seconds} s, for critical alerts. Import the file in the Companion app, under Notifications, Sounds.</p>
+    <p>${typeof help.android === "string" ? help.android : "Android phones play the sound chosen for the alarm channel on the phone."}</p>
+    <p><b>Speakers</b> play the uploaded file as it is (mp3, wav, ogg, flac, m4a).</p>
+    <p><b>Echo</b> plays Alexa's own sounds, not uploads (Devices, Alexa sound).</p>
+    <button class="btn wide" @click=${() => app.closeSheet()}>Got it</button>
+  </div>`;
 }

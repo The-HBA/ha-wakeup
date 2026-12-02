@@ -62,9 +62,6 @@ const FIXED = `
   --wk-fs-alarm: 40px;
   --wk-fs-prayer: 28px;
   --wk-fs-next: 40px;
-  --wk-fs-wheel: 84px;
-  --wk-fs-wheel-sep: 70px;
-  --wk-fs-wheel-dim: 28px;
   --wk-fs-ring: 118px;
   --wk-fs-ring-bed: 190px;
   --wk-fs-clock-bed: 150px;
@@ -96,7 +93,6 @@ const FIXED = `
   --wk-icon-box: 40px;
   --wk-play: 36px;
   --wk-swatch: 40px;
-  --wk-wheel-h: 190px;
   --wk-slider-h: 6px;
   --wk-slider-knob: 22px;
   --wk-grab-w: 40px;
@@ -124,7 +120,17 @@ const FIXED = `
   --wk-snack-max: 480px;
   --wk-input-min: 120px;
   --wk-sheet-max-h: 85vh;
-  --wk-full-h: 100dvh;
+  /* Home Assistant pads a custom panel by the safe-area insets (ha-panel-custom, HA 2026.10): the
+     panel plus that padding must be exactly the screen, or the page scrolls under the iPhone status
+     bar (found in WebKit at 390 x 844, P3.S6). */
+  --wk-full-h: calc(100dvh - var(--safe-area-inset-top, 0px) - var(--safe-area-inset-bottom, 0px));
+  --wk-fs-row: 28px;
+  --wk-fs-box: 64px;
+  --wk-fs-tab: 13px;
+  --wk-fs-tab-tight: 12px;
+  --wk-box-w: 96px;
+  --wk-box-h: 84px;
+  --wk-pick-max-h: 264px;
   /* Bedside on a narrower screen (a panel beside the sidebar): columns and numbers shrink. */
   --wk-ring-btns-share: 38%;
   --wk-ring-time-fit: calc((66cqw - 96px) / 2.6);

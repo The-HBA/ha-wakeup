@@ -1,7 +1,8 @@
 /** Devices tab: ring devices, their way options, volume and sound, test, remove, and "Add a device". */
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
-import type { Device, DeviceConfig, Person, Way } from "../types";
+import type { Device, DeviceConfig, PersonV3, Way } from "../types";
+import type { PickItem } from "../entity-picker";
 import { possessive, soundLabel } from "../format";
 import { icon, type IconName } from "../icons";
 import { section, segments, select, toggle } from "../ui";
@@ -16,6 +17,27 @@ const WAY_ICON: Record<Way, IconName> = {
 };
 
 const DEFAULT_MESSAGE = "Good morning {name}. It is {time}.";
+
+/** Some of Amazon's built-in Alexa sounds (an Echo plays these, not uploads); any other ID can be typed. */
+export const ALEXA_SOUNDS: { id: string; label: string }[] = [
+  { id: "amzn_sfx_church_bell_1x_02", label: "Church bell" },
+  { id: "amzn_sfx_doorbell_chime_01", label: "Doorbell chime" },
+  { id: "amzn_sfx_bell_short_chime_02", label: "Short chime" },
+  { id: "amzn_sfx_trumpet_bugle_04", label: "Bugle" },
+  { id: "amzn_sfx_rooster_crow_01", label: "Rooster" },
+  { id: "amzn_sfx_birds_chirping_01", label: "Birds" },
+  { id: "amzn_sfx_buzzer_small_01", label: "Buzzer" },
+  { id: "amzn_sfx_clock_ticking_01", label: "Clock ticking" },
+];
+
+/** An Echo set to play an Alexa sound (`alexa_type: sound`, #46). */
+export function isAlexaSound(d: Device): boolean {
+  return d.config.way === "alexa" && d.config.alexa_type === "sound";
+}
+
+function alexaLabel(id: string): string {
+  return ALEXA_SOUNDS.find((s) => s.id === id)?.label ?? id;
+}
 
 function isAndroid(d: Device): boolean {
   return d.config.way === "phone" && d.os === "android";
@@ -47,6 +69,7 @@ export function wayText(d: Device): string {
     case "siren":
       return "Siren";
     case "alexa":
+      if (d.config.alexa_type === "sound") return "Alexa sound";
       return d.config.alexa_type === "tts" ? "Alexa speaks" : "Alexa announcement";
     case "script":
       return "Runs a script";
@@ -61,21 +84,22 @@ function detailText(app: WakeupApp, d: Device): string {
   const volume = app.val(`volume:${d.key}`, d.volume);
   if (hasVolume(d) && volume !== null) parts.push(`volume ${Math.round(volume * 100)} %`);
   if (d.config.way === "siren" && d.config.tone) parts.push(`Tone: ${d.config.tone}`);
-  if (d.config.way === "tts" || d.config.way === "alexa") parts.push(`"${d.config.message ?? DEFAULT_MESSAGE}"`);
+  if (isAlexaSound(d)) parts.push(alexaLabel(d.config.sounds?.[0] ?? ALEXA_SOUNDS[0].id));
+  else if (d.config.way === "tts" || d.config.way === "alexa") parts.push(`"${d.config.message ?? DEFAULT_MESSAGE}"`);
   return parts.join(" · ");
 }
 
-async function saveDevices(app: WakeupApp, person: Person, devices: DeviceConfig[]): Promise<boolean> {
+async function saveDevices(app: WakeupApp, person: PersonV3, devices: DeviceConfig[]): Promise<boolean> {
   return !!(await app.call("wakeup/devices/set", { person: person.id, devices }));
 }
 
 /** Change one device's stored config and send the whole list. */
-function change(app: WakeupApp, person: Person, device: Device, changes: Partial<DeviceConfig>): void {
+function change(app: WakeupApp, person: PersonV3, device: Device, changes: Partial<DeviceConfig>): void {
   const devices = person.devices.map((d) => (d.id === device.id ? { ...d.config, ...changes } : d.config));
   void saveDevices(app, person, devices);
 }
 
-async function remove(app: WakeupApp, person: Person, device: Device): Promise<void> {
+async function remove(app: WakeupApp, person: PersonV3, device: Device): Promise<void> {
   const before = person.devices.map((d) => d.config);
   const after = person.devices.filter((d) => d.id !== device.id).map((d) => d.config);
   if (!(await saveDevices(app, person, after))) return;
@@ -83,7 +107,7 @@ async function remove(app: WakeupApp, person: Person, device: Device): Promise<v
   app.undo(`Removed ${device.label}`, () => void saveDevices(app, person, before));
 }
 
-function expanded(app: WakeupApp, person: Person, d: Device): TemplateResult {
+function expanded(app: WakeupApp, person: PersonV3, d: Device): TemplateResult {
   const admin = app.admin;
   const volume = app.val(`volume:${d.key}`, d.volume);
   const pct = volume === null ? 100 : Math.round(volume * 100);
@@ -135,7 +159,7 @@ function expanded(app: WakeupApp, person: Person, d: Device): TemplateResult {
       ? html`<span class="lbl">Sound</span>
           ${select(sound, sounds, (v) => void app.setSettings({ ring_sound: { [d.key]: v } }, `ring_sound:${d.key}`, v), "Sound")}`
       : nothing}
-    ${admin && (d.config.way === "tts" || d.config.way === "alexa")
+    ${admin && (d.config.way === "tts" || (d.config.way === "alexa" && !isAlexaSound(d)))
       ? html`<label class="lbl" for="msg-${d.id}">Message</label>
           <input
             id="msg-${d.id}"
@@ -151,11 +175,27 @@ function expanded(app: WakeupApp, person: Person, d: Device): TemplateResult {
             [
               { value: "announce", label: "Announce" },
               { value: "tts", label: "Speak" },
+              { value: "sound", label: "Alexa sound" },
             ],
             d.config.alexa_type ?? "announce",
             (v) => change(app, person, d, { alexa_type: v }),
             "Alexa",
-          )}`
+          )}
+          ${isAlexaSound(d)
+            ? html`<span class="lbl">Sound</span>
+                ${select(
+                  d.config.sounds?.[0] ?? ALEXA_SOUNDS[0].id,
+                  [
+                    ...ALEXA_SOUNDS.map((x) => ({ value: x.id, label: x.label })),
+                    ...(d.config.sounds?.[0] && !ALEXA_SOUNDS.some((x) => x.id === d.config.sounds?.[0])
+                      ? [{ value: d.config.sounds[0], label: d.config.sounds[0] }]
+                      : []),
+                  ],
+                  (v) => change(app, person, d, { sounds: [v] }),
+                  "Alexa sound",
+                )}
+                <div class="s">An Echo plays Alexa's own sounds (Amazon's built-in ones), not the sounds you upload. Each alarm can pick another.</div>`
+            : html`<div class="s">An Echo cannot play uploaded sounds; choose Alexa sound for one of Amazon's built-in sounds.</div>`}`
       : nothing}
     ${admin && d.config.way === "siren" && tones.length
       ? html`<span class="lbl">Tone</span>
@@ -173,7 +213,7 @@ function expanded(app: WakeupApp, person: Person, d: Device): TemplateResult {
   </div>`;
 }
 
-function deviceRow(app: WakeupApp, person: Person, d: Device): TemplateResult {
+function deviceRow(app: WakeupApp, person: PersonV3, d: Device): TemplateResult {
   const key = `ring_on:${d.key}`;
   const on = app.val(key, d.on);
   const open = app.ui.device === d.id;
@@ -202,7 +242,7 @@ function deviceRow(app: WakeupApp, person: Person, d: Device): TemplateResult {
     ${open ? expanded(app, person, d) : nothing}`;
 }
 
-export function renderDevices(app: WakeupApp, person: Person): TemplateResult {
+export function renderDevices(app: WakeupApp, person: PersonV3): TemplateResult {
   return html`
     ${section(`Ring devices for ${person.name}`)}
     ${person.devices.length
@@ -222,6 +262,7 @@ export function renderDevices(app: WakeupApp, person: Person): TemplateResult {
           ${icon("plus")} Add a device <span class="s">phone, speaker, TTS, siren, Alexa, script</span>
         </button>`
       : nothing}
+    <div class="hint">These are the devices an alarm can ring. Each alarm picks which ones, and a sound for each.</div>
     <div class="hint">If nothing can ring, Wake-up shows a notification in Home Assistant.</div>
   `;
 }
@@ -288,21 +329,31 @@ export function renderAddDevice(app: WakeupApp): TemplateResult {
       app.toast(`Added ${o.label}`);
     }
   };
+  const items: PickItem[] = free.map((o, i) => ({
+    value: String(i),
+    name: o.label,
+    detail: o.config.entity ?? (o.config.device_id ? "Phone with the Companion app" : ""),
+    words: o.config.entity ?? "",
+  }));
   return html`
     ${segments(KINDS, kind, (v) => app.setUi("addKind", v), "Kind of device")}
     ${kind === "tts" && !hubEngine && !targets.tts.length
       ? html`<div class="hint warnbox">Home Assistant has no text-to-speech engine yet.</div>`
       : nothing}
-    <div class="card flat picklist">
-      ${free.map(
-        (o) =>
-          html`<button class="row rowbtn" @click=${() => void add(o)}>
-            <span class="dk">${icon(WAY_ICON[o.config.way])}</span>
-            <span class="rl"><span class="pn">${o.label}</span></span>
-            ${icon("plus")}
-          </button>`,
-      )}
-      ${free.length ? nothing : html`<div class="row s">Nothing of this kind to add.</div>`}
-    </div>
+    ${kind === "alexa" ? html`<div class="hint">An Echo announces, speaks a message, or plays one of Alexa's own sounds (not uploads).</div>` : nothing}
+    ${free.length
+      ? html`<wk-entity-picker
+          label="Device to add"
+          placeholder="Search ${KINDS.find((k) => k.value === kind)?.label.toLowerCase() ?? "devices"}"
+          .items=${items}
+          .value=${""}
+          always
+          @picked=${(e: CustomEvent<{ value: string }>) => {
+            const o = free[parseInt(e.detail.value, 10)];
+            if (o) void add(o);
+          }}
+        ></wk-entity-picker>
+        <div class="s pad-v">${free.length} to choose from: type to search, then tap one to add it.</div>`
+      : html`<div class="card flat pad s">Nothing of this kind to add.</div>`}
   `;
 }

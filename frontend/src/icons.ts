@@ -2,6 +2,20 @@
 import { svg, type SVGTemplateResult } from "lit";
 
 const PATHS = {
+  check: svg`<path d="M5 12l5 5 9-10"/>`,
+  search: svg`<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>`,
+  bolt: svg`<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>`,
+  clock: svg`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,
+  help: svg`<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01"/>`,
+  copy: svg`<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V5a1 1 0 011-1h11"/>`,
+  blinds: svg`<path d="M4 4h16M5 4v16M19 4v16M5 9h14M5 14h14"/>`,
+  snow: svg`<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9 4l3 2 3-2M9 20l3-2 3 2"/>`,
+  power: svg`<path d="M12 3v9M6.3 6.3a8 8 0 1011.4 0"/>`,
+  box: svg`<rect x="5" y="5" width="14" height="14" rx="3"/>`,
+  pin: svg`<path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>`,
+  bed: svg`<path d="M3 18V7M3 14h18v4M21 14v-2a3 3 0 00-3-3h-7v5M7 11.5h.01"/>`,
+  gauge: svg`<path d="M4 16a8 8 0 1116 0M12 16l4-5"/>`,
+  button: svg`<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>`,
   plus: svg`<path d="M12 5v14M5 12h14"/>`,
   play: svg`<path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/>`,
   pause: svg`<path d="M8 5v14M16 5v14"/>`,

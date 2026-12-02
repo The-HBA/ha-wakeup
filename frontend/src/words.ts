@@ -1,0 +1,114 @@
+/** Lookups and words shared by the screens: triggers, actions and alarms in plain words. */
+import type { WakeupApp } from "./app";
+import type { ActionConfig, ActionKind, AlarmView, PersonV3, TriggerConfig, TriggerView } from "./types";
+import type { IconName } from "./icons";
+import { entityName } from "./entity-picker";
+import { minutesText, offsetText, plural } from "./format";
+
+export function triggers(app: WakeupApp): TriggerView[] {
+  return app.snapshot?.hub.triggers ?? [];
+}
+
+export function triggerById(app: WakeupApp, id: string | null | undefined): TriggerView | undefined {
+  return id ? triggers(app).find((t) => t.config.id === id) : undefined;
+}
+
+/** "Fajr - City A" for a trigger config (the snapshot's name when saved). */
+export function triggerName(config: { label: string; place: string | null }): string {
+  return config.place ? `${config.label} - ${config.place}` : config.label;
+}
+
+export function triggerIcon(config: TriggerConfig): IconName {
+  if (config.kind === "event") return "bolt";
+  return config.entity.startsWith("sun.") ? "sun" : "clock";
+}
+
+/** "Time from sensor.city_a_fajr_prayer" or "When Outdoor light goes above 2000 lx". */
+export function triggerReads(app: WakeupApp, config: TriggerConfig): string {
+  if (config.kind === "entity_time") {
+    return `Time from ${config.entity}${config.attribute ? `, ${config.attribute}` : ""}`;
+  }
+  const t = config.trigger;
+  const entity = Array.isArray(t.entity_id) ? t.entity_id[0] : t.entity_id;
+  const name = entityName(app.hass, entity ?? "");
+  const unit = app.hass?.states?.[entity ?? ""]?.attributes.unit_of_measurement;
+  const u = typeof unit === "string" && unit ? ` ${unit}` : "";
+  let what: string;
+  if (t.platform === "numeric_state") {
+    what = t.above !== undefined ? `goes above ${t.above}${u}` : `goes below ${t.below}${u}`;
+  } else {
+    const to = Array.isArray(t.to) ? t.to.join(" or ") : t.to;
+    what = to ? `changes to ${to}` : "changes";
+  }
+  const minutes = (t.for?.hours ?? 0) * 60 + (t.for?.minutes ?? 0);
+  return `When ${name} ${what}${minutes ? ` for ${minutesText(minutes)}` : ""}`;
+}
+
+/** The action kind for an entity's domain (DESIGN.md v0.3 screen 11). */
+export function kindForEntity(entity: string): ActionKind {
+  const domain = entity.split(".")[0];
+  if (domain === "light") return "light";
+  if (domain === "cover") return "cover";
+  if (domain === "climate") return "climate";
+  if (domain === "button" || domain === "input_button") return "press";
+  if (domain === "script") return "script";
+  if (domain === "scene") return "scene";
+  return "on";
+}
+
+export function actionIcon(config: Pick<ActionConfig, "kind" | "entities">): IconName {
+  switch (config.kind) {
+    case "light":
+      return "sun";
+    case "cover":
+      return "blinds";
+    case "climate":
+      return "snow";
+    case "press":
+      return "button";
+    case "script":
+      return "script";
+    case "scene":
+      return "sun";
+    default:
+      return "power";
+  }
+}
+
+/** "15 min before", "at the alarm", "30 min after". */
+export function actionTime(offset: number): string {
+  if (!offset) return "at the alarm";
+  return `${minutesText(offset)} ${offset < 0 ? "before" : "after"}`;
+}
+
+/** "only when asleep" or "always", with the default rule (#46). */
+export function actionGate(config: Pick<ActionConfig, "when" | "offset" | "conditions">): string {
+  const when = config.when ?? (config.offset > 0 ? "always" : "asleep");
+  const own = config.conditions?.conditions.length ? " and its own conditions" : "";
+  return `${when === "asleep" ? "only when asleep" : "always"}${own}`;
+}
+
+/** The when line of an alarm row: "Clock time" or "15 min after Midnight - City A". */
+export function whenLine(app: WakeupApp, alarm: AlarmView): string {
+  const when = alarm.config.when;
+  if (when.kind === "clock") return "Clock time";
+  const name = alarm.effective.trigger_name ?? triggerById(app, when.trigger)?.name ?? "a deleted trigger";
+  const place = alarm.effective.trigger && alarm.effective.trigger !== when.trigger ? " (your place)" : "";
+  return offsetText(alarm.offset ?? when.offset, `${name}${place}`);
+}
+
+/** The alarm is on an event trigger (no known next time). */
+export function isEvent(app: WakeupApp, alarm: AlarmView): boolean {
+  const when = alarm.config.when;
+  return when.kind === "trigger" && triggerById(app, when.trigger)?.config.kind === "event";
+}
+
+/** "Alex's phone, Bedside screen · Bedside lamp" or "... · 3 actions". */
+export function ringsLine(person: PersonV3, alarm: AlarmView): string {
+  const chosen = alarm.config.actions
+    .map((a) => person.actions.find((x) => x.config.id === a.action)?.config.name)
+    .filter((n): n is string => !!n);
+  const devices = alarm.effective.devices_text.replace(/^Rings on /, "");
+  if (!chosen.length) return devices;
+  return `${devices} · ${chosen.length === 1 ? chosen[0] : plural(chosen.length, "action")}`;
+}

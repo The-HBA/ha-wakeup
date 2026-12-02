@@ -9,26 +9,36 @@ import { accentStyle } from "./theme";
 import { icon } from "./icons";
 import { avatar } from "./ui";
 import type {
+  AlarmAction,
+  AlarmDevice,
+  AllCommands,
   Appearance,
   CardConfig,
-  Commands,
-  Person,
+  ConditionSet,
+  PersonV3,
   Repeat,
+  RingMinutes,
+  SnapshotV3,
+  SnoozeConfig,
   SoundsList,
-  Targets,
+  TargetsV3,
   Weekday,
-  GroupConfig,
-  Prayer,
+  ActionConfig,
+  EventTriggerConfig,
+  WithoutId,
 } from "./types";
-import type { Snapshot } from "./types";
+import type { HassStates } from "./entity-picker";
+import "./entity-picker";
 import { renderAlarms, renderBedside } from "./screens/alarms";
-import { renderEditor } from "./screens/editor";
+import { renderEditor, draftFor } from "./screens/editor";
 import { renderRinging } from "./screens/ringing";
 import { renderDevices, renderAddDevice } from "./screens/devices";
-import { renderSounds } from "./screens/sounds";
-import { renderWake } from "./screens/wake";
-import { renderPerson } from "./screens/person";
-import { renderPicker, renderRestore } from "./screens/picker";
+import { renderSounds, renderSoundsHelp } from "./screens/sounds";
+import { renderTriggers, renderTriggerForm } from "./screens/triggers";
+import { renderActions, renderActionForm, renderPickAction } from "./screens/actions";
+import { renderConditionForm } from "./screens/conditions";
+import { renderSettings, renderLook } from "./screens/settings";
+import { renderPicker, renderRestore } from "./screens/people";
 
 /** The parts of Home Assistant's `hass` object the view uses. */
 export interface HassConnection {
@@ -41,7 +51,7 @@ export interface HassConnection {
   removeEventListener(event: "ready" | "disconnected", listener: () => void): void;
 }
 
-export interface Hass {
+export interface Hass extends HassStates {
   connection: HassConnection;
   callWS<T>(message: { type: string } & Record<string, unknown>): Promise<T>;
   themes?: { darkMode?: boolean };
@@ -51,28 +61,84 @@ export interface Hass {
   hassUrl?(path?: string): string;
 }
 
-export type Tab = "alarms" | "devices" | "sounds" | "wake" | "person";
+export type Tab = "alarms" | "triggers" | "actions" | "devices" | "sounds" | "settings";
 export type Layout = "phone" | "wide" | "bedside";
 
 export const TABS: { tab: Tab; label: string }[] = [
   { tab: "alarms", label: "Alarms" },
+  { tab: "triggers", label: "Triggers" },
+  { tab: "actions", label: "Actions" },
   { tab: "devices", label: "Devices" },
   { tab: "sounds", label: "Sounds" },
-  { tab: "wake", label: "Wake" },
-  { tab: "person", label: "Person" },
+  { tab: "settings", label: "Settings" },
 ];
 
-/** The alarm being edited (id null: a new alarm). */
+/** The alarm being edited (id null: a new alarm). `null` fields use the person's default (Q3). */
 export interface Draft {
   id: string | null;
   name: string;
+  whenKind: "clock" | "trigger";
   hour: number;
   minute: number;
+  trigger: string | null;
+  /** Whole minutes, 0 or more; `before` makes it negative. */
+  offset: number;
+  before: boolean;
   repeat: Repeat;
   days: Weekday[];
+  window: { after: string; before: string } | null;
+  conditions: ConditionSet | null;
+  devices: AlarmDevice[] | null;
+  ring_minutes: RingMinutes | null;
+  snooze: SnoozeConfig | null;
+  actions: AlarmAction[];
   sound: string;
   enabled: boolean;
-  devicesOpen: boolean;
+}
+
+/** The condition being written in the condition sheet, and where it goes. */
+export interface CondDraft {
+  where: "alarm" | "person" | "action";
+  /** The item's index in its set, null for a new one. */
+  index: number | null;
+  kind: "state" | "numeric" | "zone" | "time";
+  entity: string;
+  negate: boolean;
+  state: string;
+  forMinutes: number;
+  above: string;
+  below: string;
+  person: string;
+  zone: string;
+  after: string;
+  before: string;
+  /** The "Right now" line, from `wakeup/conditions/check`. */
+  check: string | null;
+  /** An item the sheet cannot show (made elsewhere): its words; saving replaces it. */
+  foreign: string | null;
+}
+
+/** The trigger being written in the trigger sheet (index null: a new trigger). */
+export interface TrigDraft {
+  index: number | null;
+  id?: string;
+  label: string;
+  place: string;
+  kind: "entity_time" | "event";
+  entity: string;
+  attribute: string;
+  op: "to" | "above" | "below";
+  value: string;
+  forMinutes: number;
+  preview: string | null;
+  /** The event trigger as it was: fields the form does not show (from, more entities, seconds) are kept. */
+  orig?: EventTriggerConfig;
+}
+
+/** The action being written in the action sheet (index null: a new action). */
+export interface ActDraft {
+  index: number | null;
+  config: WithoutId<ActionConfig>;
 }
 
 export interface Snack {
@@ -80,17 +146,23 @@ export interface Snack {
   action?: { label: string; run: () => void };
 }
 
-/** A wake group being edited (index null: a new group). */
-export interface GroupDraft {
-  index: number | null;
-  config: GroupConfig;
-}
+export type Sheet =
+  | "picker"
+  | "restore"
+  | "add-device"
+  | "condition"
+  | "trigger"
+  | "action"
+  | "pick-action"
+  | "sounds-help"
+  | "look";
 
 const UNDO_MS = 8000;
 const SNACK_MS = 5000;
 const TICK_MS = 30_000;
 const WIDE_MIN = 600;
 const BEDSIDE_MAX_HEIGHT = 560;
+const TIGHT_WIDTH = 380;
 
 export class WakeupApp extends LitElement {
   static override styles = [tokens, styles];
@@ -120,7 +192,9 @@ export class WakeupApp extends LitElement {
     targets: { state: true },
     sounds: { state: true },
     ui: { state: true },
-    groupDraft: { state: true },
+    condDraft: { state: true },
+    trigDraft: { state: true },
+    actDraft: { state: true },
     config: { state: true },
   };
 
@@ -131,24 +205,26 @@ export class WakeupApp extends LitElement {
   isPanel = false;
   config: CardConfig | null = null;
 
-  snapshot: Snapshot | null = null;
+  snapshot: SnapshotV3 | null = null;
   error: string | null = null;
   tab: Tab = "alarms";
   /** The person picked in the picker (for this session). */
   chosen: string | null = null;
   /** The open bottom sheet. */
-  sheet: "picker" | "restore" | "add-device" | null = null;
+  sheet: Sheet | null = null;
   draft: Draft | null = null;
   snack: Snack | null = null;
   layout: Layout = "phone";
   now = Date.now();
   /** Values set by the user and not yet in a snapshot (toggles flip at once). */
   pending: Record<string, unknown> = {};
-  targets: Targets | null = null;
+  targets: TargetsV3 | null = null;
   sounds: SoundsList | null = null;
   /** Small view state: open rows, inline forms, confirmations ("key" -> value). */
   ui: Record<string, string | boolean | null> = {};
-  groupDraft: GroupDraft | null = null;
+  condDraft: CondDraft | null = null;
+  trigDraft: TrigDraft | null = null;
+  actDraft: ActDraft | null = null;
 
   private unsubscribe?: Promise<() => Promise<void>>;
   private connection?: HassConnection;
@@ -203,6 +279,8 @@ export class WakeupApp extends LitElement {
     const layout: Layout = width < WIDE_MIN ? "phone" : height < BEDSIDE_MAX_HEIGHT ? "bedside" : "wide";
     if (layout !== this.layout) this.layout = layout;
     this.setAttribute("layout", layout);
+    // Six tabs share the width: under 380 px their labels step down to 12 px (DESIGN.md v0.3 1).
+    this.toggleAttribute("tight", width < TIGHT_WIDTH);
   }
 
   /** Tick at each minute change (at most every 30 s) while the page is visible. */
@@ -224,7 +302,7 @@ export class WakeupApp extends LitElement {
     this.connection = connection;
     connection.addEventListener("ready", this.onReady);
     // resubscribe: the websocket library subscribes again after a reconnect.
-    const pending = connection.subscribeMessage<Snapshot>(
+    const pending = connection.subscribeMessage<SnapshotV3>(
       (snapshot) => this.onSnapshot(snapshot),
       { type: "wakeup/subscribe" },
       { resubscribe: true },
@@ -244,7 +322,7 @@ export class WakeupApp extends LitElement {
     pending?.then((unsub) => unsub()).catch(() => undefined);
   }
 
-  private onSnapshot(snapshot: Snapshot): void {
+  private onSnapshot(snapshot: SnapshotV3): void {
     this.error = null;
     // While the entry reloads, keep the last full snapshot.
     if (!snapshot.loaded && this.snapshot) return;
@@ -255,7 +333,7 @@ export class WakeupApp extends LitElement {
   // ----- commands -----
 
   /** Send a command; errors show in the snackbar and give null. */
-  async call<K extends keyof Commands>(type: K, fields: Commands[K]): Promise<Record<string, unknown> | null> {
+  async call<K extends keyof AllCommands>(type: K, fields: AllCommands[K]): Promise<Record<string, unknown> | null> {
     if (!this.hass) return null;
     try {
       const answer = await this.hass.callWS<Record<string, unknown> | null>({ type, ...fields });
@@ -268,7 +346,7 @@ export class WakeupApp extends LitElement {
   }
 
   /** Change the shown person's settings (maps merge item by item). */
-  async setSettings(changes: Commands["wakeup/person/update"]["changes"], pendingKey?: string, value?: unknown): Promise<void> {
+  async setSettings(changes: AllCommands["wakeup/person/update"]["changes"], pendingKey?: string, value?: unknown): Promise<void> {
     const person = this.person;
     if (!person) return;
     if (pendingKey) this.pending = { ...this.pending, [pendingKey]: value };
@@ -284,11 +362,11 @@ export class WakeupApp extends LitElement {
     this.ui = { ...this.ui, [key]: value };
   }
 
-  async loadTargets(force = false): Promise<Targets | null> {
+  async loadTargets(force = false): Promise<TargetsV3 | null> {
     if (!this.snapshot?.admin) return null;
     if (this.targets && !force) return this.targets;
     const answer = await this.call("wakeup/targets", {});
-    if (answer) this.targets = answer as unknown as Targets;
+    if (answer) this.targets = answer as unknown as TargetsV3;
     return this.targets;
   }
 
@@ -338,12 +416,12 @@ export class WakeupApp extends LitElement {
 
   // ----- who is shown -----
 
-  get people(): Person[] {
+  get people(): PersonV3[] {
     return this.snapshot?.people ?? [];
   }
 
   /** The picker's choice, the URL's ?person=, the card's person, the user's person, the first. */
-  get person(): Person | undefined {
+  get person(): PersonV3 | undefined {
     const people = this.people;
     if (!people.length) return undefined;
     const url = new URLSearchParams(window.location.search).get("person");
@@ -355,8 +433,8 @@ export class WakeupApp extends LitElement {
   }
 
   /** The person whose ring fills the screen: the shown one (a card without a person: anyone). */
-  get ringing(): Person | undefined {
-    const rings = (p: Person | undefined): boolean => !!p && p.state !== "idle" && !!p.ring;
+  get ringing(): PersonV3 | undefined {
+    const rings = (p: PersonV3 | undefined): boolean => !!p && p.state !== "idle" && !!p.ring;
     const anyone = !this.isPanel && !this.config?.person;
     if (anyone) {
       return (
@@ -400,49 +478,43 @@ export class WakeupApp extends LitElement {
 
   pick(id: string): void {
     this.chosen = id;
-    this.sheet = null;
+    this.closeSheet();
     this.draft = null;
-    this.groupDraft = null;
     this.ui = {};
   }
 
   openTab(tab: Tab): void {
     this.tab = tab;
     this.ui = {};
-    this.groupDraft = null;
     if (tab === "sounds") void this.loadSounds();
-    if ((tab === "devices" || tab === "wake") && this.admin) void this.loadTargets();
+    if (tab === "devices" && this.admin) void this.loadTargets();
   }
 
   openEditor(alarmId: string | null): void {
     const person = this.person;
     if (!person) return;
-    const alarm = alarmId ? person.alarms.find((a) => a.id === alarmId) : undefined;
-    const [hour, minute] = (alarm?.time ?? "07:00").split(":").map((n) => parseInt(n, 10));
-    this.draft = {
-      id: alarm?.id ?? null,
-      name: alarm?.name ?? "",
-      hour: hour || 0,
-      minute: minute || 0,
-      repeat: alarm?.repeat ?? "once",
-      days: alarm?.days ?? [],
-      sound: alarm?.sound ?? "random",
-      enabled: alarm?.enabled ?? true,
-      devicesOpen: false,
-    };
+    const draft = draftFor(this, person, alarmId);
+    if (draft) this.draft = draft;
+    if (this.admin) void this.loadTargets();
   }
+
+  closeSheet(): void {
+    this.sheet = null;
+    this.condDraft = null;
+    this.trigDraft = null;
+    this.actDraft = null;
+    this.ui = { ...this.ui, addKind: null };
+  }
+
+  /** The newest hass (the view itself re-renders only on its own changes). */
+  readonly states = (): Hass | undefined => this.hass;
 
   async testRing(device?: string): Promise<void> {
     const person = this.person;
     if (!person) return;
-    const fields: Commands["wakeup/ring/test"] = { person: person.id };
+    const fields: AllCommands["wakeup/ring/test"] = { person: person.id };
     if (device) fields.device = device;
     if (await this.call("wakeup/ring/test", fields)) this.toast("Test ring sent");
-  }
-
-  async setPrayerOffset(prayer: Prayer, minutes: number): Promise<void> {
-    const key = `offset_${prayer}` as const;
-    await this.setSettings({ [key]: minutes }, key, minutes);
   }
 
   // ----- rendering -----
@@ -470,8 +542,10 @@ export class WakeupApp extends LitElement {
         </div>
         ${this.renderSheet()} ${this.renderSnack()}`;
     }
-    if (this.draft) return html`${renderEditor(this, person, this.draft)}${this.renderSnack()}`;
-    if (this.layout === "bedside" && this.tab === "alarms") {
+    if (this.draft) {
+      return html`${renderEditor(this, person, this.draft)}${this.renderSheet()}${this.renderSnack()}`;
+    }
+    if (this.layout === "bedside") {
       return html`${renderBedside(this, person)}${this.renderSheet()}${this.renderSnack()}`;
     }
     return html`<div class="app">
@@ -483,16 +557,18 @@ export class WakeupApp extends LitElement {
       ${this.renderSheet()} ${this.renderSnack()}`;
   }
 
-  private renderTab(person: Person): TemplateResult {
+  renderTab(person: PersonV3): TemplateResult {
     switch (this.tab) {
+      case "triggers":
+        return renderTriggers(this, person);
+      case "actions":
+        return renderActions(this, person);
       case "devices":
         return renderDevices(this, person);
       case "sounds":
         return renderSounds(this, person);
-      case "wake":
-        return renderWake(this, person);
-      case "person":
-        return renderPerson(this, person);
+      case "settings":
+        return renderSettings(this, person);
       default:
         return renderAlarms(this, person);
     }
@@ -525,7 +601,7 @@ export class WakeupApp extends LitElement {
     </header>`;
   }
 
-  private renderTabs(): TemplateResult {
+  renderTabs(): TemplateResult {
     const keys = (e: KeyboardEvent): void => {
       const i = TABS.findIndex((t) => t.tab === this.tab);
       const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -533,7 +609,7 @@ export class WakeupApp extends LitElement {
       e.preventDefault();
       this.openTab(TABS[(i + step + TABS.length) % TABS.length].tab);
       void this.updateComplete.then(() =>
-        this.renderRoot.querySelector<HTMLElement>(".tab[aria-selected='true']")?.focus(),
+        this.renderRoot.querySelector<HTMLElement>(".tab[aria-selected='true']")?.focus({ preventScroll: true }),
       );
     };
     return html`<nav class="tabs" role="tablist" aria-label="Wake-up" @keydown=${keys}>
@@ -554,26 +630,24 @@ export class WakeupApp extends LitElement {
   }
 
   renderSheet(): TemplateResult | typeof nothing {
-    if (!this.sheet) return nothing;
-    const close = (): void => {
-      this.sheet = null;
-      this.ui = { ...this.ui, addKind: null };
+    const sheet = this.sheet;
+    if (!sheet) return nothing;
+    const close = (): void => this.closeSheet();
+    const forms: Record<Sheet, () => { title: string; body: TemplateResult; form?: boolean }> = {
+      picker: () => ({ title: "Whose alarms?", body: renderPicker(this) }),
+      restore: () => ({ title: "Restore an alarm", body: renderRestore(this) }),
+      "add-device": () => ({ title: "Add a device", body: renderAddDevice(this) }),
+      condition: () => ({ title: this.condDraft?.index === null ? "Add condition" : "Change condition", body: renderConditionForm(this), form: true }),
+      trigger: () => ({ title: this.trigDraft?.index === null ? "Add trigger" : "Change trigger", body: renderTriggerForm(this), form: true }),
+      action: () => ({ title: this.actDraft?.index === null ? "Add action" : "Change action", body: renderActionForm(this), form: true }),
+      "pick-action": () => ({ title: "Add an action to this alarm", body: renderPickAction(this) }),
+      "sounds-help": () => ({ title: "About sounds", body: renderSoundsHelp(this) }),
+      look: () => ({ title: "Look of the view", body: renderLook(this) }),
     };
-    let body: TemplateResult;
-    let title: string;
-    if (this.sheet === "picker") {
-      title = "Whose alarms?";
-      body = renderPicker(this);
-    } else if (this.sheet === "restore") {
-      title = "Restore an alarm";
-      body = renderRestore(this);
-    } else {
-      title = "Add a device";
-      body = renderAddDevice(this);
-    }
+    const { title, body, form } = forms[sheet]();
     return html`<div class="scrim" @click=${close}></div>
       <div
-        class="sheet"
+        class="sheet ${form ? "formsheet" : ""}"
         tabindex="-1"
         role="dialog"
         aria-modal="true"
@@ -581,11 +655,13 @@ export class WakeupApp extends LitElement {
         @keydown=${(e: KeyboardEvent) => e.key === "Escape" && close()}
       >
         <div class="grab"></div>
-        <div class="sh-head">
-          <h2 class="sh-t">${title}</h2>
-          <button class="ib" aria-label="Close" @click=${close}>${icon("close")}</button>
-        </div>
-        ${body}
+        ${form
+          ? body
+          : html`<div class="sh-head">
+                <h2 class="sh-t">${title}</h2>
+                <button class="ib" aria-label="Close" @click=${close}>${icon("close")}</button>
+              </div>
+              ${body}`}
       </div>`;
   }
 
@@ -612,7 +688,7 @@ export class WakeupApp extends LitElement {
   /** Focus the first field of a sheet or editor after it opens. */
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.has("sheet") && this.sheet) {
-      this.renderRoot.querySelector<HTMLElement>(".sheet")?.focus();
+      this.renderRoot.querySelector<HTMLElement>(".sheet")?.focus({ preventScroll: true });
     }
   }
 
