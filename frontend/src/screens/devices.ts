@@ -1,7 +1,7 @@
 /** Devices tab: ring devices, their way options, volume and sound, test, remove, and "Add a device". */
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
-import type { Device, DeviceConfig, PersonV3, Way } from "../types";
+import type { Device, DeviceConfig, Person, Way } from "../types";
 import type { PickItem } from "../entity-picker";
 import { possessive, soundLabel } from "../format";
 import { icon, type IconName } from "../icons";
@@ -89,17 +89,17 @@ function detailText(app: WakeupApp, d: Device): string {
   return parts.join(" · ");
 }
 
-async function saveDevices(app: WakeupApp, person: PersonV3, devices: DeviceConfig[]): Promise<boolean> {
+async function saveDevices(app: WakeupApp, person: Person, devices: DeviceConfig[]): Promise<boolean> {
   return !!(await app.call("wakeup/devices/set", { person: person.id, devices }));
 }
 
 /** Change one device's stored config and send the whole list. */
-function change(app: WakeupApp, person: PersonV3, device: Device, changes: Partial<DeviceConfig>): void {
+function change(app: WakeupApp, person: Person, device: Device, changes: Partial<DeviceConfig>): void {
   const devices = person.devices.map((d) => (d.id === device.id ? { ...d.config, ...changes } : d.config));
   void saveDevices(app, person, devices);
 }
 
-async function remove(app: WakeupApp, person: PersonV3, device: Device): Promise<void> {
+async function remove(app: WakeupApp, person: Person, device: Device): Promise<void> {
   const before = person.devices.map((d) => d.config);
   const after = person.devices.filter((d) => d.id !== device.id).map((d) => d.config);
   if (!(await saveDevices(app, person, after))) return;
@@ -107,7 +107,7 @@ async function remove(app: WakeupApp, person: PersonV3, device: Device): Promise
   app.undo(`Removed ${device.label}`, () => void saveDevices(app, person, before));
 }
 
-function expanded(app: WakeupApp, person: PersonV3, d: Device): TemplateResult {
+function expanded(app: WakeupApp, person: Person, d: Device): TemplateResult {
   const admin = app.admin;
   const volume = app.val(`volume:${d.key}`, d.volume);
   const pct = volume === null ? 100 : Math.round(volume * 100);
@@ -213,7 +213,7 @@ function expanded(app: WakeupApp, person: PersonV3, d: Device): TemplateResult {
   </div>`;
 }
 
-function deviceRow(app: WakeupApp, person: PersonV3, d: Device): TemplateResult {
+function deviceRow(app: WakeupApp, person: Person, d: Device): TemplateResult {
   const key = `ring_on:${d.key}`;
   const on = app.val(key, d.on);
   const open = app.ui.device === d.id;
@@ -242,7 +242,7 @@ function deviceRow(app: WakeupApp, person: PersonV3, d: Device): TemplateResult 
     ${open ? expanded(app, person, d) : nothing}`;
 }
 
-export function renderDevices(app: WakeupApp, person: PersonV3): TemplateResult {
+export function renderDevices(app: WakeupApp, person: Person): TemplateResult {
   return html`
     ${section(`Ring devices for ${person.name}`)}
     ${person.devices.length

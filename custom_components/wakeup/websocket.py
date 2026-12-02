@@ -35,7 +35,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.trigger import async_validate_trigger_config
 import voluptuous as vol
 
-from . import conditions as condition_sets, model, sounds as sound_files, ways
+from . import conditions as condition_sets, entity_states, model, sounds as sound_files, ways
 from .config_flow import (
     WAY_KEYS,
     _apply_way_fields,
@@ -55,10 +55,11 @@ from .const import (
     CONF_ACTIONS,
     CONF_ALARMS,
     CONF_CONDITION_SETS,
-    CONF_DEFAULT_SET,
     CONF_HOME_ZONE,
     CONF_PANEL,
+    CONF_PLACES,
     CONF_RING_DEVICES,
+    CONF_SEE_EVERYONE,
     CONF_SOUNDS,
     CONF_TRIGGERS,
     CONF_TTS_ENGINE,
@@ -75,6 +76,7 @@ from .const import (
     KIND_TEST,
     MODES,
     S_ACTION_ON,
+    S_PLACE,
     S_RING_SOUND,
     S_RING_UNKNOWN,
     S_SOUND_ON,
@@ -83,7 +85,14 @@ from .const import (
     SOUND_RANDOM,
     SUBENTRY_PERSON,
 )
-from .snapshot import build_snapshot, build_targets, hhmm, watched_entities
+from .snapshot import (
+    build_snapshot,
+    build_targets,
+    hhmm,
+    may_change,
+    may_see,
+    watched_entities,
+)
 from .targets import default_way_for, device_ref, phone_from_device, target_domain
 from .triggers import ha_config as ha_trigger_config
 
@@ -126,13 +135,18 @@ def async_register(hass: HomeAssistant) -> None:
         ws_sounds_rename,
         ws_appearance_set,
         ws_hub_update,
-        ws_conditions_set,
+        ws_condition_sets_set,
         ws_conditions_check,
+        ws_places_set,
+        ws_places_add,
+        ws_triggers_add,
         ws_triggers_set,
         ws_trigger_preview,
         ws_actions_set,
         ws_action_test,
         ws_sounds_iphone_copy,
+        ws_setup_set,
+        ws_entity_states,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -206,12 +220,34 @@ async def _loaded_hub(hass: HomeAssistant) -> WakeupHub:
     return hub
 
 
-async def _person(hass: HomeAssistant, msg: dict[str, Any]) -> tuple[WakeupHub, PersonController]:
+async def _person(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any], *, see: bool = False
+) -> tuple[WakeupHub, PersonController]:
+    """The hub and the person the command names, after the one permission check (RULES.md 18).
+
+    ``see``: Stop, Snooze and the "Right now" check, which every user who sees the person may use
+    (a shared screen in ``see_everyone``); every other command changes the person."""
     hub = await _loaded_hub(hass)
     controller = hub.controllers.get(msg["person"])
     if controller is None:
         raise Refused(websocket_api.ERR_NOT_FOUND, f"Unknown person {msg['person']}")
+    if see:
+        if not may_see(hass, hub, controller, connection.user):
+            raise Refused(websocket_api.ERR_UNAUTHORIZED, f"You do not see {controller.name}")
+    else:
+        _may_change(hass, connection, controller)
     return hub, controller
+
+
+def _may_change(hass: HomeAssistant, connection: websocket_api.ActiveConnection, controller: PersonController) -> None:
+    """Admins change every person; other users only their own (ARCHITECTURE.md "Who sees what")."""
+    if not may_change(hass, controller, connection.user):
+        raise Refused(websocket_api.ERR_UNAUTHORIZED, f"Only an admin or {controller.name} can change {controller.name}'s alarms")
+
+
+def _require_admin(connection: websocket_api.ActiveConnection, what: str) -> None:
+    if not connection.user.is_admin:
+        raise Refused(websocket_api.ERR_UNAUTHORIZED, f"Only an admin can {what}")
 
 
 def _subentry(hub: WakeupHub, controller: PersonController) -> tuple[ConfigSubentry, dict[str, Any]]:
@@ -295,6 +331,7 @@ HUB_CHANGES = vol.Schema(
         vol.Optional("panel"): bool,
         vol.Optional("tts_engine"): vol.Any(None, cv.entity_domain("tts")),
         vol.Optional("home_zone"): cv.entity_domain("zone"),
+        vol.Optional("see_everyone"): [str],
     }
 )
 
@@ -428,17 +465,7 @@ async def _check_conditions_form(hass: HomeAssistant, value: Any, where: str) ->
 
 
 async def _checked_alarm(hass: HomeAssistant, hub: WakeupHub, c: PersonController, alarm: dict[str, Any]) -> dict[str, Any]:
-    """One alarm checked against the home's triggers, the person's actions, condition sets and ring devices.
-
-    Until P4.S4: an action entry's offset of null (the v0.3 view: "the action's own", which v0.4
-    actions no longer have) is 0, as the v0.4 editor's "+ Add action" makes it."""
-    if isinstance(alarm, dict) and isinstance(alarm.get("actions"), list):
-        alarm = {
-            **alarm,
-            "actions": [
-                {**item, "offset": 0} if isinstance(item, dict) and item.get("offset", 0) is None else item for item in alarm["actions"]
-            ],
-        }
+    """One alarm checked against the home's triggers, the person's actions, condition sets and ring devices."""
     try:
         checked = model.validate_alarm(alarm, hub.triggers.triggers, c.actions, c.condition_sets)
     except model.ModelError as err:
@@ -471,7 +498,7 @@ def _when_values(when: dict[str, Any]) -> dict[str, Any]:
 @_refusals
 async def ws_alarm_add(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """A new alarm (fields left out are the person's defaults; on unless enabled is false); the entry reloads."""
-    hub, controller = await _person(hass, msg)
+    hub, controller = await _person(hass, connection, msg)
     fields = dict(msg["alarm"])
     sound = fields.pop("sound", SOUND_RANDOM)
     enabled = fields.pop("enabled", True)
@@ -509,7 +536,7 @@ async def ws_alarm_update(hass: HomeAssistant, connection: websocket_api.ActiveC
     the kind stays) go to the store without a reload; any other change writes the subentry and
     the entry reloads, with the subentry's when and repeat kept in step with the store.
     """
-    hub, controller = await _person(hass, msg)
+    hub, controller = await _person(hass, connection, msg)
     old = _alarm(controller, msg["alarm"])
     alarm_id = old[ALARM_ID]
     changes = dict(msg["changes"])
@@ -554,7 +581,7 @@ async def ws_alarm_update(hass: HomeAssistant, connection: websocket_api.ActiveC
 @_refusals
 async def ws_alarm_delete(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Delete a clock alarm, kept for Undo (restore by its ID); the entry reloads."""
-    hub, controller = await _person(hass, msg)
+    hub, controller = await _person(hass, connection, msg)
     alarm = _alarm(controller, msg["alarm"])
     hub.async_delete_alarm(controller.subentry_id, alarm[ALARM_ID])
     connection.send_result(msg["id"], {"alarm": alarm[ALARM_ID]})
@@ -567,7 +594,7 @@ async def ws_alarm_delete(hass: HomeAssistant, connection: websocket_api.ActiveC
 @_refusals
 async def ws_alarm_restore(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Bring back a deleted clock alarm (this one, or the newest); the entry reloads."""
-    hub, controller = await _person(hass, msg)
+    hub, controller = await _person(hass, connection, msg)
     try:
         alarm_id = hub.async_restore_alarm(controller.subentry_id, msg.get("alarm"))
     except ServiceValidationError as err:
@@ -580,12 +607,8 @@ async def ws_alarm_restore(hass: HomeAssistant, connection: websocket_api.Active
 
 def _check_person_changes(hub: WakeupHub, controller: PersonController, changes: dict[str, Any]) -> None:
     """Values the schema cannot know: places, sounds and the map items of this person."""
-    if (place := changes.get("place")) is not None:
-        # A place id; the v0.3 view sends the name (until P4.S5), which maps to its id.
-        found = next((p["id"] for p in hub.triggers.places if place in (p["id"], p["name"])), None)
-        if found is None:
-            raise _invalid(f"Unknown place {place}")
-        changes["place"] = found
+    if (place := changes.get("place")) is not None and not any(p["id"] == place for p in hub.triggers.places):
+        raise _invalid(f"Unknown place {place}")
     known = {
         "ring_on": {device_ref(d) for d in controller.ring_devices},
         S_RING_SOUND: {device_ref(d) for d in controller.ring_devices},
@@ -612,7 +635,7 @@ def _check_person_changes(hub: WakeupHub, controller: PersonController, changes:
 @_refusals
 async def ws_person_update(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Scalars replace; maps merge item by item (a volume of null drops the dashboard value)."""
-    hub, controller = await _person(hass, msg)
+    hub, controller = await _person(hass, connection, msg)
     changes = msg["changes"]
     _check_person_changes(hub, controller, changes)
     for key, value in changes.items():
@@ -629,14 +652,33 @@ async def ws_person_update(hass: HomeAssistant, connection: websocket_api.Active
     connection.send_result(msg["id"], {})
 
 
-@websocket_api.websocket_command({vol.Required("type"): "wakeup/person/add", vol.Required("entity"): cv.entity_domain("person")})
-@websocket_api.require_admin
+def _linked_person(hass: HomeAssistant, user_id: str) -> str | None:
+    """The Home Assistant person entity linked to this user, if any."""
+    return next((s.entity_id for s in hass.states.async_all("person") if s.attributes.get("user_id") == user_id), None)
+
+
+@websocket_api.websocket_command({vol.Required("type"): "wakeup/person/add", vol.Optional("entity"): cv.entity_domain("person")})
 @websocket_api.async_response
 @_refusals
 async def ws_person_add(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Add a person as the config flow's Add person does; the entry reloads."""
+    """Add a person as the config flow's Add person does; the entry reloads.
+
+    An admin adds any person (``entity`` required); another user only the person linked to
+    their own user (``entity`` may be left out), as the setup flow does (RULES.md 18)."""
     hub = await _loaded_hub(hass)
-    person = msg["entity"]
+    person = msg.get("entity")
+    if not connection.user.is_admin:
+        linked = _linked_person(hass, connection.user.id)
+        if person is not None and person != linked:
+            raise Refused(websocket_api.ERR_UNAUTHORIZED, "You can add only the person linked to your user")
+        if linked is None:
+            raise Refused(
+                websocket_api.ERR_NOT_FOUND,
+                "No Home Assistant person is linked to your user: an admin has to create a Home Assistant person for you first",
+            )
+        person = linked
+    if person is None:
+        raise _invalid("Choose the person to add")
     if hass.states.get(person) is None:
         raise Refused(websocket_api.ERR_NOT_FOUND, f"Unknown person {person}")
     if any(s.unique_id == person for s in hub.entry.subentries.values()):
@@ -655,7 +697,7 @@ async def ws_person_add(hass: HomeAssistant, connection: websocket_api.ActiveCon
 @_refusals
 async def ws_person_remove(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Remove a person (their dashboard values are pruned at the reload)."""
-    hub, controller = await _person(hass, msg)
+    hub, controller = await _person(hass, connection, msg)
     hass.config_entries.async_remove_subentry(hub.entry, controller.subentry_id)
     connection.send_result(msg["id"], {})
 
@@ -696,12 +738,11 @@ def _clean_device(hass: HomeAssistant, config: dict[str, Any]) -> dict[str, Any]
         vol.Required("devices"): [DEVICE_CONFIG],
     }
 )
-@websocket_api.require_admin
 @websocket_api.async_response
 @_refusals
 async def ws_devices_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The person's whole ring device list; ids are kept or given."""
-    hub, controller = await _person(hass, msg)
+    """The person's whole ring device list (their own user or an admin); ids are kept or given."""
+    hub, controller = await _person(hass, connection, msg)
     devices = [_clean_device(hass, config) for config in msg["devices"]]
     refs = [device_ref(d) for d in devices]
     if len(set(refs)) != len(refs):
@@ -730,8 +771,8 @@ async def ws_devices_set(hass: HomeAssistant, connection: websocket_api.ActiveCo
 @websocket_api.async_response
 @_refusals
 async def ws_ring_stop(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Stop the ring; done is false when nothing rang."""
-    _, controller = await _person(hass, msg)
+    """Stop the ring (every user who sees the person); done is false when nothing rang."""
+    _, controller = await _person(hass, connection, msg, see=True)
     connection.send_result(msg["id"], {"done": controller.async_stop()})
 
 
@@ -740,8 +781,8 @@ async def ws_ring_stop(hass: HomeAssistant, connection: websocket_api.ActiveConn
 @_refusals
 async def ws_ring_snooze(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Snooze the ring; done is false when nothing rang or no snoozes are left (#33); refused
-    (``not_allowed``) when this alarm's snooze is off, and the ring goes on."""
-    _, controller = await _person(hass, msg)
+    (``not_allowed``) when this alarm's snooze is off, and the ring goes on. Every user who sees the person."""
+    _, controller = await _person(hass, connection, msg, see=True)
     if controller.ring is not None and not controller.ring.snooze_on:
         raise Refused(ERR_NOT_ALLOWED, "Snooze is off for this alarm")
     connection.send_result(msg["id"], {"done": controller.async_snooze()})
@@ -754,7 +795,7 @@ async def ws_ring_snooze(hass: HomeAssistant, connection: websocket_api.ActiveCo
 @_refusals
 async def ws_ring_test(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """A test ring of one device, or of every enabled device as the Test button."""
-    _, controller = await _person(hass, msg)
+    _, controller = await _person(hass, connection, msg)
     device = msg.get("device")
     if device is not None and not any(d.get(DEV_ID) == device for d in controller.ring_devices):
         raise Refused(websocket_api.ERR_NOT_FOUND, f"Unknown ring device {device}")
@@ -772,11 +813,10 @@ async def ws_ring_test(hass: HomeAssistant, connection: websocket_api.ActiveConn
 
 
 @websocket_api.websocket_command({vol.Required("type"): "wakeup/targets"})
-@websocket_api.require_admin
 @websocket_api.async_response
 @_refusals
 async def ws_targets(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Choices for the device, group and sensor pickers."""
+    """Choices for the device and light pickers (any user: the setup flow's "where it rings")."""
     connection.send_result(msg["id"], build_targets(hass, await _loaded_hub(hass)))
 
 
@@ -817,10 +857,16 @@ async def ws_appearance_set(hass: HomeAssistant, connection: websocket_api.Activ
 @websocket_api.async_response
 @_refusals
 async def ws_hub_update(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The hub options (as Configure); a change reloads the entry."""
+    """The hub options (as Configure) and ``see_everyone``; a change reloads the entry."""
     hub = await _loaded_hub(hass)
     changes = msg["changes"]
     options = dict(hub.entry.options)
+    if "see_everyone" in changes:
+        users = list(dict.fromkeys(changes["see_everyone"]))
+        for user_id in users:
+            if await hass.auth.async_get_user(user_id) is None:
+                raise _invalid(f"Unknown user {user_id}")
+        options[CONF_SEE_EVERYONE] = users
     form = {
         CONF_SOUNDS: changes.get("typed", options.get(CONF_SOUNDS)),
         CONF_PANEL: changes.get("panel", hub.panel),
@@ -831,55 +877,86 @@ async def ws_hub_update(hass: HomeAssistant, connection: websocket_api.ActiveCon
     connection.send_result(msg["id"], {})
 
 
-# ----- conditions, triggers, actions (v0.3 commands on version 4 data until P4.S4) -----------------
+# ----- condition sets, places, triggers, actions (v0.4) ------------------------------------------
 
 
-def _own_person(hass: HomeAssistant, connection: websocket_api.ActiveConnection, controller: PersonController) -> bool:
-    state = hass.states.get(controller.person)
-    return state is not None and state.attributes.get("user_id") == connection.user.id
+def _with_ids(items: list[Any]) -> list[Any]:
+    """New items from the view come without an id: give each one."""
+    return [{**item, "id": item.get("id") or model.new_id()} if isinstance(item, dict) else item for item in items]
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "wakeup/conditions/set", vol.Required("person"): str, vol.Required("conditions"): dict}
+    {
+        vol.Required("type"): "wakeup/condition_sets/set",
+        vol.Required("person"): str,
+        vol.Required("sets"): list,
+        vol.Required("default_set"): str,
+    }
 )
 @websocket_api.async_response
 @_refusals
-async def ws_conditions_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The person's default asleep set (their own, or any person for an admin); the entry reloads.
+async def ws_condition_sets_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The person's whole condition library and its default set; the entry reloads.
 
-    Until P4.S4 replaces it with ``wakeup/condition_sets/set``: it changes the default set's conditions."""
-    hub, controller = await _person(hass, msg)
-    if not connection.user.is_admin and not _own_person(hass, connection, controller):
-        raise Refused(websocket_api.ERR_UNAUTHORIZED, "Only an admin can change another person's conditions")
-    checked = await _check_conditions(hass, msg["conditions"], "the asleep conditions")
+    A set left out that an alarm or an action entry referenced becomes an inline copy there, so
+    nothing rings differently (RULES.md 8); the answer names them (``copied``)."""
+    hub, controller = await _person(hass, connection, msg)
     subentry, data = _subentry(hub, controller)
-    default_set = data.get(CONF_DEFAULT_SET)
-    data[CONF_CONDITION_SETS] = [
-        {**item, **checked} if item.get("id") == default_set else dict(item)
-        for item in data.get(CONF_CONDITION_SETS) or []
-    ]
-    hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
-    connection.send_result(msg["id"], {})
+    try:
+        new, copied = model.replace_condition_sets(data, _with_ids(msg["sets"]), msg["default_set"])
+    except model.ModelError as err:
+        raise _model_error(err) from err
+    for item in new[CONF_CONDITION_SETS]:
+        if (problem := await condition_sets.async_validate(hass, item)) is not None:
+            raise _invalid(f"The condition set {item['name']}: {problem}")
+    hass.config_entries.async_update_subentry(hub.entry, subentry, data=new)
+    connection.send_result(msg["id"], {"copied": copied})
+
+
+def _entry(alarm: dict[str, Any], action_id: str) -> dict[str, Any]:
+    entry = next((e for e in alarm.get("actions") or [] if e.get("action") == action_id), None)
+    if entry is None:
+        raise Refused(websocket_api.ERR_NOT_FOUND, f"The alarm has no action {action_id}")
+    return entry
 
 
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "wakeup/conditions/check",
         vol.Required("person"): str,
-        vol.Required("conditions"): dict,
+        vol.Optional("set"): str,
+        vol.Optional("conditions"): dict,
         vol.Optional("alarm"): str,
+        vol.Optional("action"): str,
     }
 )
 @websocket_api.async_response
 @_refusals
 async def ws_conditions_check(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """An unsaved set now, item by item (the form's "Right now" line), with the unknown rule and,
-    for an alarm, the items its occurrence keeps (frozen)."""
-    _, controller = await _person(hass, msg)
-    frozen = None
-    if (alarm_id := msg.get("alarm")) is not None:
-        frozen = controller.frozen_items(_alarm(controller, alarm_id)[ALARM_ID])
-    checked = await _check_conditions(hass, msg["conditions"], "the conditions")
+    """A set now, item by item (the form's "Right now" line), with the unknown rule and, for an
+    alarm, the items its occurrence keeps (frozen).
+
+    The set: ``conditions`` (unsaved), else the library set ``set``, else what ``alarm`` (or its
+    entry for ``action``) uses now; an entry without conditions has no items."""
+    _, controller = await _person(hass, connection, msg, see=True)
+    if "set" in msg and "conditions" in msg:
+        raise _invalid("Send set or conditions, not both")
+    if "action" in msg and "alarm" not in msg:
+        raise _invalid("An action's conditions need its alarm")
+    alarm = _alarm(controller, msg["alarm"]) if "alarm" in msg else None
+    frozen = controller.frozen_items(alarm[ALARM_ID]) if alarm is not None else None
+    if "conditions" in msg:
+        checked = await _check_conditions(hass, msg["conditions"], "the conditions")
+    elif "set" in msg:
+        found = next((s for s in controller.condition_sets if s.get("id") == msg["set"]), None)
+        if found is None:
+            raise Refused(websocket_api.ERR_NOT_FOUND, f"Unknown condition set {msg['set']}")
+        checked = {"condition": found.get("condition", "and"), "conditions": found.get("conditions") or []}
+    elif alarm is not None:
+        item = _entry(alarm, msg["action"]) if "action" in msg else alarm
+        checked = model.resolve_conditions(item, controller.library) or model.empty_set()
+    else:
+        raise _invalid("Send set, conditions or alarm")
     compiled = await condition_sets.async_compile(hass, checked)
     result = compiled.evaluate(hass, frozen)
     unknown_rule = bool(controller.setting(S_RING_UNKNOWN))
@@ -893,9 +970,84 @@ async def ws_conditions_check(hass: HomeAssistant, connection: websocket_api.Act
     )
 
 
-def _with_ids(items: list[Any]) -> list[Any]:
-    """New items from the view come without an id: give each one."""
-    return [{**item, "id": item.get("id") or model.new_id()} if isinstance(item, dict) else item for item in items]
+def _save_hub_options(hass: HomeAssistant, hub: WakeupHub, **changes: Any) -> None:
+    hass.config_entries.async_update_entry(hub.entry, options={**hub.entry.options, **changes})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "wakeup/places/set", vol.Required("places"): list})
+@websocket_api.async_response
+@_refusals
+async def ws_places_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The home's whole place list (admins): rename keeps the id; a place with triggers cannot
+    go (the answer lists them); a person whose place goes has none. The entry reloads."""
+    _require_admin(connection, "change or delete places")
+    hub = await _loaded_hub(hass)
+    try:
+        places = model.validate_places(_with_ids(msg["places"]))
+    except model.ModelError as err:
+        raise _model_error(err) from err
+    kept = {p["id"] for p in places}
+    used = [hub.triggers.name(t) for t in hub.triggers.triggers if t.get("place") and t["place"] not in kept]
+    if used:
+        raise Refused(ERR_NOT_ALLOWED, "A place left out still has triggers: " + ", ".join(used))
+    for c in hub.controllers.values():
+        if c.setting(S_PLACE) is not None and c.setting(S_PLACE) not in kept:
+            c.settings[S_PLACE] = None  # the store first: the options write reloads (L8)
+    hub.store.async_save()
+    _save_hub_options(hass, hub, **{CONF_PLACES: places})
+    connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "wakeup/places/add", vol.Required("name"): str})
+@websocket_api.async_response
+@_refusals
+async def ws_places_add(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """One new place (any user: the setup flow); refused when the name exists. The entry reloads."""
+    hub = await _loaded_hub(hass)
+    name = _name(msg["name"])
+    if any(model.label_key(p["name"]) == model.label_key(name) for p in hub.triggers.places):
+        raise Refused(ERR_NOT_ALLOWED, f"There is a place {name} already")
+    place = {"id": model.new_id(), "name": name}
+    try:
+        places = model.validate_places([*hub.triggers.places, place])
+    except model.ModelError as err:
+        raise _model_error(err) from err
+    _save_hub_options(hass, hub, **{CONF_PLACES: places})
+    connection.send_result(msg["id"], {"place": place["id"]})
+
+
+async def _checked_trigger(hass: HomeAssistant, hub: WakeupHub, item: Any) -> dict[str, Any]:
+    """One trigger: its shape and a known place id, then Home Assistant's check of an event trigger."""
+    try:
+        trigger = model.validate_trigger(item, hub.triggers.places)
+    except model.ModelError as err:
+        label = item.get("label") if isinstance(item, dict) else None
+        raise _invalid(f"The trigger {label or '(no name)'}: {err}") from err
+    if trigger["kind"] == model.KIND_EVENT:
+        try:
+            await async_validate_trigger_config(hass, ha_trigger_config(trigger))
+        except (vol.Invalid, HomeAssistantError) as err:
+            raise _invalid(f"The trigger {hub.triggers.name(trigger)}: {err}") from err
+    return trigger
+
+
+@websocket_api.websocket_command({vol.Required("type"): "wakeup/triggers/add", vol.Required("trigger"): dict})
+@websocket_api.async_response
+@_refusals
+async def ws_triggers_add(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """One new trigger (any user: the setup flow); refused when its label is in its place
+    already. Changing or deleting triggers stays with admins. The entry reloads."""
+    hub = await _loaded_hub(hass)
+    trigger = await _checked_trigger(hass, hub, {**msg["trigger"], "id": model.new_id()})
+    key = model.label_key(trigger["label"])
+    if any(t.get("place") == trigger["place"] and model.label_key(t["label"]) == key for t in hub.triggers.triggers):
+        raise Refused(ERR_NOT_ALLOWED, f"There is a trigger {hub.triggers.name(trigger)} already")
+    try:
+        triggers = model.validate_triggers([*hub.triggers.triggers, trigger], hub.triggers.places)
+    except model.ModelError as err:
+        raise _model_error(err) from err
+    _save_hub_options(hass, hub, **{CONF_TRIGGERS: triggers})
+    connection.send_result(msg["id"], {"trigger": trigger["id"]})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "wakeup/triggers/set", vol.Required("triggers"): list})
@@ -903,32 +1055,14 @@ def _with_ids(items: list[Any]) -> list[Any]:
 @websocket_api.async_response
 @_refusals
 async def ws_triggers_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The home's whole trigger list; refused while an alarm still uses a trigger left out, or
-    rings before one that became an event trigger. The entry reloads."""
+    """The home's whole trigger list (place ids only); refused while an alarm still uses a
+    trigger left out, or rings before one that became an event trigger. The entry reloads."""
     hub = await _loaded_hub(hass)
-    raw = _with_ids(msg["triggers"])
-    places = hub.triggers.places
-    for item in raw:
-        if isinstance(item, dict) and item.get("place") is not None:
-            # A place id; the v0.3 view sends a place's name (until P4.S5), which maps to its id.
-            item["place"] = next(
-                (p["id"] for p in places if item["place"] in (p["id"], p["name"])), item["place"]
-            )
-        try:
-            model.validate_trigger(item, places)
-        except model.ModelError as err:
-            label = item.get("label") if isinstance(item, dict) else None
-            raise _invalid(f"The trigger {label or '(no name)'}: {err}") from err
+    checked = [await _checked_trigger(hass, hub, item) for item in _with_ids(msg["triggers"])]
     try:
-        triggers = model.validate_triggers(raw, places)
+        triggers = model.validate_triggers(checked, hub.triggers.places)
     except model.ModelError as err:
         raise _model_error(err) from err
-    for trigger in triggers:
-        if trigger["kind"] == model.KIND_EVENT:
-            try:
-                await async_validate_trigger_config(hass, ha_trigger_config(trigger))
-            except (vol.Invalid, HomeAssistantError) as err:
-                raise _invalid(f"The trigger {hub.triggers.name(trigger)}: {err}") from err
     by_id = {t["id"]: t for t in triggers}
     gone, before = [], []
     for c in hub.controllers.values():
@@ -945,16 +1079,15 @@ async def ws_triggers_set(hass: HomeAssistant, connection: websocket_api.ActiveC
         raise Refused(ERR_NOT_ALLOWED, "A trigger left out is still used by: " + ", ".join(gone))
     if before:
         raise Refused(ERR_NOT_ALLOWED, "An event trigger cannot ring before it fires; these alarms do: " + ", ".join(before))
-    hass.config_entries.async_update_entry(hub.entry, options={**hub.entry.options, CONF_TRIGGERS: triggers})
+    _save_hub_options(hass, hub, **{CONF_TRIGGERS: triggers})
     connection.send_result(msg["id"], {})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "wakeup/trigger/preview", vol.Required("trigger"): dict})
-@websocket_api.require_admin
 @websocket_api.async_response
 @_refusals
 async def ws_trigger_preview(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """One unsaved trigger: its value and next time now, or why it has none."""
+    """One unsaved trigger: its value and next time now, or why it has none (any user)."""
     hub = await _loaded_hub(hass)
     trigger = msg["trigger"]
     connection.send_result(msg["id"], await hub.triggers.async_preview({**trigger, "id": trigger.get("id") or model.new_id()}))
@@ -963,12 +1096,12 @@ async def ws_trigger_preview(hass: HomeAssistant, connection: websocket_api.Acti
 @websocket_api.websocket_command(
     {vol.Required("type"): "wakeup/actions/set", vol.Required("person"): str, vol.Required("actions"): list}
 )
-@websocket_api.require_admin
 @websocket_api.async_response
 @_refusals
 async def ws_actions_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The person's whole action library; an action left out leaves the alarms that chose it. The entry reloads."""
-    hub, controller = await _person(hass, msg)
+    """The person's whole action library, only what each action does (its time is in each
+    alarm's entry); an action left out leaves the alarms that chose it. The entry reloads."""
+    hub, controller = await _person(hass, connection, msg)
     try:
         actions = model.validate_actions(_with_ids(msg["actions"]))
     except model.ModelError as err:
@@ -993,15 +1126,41 @@ async def ws_actions_set(hass: HomeAssistant, connection: websocket_api.ActiveCo
 @websocket_api.websocket_command(
     {vol.Required("type"): "wakeup/action/test", vol.Required("person"): str, vol.Required("action"): str}
 )
-@websocket_api.require_admin
 @websocket_api.async_response
 @_refusals
 async def ws_action_test(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     """Run one action now without its gate (the Test button); answers done or failed."""
-    _, controller = await _person(hass, msg)
+    _, controller = await _person(hass, connection, msg)
     if controller.action_runner.action(msg["action"]) is None:
         raise Refused(websocket_api.ERR_NOT_FOUND, f"Unknown action {msg['action']}")
     connection.send_result(msg["id"], {"result": await controller.action_runner.async_test(msg["action"])})
+
+
+# ----- the setup flow and real states (v0.4) ------------------------------------------------------
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "wakeup/setup/set", vol.Required("state"): vol.Any(None, "done", "skipped")}
+)
+@websocket_api.async_response
+@_refusals
+async def ws_setup_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The signed-in user finished or skipped the setup flow (null: Run the setup again); stored, no reload."""
+    hub = await _loaded_hub(hass)
+    hub.store.set_setup(connection.user.id, msg["state"])
+    hub.async_view_changed()
+    connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "wakeup/entity/states", vol.Required("entity_id"): cv.entity_id})
+@websocket_api.async_response
+@_refusals
+async def ws_entity_states(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The values a state condition offers for one entity (any user)."""
+    if hass.states.get(msg["entity_id"]) is None:
+        raise Refused(websocket_api.ERR_NOT_FOUND, f"Unknown entity {msg['entity_id']}")
+    states, recorded = await entity_states.async_states(hass, msg["entity_id"])
+    connection.send_result(msg["id"], {"states": states, "recorded": recorded})
 
 
 # ----- sounds (P2.S7) -------------------------------------------------------------------------

@@ -4,12 +4,12 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { TrigDraft, WakeupApp } from "../app";
-import type { EventTriggerConfig, PersonV3, TriggerConfig, TriggerView, WithoutId } from "../types";
+import type { EventTriggerConfig, Person, TriggerConfig, TriggerView, WithoutId } from "../types";
 import { entityName, type EntityFilter } from "../entity-picker";
 import { plural, whenText } from "../format";
 import { icon } from "../icons";
 import { section, segments, stepper } from "../ui";
-import { triggerIcon, triggerReads, triggers } from "../words";
+import { placeByName, placeName, triggerIcon, triggerReads, triggers } from "../words";
 
 const PREVIEW_PAUSE_MS = 500;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^\d{2}:\d{2}(:\d{2})?$/;
@@ -36,7 +36,7 @@ function nextLine(app: WakeupApp, t: TriggerView): TemplateResult {
   return html`<span class="acc">${t.estimated ? "About " : ""}${whenText(t.next, app.now, app.zone)}</span> · ${used}`;
 }
 
-export function renderTriggers(app: WakeupApp, _person: PersonV3): TemplateResult {
+export function renderTriggers(app: WakeupApp, _person: Person): TemplateResult {
   const list = triggers(app);
   const admin = app.admin;
   return html`
@@ -89,7 +89,7 @@ export function openTrigger(app: WakeupApp, index: number | null): void {
   if (c) {
     draft.id = c.id;
     draft.label = c.label;
-    draft.place = c.place ?? "";
+    draft.place = placeName(app, c.place) ?? "";
     draft.kind = c.kind;
     if (c.kind === "entity_time") {
       draft.entity = c.entity;
@@ -114,10 +114,10 @@ export function openTrigger(app: WakeupApp, index: number | null): void {
 }
 
 /** The trigger the draft describes, or null while it is incomplete. */
-function draftTrigger(d: TrigDraft): WithoutId<TriggerConfig> | null {
+function draftTrigger(d: TrigDraft, place: string | null): WithoutId<TriggerConfig> | null {
   const label = d.label.trim();
   if (!label || !d.entity) return null;
-  const base = { ...(d.id ? { id: d.id } : {}), label, place: d.place.trim() || null };
+  const base = { ...(d.id ? { id: d.id } : {}), label, place };
   if (d.kind === "entity_time") return { ...base, kind: "entity_time", entity: d.entity, attribute: d.attribute || null };
   let trigger: EventTriggerConfig;
   // Keep what the form does not show (from, more entities, the other bound, seconds) when unchanged.
@@ -150,7 +150,7 @@ function refreshPreview(app: WakeupApp): void {
   previewTimer = window.setTimeout(async () => {
     const draft = app.trigDraft;
     if (!draft) return;
-    const trigger = draftTrigger({ ...draft, label: draft.label || "Preview" });
+    const trigger = draftTrigger({ ...draft, label: draft.label || "Preview" }, null);
     if (!trigger || trigger.kind === "event") {
       app.trigDraft = { ...draft, preview: null };
       return;
@@ -181,10 +181,21 @@ async function save(app: WakeupApp, remove = false): Promise<void> {
   const draft = app.trigDraft;
   if (!draft) return;
   const all = triggers(app).map((t) => t.config as WithoutId<TriggerConfig>);
-  const trigger = remove ? null : draftTrigger(draft);
+  let trigger = remove ? null : draftTrigger(draft, null);
   if (!remove && !trigger) {
     app.toast("Give it a name, an entity and a value first");
     return;
+  }
+  if (trigger && draft.place.trim()) {
+    // Places are objects with ids: a new name is made first (`wakeup/places/add`).
+    const name = draft.place.trim();
+    let place = placeByName(app, name)?.id;
+    if (!place) {
+      const answer = await app.call("wakeup/places/add", { name });
+      if (!answer || typeof answer.place !== "string") return;
+      place = answer.place;
+    }
+    trigger = { ...trigger, place };
   }
   const list = [...all];
   if (draft.index === null) {
@@ -268,7 +279,7 @@ export function renderTriggerForm(app: WakeupApp): TemplateResult {
       <label class="lbl" for="wk-tplace">Place (optional)</label>
       <input id="wk-tplace" class="in" list="wk-places" maxlength="40" placeholder="City A" .value=${d.place}
         @input=${(e: Event) => set(app, { place: (e.target as HTMLInputElement).value })} />
-      <datalist id="wk-places">${places.map((p) => html`<option value=${p}></option>`)}</datalist>
+      <datalist id="wk-places">${places.map((p) => html`<option value=${p.name}></option>`)}</datalist>
       ${d.preview ? html`<div class="s now">${d.preview}</div>` : nothing}
       ${d.index !== null
         ? html`<button class="danger" ?disabled=${used > 0} @click=${() => void save(app, true)}>${icon("trash")} Delete trigger</button>

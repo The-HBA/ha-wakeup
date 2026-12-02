@@ -29,6 +29,7 @@ from .const import (
     APPEARANCE_DEFAULT,
     CONF_HOME_ZONE,
     CONF_PANEL,
+    CONF_SEE_EVERYONE,
     CONF_SOUNDS,
     CONF_TTS_ENGINE,
     DEFAULT_HOME_ZONE,
@@ -93,13 +94,52 @@ def _name(hass: HomeAssistant, entity_id: str) -> str:
     return state.name if state is not None and state.name else entity_id
 
 
+# ----- who sees what (RULES.md 18, #54) ------------------------------------------------------
+
+
+def see_everyone_ids(hub: WakeupHub | None) -> list[str]:
+    """The user ids of the hub's ``see_everyone`` list (shared screens)."""
+    if hub is None:
+        return []
+    value = hub.entry.options.get(CONF_SEE_EVERYONE)
+    return [str(v) for v in value] if isinstance(value, list) else []
+
+
+def is_own(hass: HomeAssistant, c: PersonController, user: User | None) -> bool:
+    """The person's Home Assistant person entity is linked to this user."""
+    state = hass.states.get(c.person)
+    return user is not None and state is not None and state.attributes.get("user_id") == user.id
+
+
+def sees_everyone(hub: WakeupHub | None, user: User | None) -> bool:
+    """Admins and the users of the hub's ``see_everyone`` list see every person."""
+    return user is not None and (user.is_admin or user.id in see_everyone_ids(hub))
+
+
+def may_see(hass: HomeAssistant, hub: WakeupHub, c: PersonController, user: User | None) -> bool:
+    """The user sees this person (the snapshot, Stop and Snooze)."""
+    return sees_everyone(hub, user) or is_own(hass, c, user)
+
+
+def may_change(hass: HomeAssistant, c: PersonController, user: User | None) -> bool:
+    """The user changes this person: an admin, or the person's own user (RULES.md 18)."""
+    return user is not None and (user.is_admin or is_own(hass, c, user))
+
+
+def visible_ids(hass: HomeAssistant, hub: WakeupHub, user: User | None) -> set[str]:
+    """The subentry ids of the people this user sees."""
+    return {sid for sid, c in hub.controllers.items() if may_see(hass, hub, c, user)}
+
+
 # ----- the hub ----------------------------------------------------------------------------
 
 
-def _used_by(hub: WakeupHub, trigger_id: str) -> list[dict[str, str]]:
-    """The alarms that chose this trigger (before the place rule), in every person."""
+def _used_by(hub: WakeupHub, trigger_id: str, visible: set[str]) -> list[dict[str, str]]:
+    """The alarms that chose this trigger (before the place rule), of the people the user sees."""
     found = []
     for sid, c in hub.controllers.items():
+        if sid not in visible:
+            continue
         for alarm in c.alarms:
             when = c.alarm_when(alarm)
             if when.get("kind") == model.WHEN_TRIGGER and when.get("trigger") == trigger_id:
@@ -107,7 +147,9 @@ def _used_by(hub: WakeupHub, trigger_id: str) -> list[dict[str, str]]:
     return found
 
 
-def trigger_view(hass: HomeAssistant, hub: WakeupHub, trigger: dict[str, Any], now: datetime) -> dict[str, Any]:
+def trigger_view(
+    hass: HomeAssistant, hub: WakeupHub, trigger: dict[str, Any], now: datetime, visible: set[str] | None = None
+) -> dict[str, Any]:
     """One TriggerView: the stored trigger, its shown name, its time now and who uses it."""
     view: dict[str, Any] = {
         "config": copy.deepcopy(trigger),
@@ -116,7 +158,7 @@ def trigger_view(hass: HomeAssistant, hub: WakeupHub, trigger: dict[str, Any], n
         "estimated": False,
         "value": None,
         "error": hub.triggers.errors.get(trigger["id"]),
-        "used_by": _used_by(hub, trigger["id"]),
+        "used_by": _used_by(hub, trigger["id"], set(hub.controllers) if visible is None else visible),
     }
     if trigger["kind"] != model.KIND_ENTITY_TIME:
         return view
@@ -138,12 +180,39 @@ def trigger_view(hass: HomeAssistant, hub: WakeupHub, trigger: dict[str, Any], n
     return view
 
 
-def build_hub(hass: HomeAssistant, hub: WakeupHub | None) -> dict[str, Any]:
-    """The hub part; from the entry's options while the hub is not loaded (no trigger views then)."""
+def place_views(hub: WakeupHub, visible: set[str]) -> list[dict[str, Any]]:
+    """PlaceView per place: its triggers, the people there (of those the user sees), and the
+    labels placed triggers in other places have and this place lacks (the "+ Add" hints)."""
+    triggers = hub.triggers.triggers
+    views = []
+    for place in hub.triggers.places:
+        here = {model.label_key(t["label"]) for t in triggers if t.get("place") == place["id"]}
+        missing: dict[str, str] = {}
+        for t in triggers:
+            key = model.label_key(t["label"])
+            if t.get("place") and t["place"] != place["id"] and key not in here:
+                missing.setdefault(key, str(t["label"]).strip())
+        views.append(
+            {
+                "id": place["id"],
+                "name": place["name"],
+                "triggers": sum(1 for t in triggers if t.get("place") == place["id"]),
+                "people": [c.name for sid, c in hub.controllers.items() if sid in visible and c.setting(S_PLACE) == place["id"]],
+                "missing": list(missing.values()),
+            }
+        )
+    return views
+
+
+def build_hub(hass: HomeAssistant, hub: WakeupHub | None, user: User | None = None) -> dict[str, Any]:
+    """The hub part; from the entry's options while the hub is not loaded (no trigger views then).
+
+    ``user`` None: built for nobody in particular (every person counts as seen)."""
     entries = hass.config_entries.async_entries(DOMAIN)
     options = dict(entries[0].options) if entries else {}
     typed = [s for s in options.get(CONF_SOUNDS) or [] if s]
     now = dt_util.now()
+    visible = (set(hub.controllers) if user is None else visible_ids(hass, hub, user)) if hub else set()
     return {
         "sounds": hub.sounds if hub else typed,
         "typed": typed,
@@ -152,9 +221,10 @@ def build_hub(hass: HomeAssistant, hub: WakeupHub | None) -> dict[str, Any]:
         "media_ok": hub is not None and hub.media_reason is None,
         "home_zone": options.get(CONF_HOME_ZONE) or DEFAULT_HOME_ZONE,
         "time_zone": hass.config.time_zone,
-        "triggers": [trigger_view(hass, hub, t, now) for t in hub.triggers.triggers] if hub else [],
-        # Place names for the v0.3 view until P4.S4 makes them PlaceViews.
-        "places": [p["name"] for p in hub.triggers.places] if hub else [],
+        "triggers": [trigger_view(hass, hub, t, now, visible) for t in hub.triggers.triggers] if hub else [],
+        "places": place_views(hub, visible) if hub else [],
+        # Admins set the list in Settings; nobody else needs it.
+        "see_everyone": list(options.get(CONF_SEE_EVERYONE) or []) if user is not None and user.is_admin else [],
     }
 
 
@@ -174,8 +244,17 @@ def _names(hass: HomeAssistant, entities: list[str]) -> str:
     return ", ".join(_name(hass, e) for e in entities)
 
 
-def action_summary(hass: HomeAssistant, action: dict[str, Any]) -> str:
-    """One action in words: "Bedside lamp on, fade 1 % to 100 % over 15 min"."""
+def entry_conditions_text(hass: HomeAssistant, conditions: dict[str, Any] | None) -> str:
+    """An alarm action entry's resolved conditions in words (None: it has none)."""
+    if conditions is None or not conditions.get("conditions"):
+        return "No extra conditions"
+    return conditions_text(hass, conditions)
+
+
+def action_summary(hass: HomeAssistant, action: dict[str, Any], offset: int = 0) -> str:
+    """One action in words: "Bedside lamp on, fade 1 % to 100 % over 15 min".
+
+    ``offset``: the alarm entry's, for a fade without its own minutes (the minutes before the alarm)."""
     kind = action.get("kind")
     names = _names(hass, list(action.get("entities") or []))
     if action.get("areas"):
@@ -185,7 +264,7 @@ def action_summary(hass: HomeAssistant, action: dict[str, Any]) -> str:
     if kind == "light":
         parts = [f"{names} on"]
         if fading := action.get("fade"):
-            minutes = model.fade_minutes(fading, 0)
+            minutes = model.fade_minutes(fading, offset)
             parts.append(f"fade {fading.get('start_pct')} % to {fading.get('end_pct')} % over {minutes} min")
         elif action.get("brightness_pct") is not None:
             parts.append(f"{action['brightness_pct']} %")
@@ -264,6 +343,7 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
                     "devices_text": devices_text(c, effective["devices"]),
                     "conditions_text": conditions_text(c.hass, effective["conditions"]),
                     "defaults": effective["defaults"],
+                    "actions": _effective_actions(c, effective["actions"]),
                 },
                 "next": _iso(planned.fire) if planned else None,
                 "estimated": bool(planned and planned.estimated),
@@ -273,6 +353,51 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
             }
         )
     return alarms
+
+
+def _effective_actions(c: PersonController, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """An alarm's action entries as they run, in words (EffectiveAction)."""
+    library = {a["id"]: a for a in c.actions}
+    return [
+        {
+            "action": run["action"],
+            "name": library[run["action"]].get("name") or run["action"],
+            "offset": run["offset"],
+            "when": run["when"],
+            "conditions_text": entry_conditions_text(c.hass, run["conditions"]),
+            "summary": action_summary(c.hass, library[run["action"]], run["offset"]),
+        }
+        for run in runs
+        if run["action"] in library
+    ]
+
+
+def _condition_sets(c: PersonController) -> list[dict[str, Any]]:
+    """ConditionSetView per library set, with the alarms and entries that use it (an alarm
+    saying null uses the default set)."""
+    views = []
+    for item in c.condition_sets:
+        set_id = item.get("id")
+        is_default = set_id == c.default_set_id
+        used_by: list[dict[str, Any]] = []
+        for alarm in c.alarms:
+            name = c.alarm_name(alarm)
+            value = alarm.get("conditions")
+            if value == {"set": set_id} or (value is None and is_default):
+                used_by.append({"alarm": alarm[ALARM_ID], "name": name})
+            for entry in alarm.get("actions") or []:
+                if entry.get("conditions") == {"set": set_id}:
+                    used_by.append({"alarm": alarm[ALARM_ID], "name": name, "action": entry.get("action")})
+        views.append(
+            {
+                "config": copy.deepcopy(item),
+                "text": conditions_text(c.hass, item),
+                "error": c.set_errors.get(str(set_id)),
+                "default": is_default,
+                "used_by": used_by,
+            }
+        )
+    return views
 
 
 def _actions(c: PersonController) -> list[dict[str, Any]]:
@@ -286,9 +411,10 @@ def _actions(c: PersonController) -> list[dict[str, Any]]:
                 "on": bool(c.map_value(S_ACTION_ON, action_id, True)),
                 "summary": action_summary(c.hass, action),
                 "used_by": [
-                    {"person": c.subentry_id, "alarm": alarm[ALARM_ID], "name": c.alarm_name(alarm)}
+                    {"alarm": alarm[ALARM_ID], "name": c.alarm_name(alarm), "offset": int(entry.get("offset") or 0)}
                     for alarm in c.alarms
-                    if any(chosen.get("action") == action_id for chosen in alarm.get("actions") or [])
+                    for entry in alarm.get("actions") or []
+                    if entry.get("action") == action_id
                 ],
                 "last": {"at": last["at"], "result": last["result"]} if last else None,
             }
@@ -392,7 +518,7 @@ def _next(c: PersonController) -> dict[str, Any] | None:
 
 
 def build_person(c: PersonController, now: datetime) -> dict[str, Any]:
-    """One person of the snapshot (PersonV3)."""
+    """One person of the snapshot (Person)."""
     sound_on = c.setting(S_SOUND_ON)
     return {
         "id": c.subentry_id,
@@ -404,13 +530,10 @@ def build_person(c: PersonController, now: datetime) -> dict[str, Any]:
         "asleep_assumed": c.asleep_assumed,
         "ring": _ring(c),
         "next": _next(c),
-        "place": c.hub.triggers.place_name(c.setting(S_PLACE)),  # the name for the v0.3 view until P4.S4
+        "place": c.setting(S_PLACE),
         "defaults": _defaults(c),
-        "conditions": {
-            "config": copy.deepcopy(c.conditions),
-            "text": conditions_text(c.hass, c.conditions),
-            "error": c.default_set.error,
-        },
+        "condition_sets": _condition_sets(c),
+        "default_set": c.default_set_id,
         "alarms": _alarms(c),
         "trash": _trash(c),
         "devices": _devices(c),
@@ -434,21 +557,28 @@ def me_of(hass: HomeAssistant, hub: WakeupHub | None, user: User | None) -> str 
 
 
 def build_snapshot(hass: HomeAssistant, hub: WakeupHub | None, user: User | None) -> dict[str, Any]:
-    """The whole Snapshot for one user; ``hub`` None (not loaded) sends no people."""
+    """The whole Snapshot for one user: only the people this user sees (RULES.md 18); ``hub``
+    None (not loaded) sends no people."""
     loaded = hub is not None and hub.loaded
     now = dt_util.now()
     user_id = user.id if user else None
+    shown = hub if loaded else None
+    visible = visible_ids(hass, hub, user) if loaded and hub else set()
     return {
         "loaded": loaded,
         "version": hass.data.get(DATA_VERSION, "0"),
         "admin": bool(user and user.is_admin),
-        "me": me_of(hass, hub, user) if loaded else None,
-        "hub": build_hub(hass, hub if loaded else None),
+        "me": {
+            "person": me_of(hass, hub, user) if loaded else None,
+            "setup": hub.store.setup_state(user_id) if loaded and hub else None,
+            "see_everyone": sees_everyone(shown, user) if shown else bool(user and user.is_admin),
+        },
+        "hub": build_hub(hass, shown, user),
         "appearance": {
             "home": hub.store.appearance_home() if loaded and hub else dict(APPEARANCE_DEFAULT),
             "me": hub.store.appearance_user(user_id) if loaded and hub else None,
         },
-        "people": [build_person(c, now) for c in hub.controllers.values()] if loaded and hub else [],
+        "people": [build_person(c, now) for sid, c in hub.controllers.items() if sid in visible] if loaded and hub else [],
     }
 
 

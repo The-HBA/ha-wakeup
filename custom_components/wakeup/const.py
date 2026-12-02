@@ -59,6 +59,8 @@ CONF_DEFAULT_SET: Final = "default_set"
 CONF_PLACES: Final = "places"
 CONF_ACTIONS: Final = "actions"
 CONF_TRIGGERS: Final = "triggers"
+# v0.4 (P4.S4): user ids that see every person in the view (shared screens such as a bedside tablet).
+CONF_SEE_EVERYONE: Final = "see_everyone"
 
 # Ring device fields
 DEV_ID: Final = "id"

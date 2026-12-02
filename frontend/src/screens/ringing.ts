@@ -1,7 +1,7 @@
 /** The ringing screen: the accent colour full screen, a large Snooze above a smaller Stop. */
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
-import type { PersonV3 } from "../types";
+import type { Person } from "../types";
 import { clock, minutesSince } from "../format";
 import { icon } from "../icons";
 
@@ -9,7 +9,7 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-export function renderRinging(app: WakeupApp, person: PersonV3): TemplateResult {
+export function renderRinging(app: WakeupApp, person: Person): TemplateResult {
   const ring = person.ring;
   if (!ring) return html``;
   const snoozed = person.state === "snoozed";

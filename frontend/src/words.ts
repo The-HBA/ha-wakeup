@@ -1,6 +1,6 @@
 /** Lookups and words shared by the screens: triggers, actions and alarms in plain words. */
 import type { WakeupApp } from "./app";
-import type { ActionConfig, ActionKind, AlarmView, PersonV3, TriggerConfig, TriggerView } from "./types";
+import type { ActionConfig, ActionKind, AlarmView, Person, PlaceView, TriggerConfig, TriggerView } from "./types";
 import type { IconName } from "./icons";
 import { entityName } from "./entity-picker";
 import { minutesText, offsetText, plural } from "./format";
@@ -13,9 +13,15 @@ export function triggerById(app: WakeupApp, id: string | null | undefined): Trig
   return id ? triggers(app).find((t) => t.config.id === id) : undefined;
 }
 
-/** "Fajr - City A" for a trigger config (the snapshot's name when saved). */
-export function triggerName(config: { label: string; place: string | null }): string {
-  return config.place ? `${config.label} - ${config.place}` : config.label;
+/** A place's name by its id (null: none, or a deleted place). */
+export function placeName(app: WakeupApp, id: string | null | undefined): string | null {
+  return id ? (app.snapshot?.hub.places.find((p) => p.id === id)?.name ?? null) : null;
+}
+
+/** The place with this name, ignoring case. */
+export function placeByName(app: WakeupApp, name: string): PlaceView | undefined {
+  const key = name.trim().toLowerCase();
+  return app.snapshot?.hub.places.find((p) => p.name.toLowerCase() === key);
 }
 
 export function triggerIcon(config: TriggerConfig): IconName {
@@ -81,13 +87,6 @@ export function actionTime(offset: number): string {
   return `${minutesText(offset)} ${offset < 0 ? "before" : "after"}`;
 }
 
-/** "only when asleep" or "always", with the default rule (#46). */
-export function actionGate(config: Pick<ActionConfig, "when" | "offset" | "conditions">): string {
-  const when = config.when ?? (config.offset > 0 ? "always" : "asleep");
-  const own = config.conditions?.conditions.length ? " and its own conditions" : "";
-  return `${when === "asleep" ? "only when asleep" : "always"}${own}`;
-}
-
 /** The when line of an alarm row: "Clock time" or "15 min after Midnight - City A". */
 export function whenLine(app: WakeupApp, alarm: AlarmView): string {
   const when = alarm.config.when;
@@ -104,7 +103,7 @@ export function isEvent(app: WakeupApp, alarm: AlarmView): boolean {
 }
 
 /** "Alex's phone, Bedside screen · Bedside lamp" or "... · 3 actions". */
-export function ringsLine(person: PersonV3, alarm: AlarmView): string {
+export function ringsLine(person: Person, alarm: AlarmView): string {
   const chosen = alarm.config.actions
     .map((a) => person.actions.find((x) => x.config.id === a.action)?.config.name)
     .filter((n): n is string => !!n);

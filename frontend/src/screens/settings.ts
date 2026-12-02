@@ -4,23 +4,23 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
-import type { Accent, Appearance, Mode, PersonSettingsV3, PersonV3 } from "../types";
+import type { Accent, Appearance, Mode, PersonSettings, Person } from "../types";
 import { possessive } from "../format";
 import { icon } from "../icons";
 import { section, segments, select, stepper, toggle } from "../ui";
 import { DEFAULT_HEX, HEX, SWATCHES } from "../theme";
-import { conditionRows } from "./conditions";
+import { conditionRows, defaultSet, resolveConditions, saveDefaultSet } from "./conditions";
 
 const DURATIONS = [
   ...Array.from({ length: 12 }, (_, i) => String((i + 1) * 5)).map((v) => ({ value: v, label: `${v} min` })),
   { value: "indefinite", label: "Indefinite" },
 ];
 
-function value<K extends keyof PersonSettingsV3>(app: WakeupApp, person: PersonV3, key: K): PersonSettingsV3[K] {
+function value<K extends keyof PersonSettings>(app: WakeupApp, person: Person, key: K): PersonSettings[K] {
   return app.val(key, person.defaults[key]);
 }
 
-function switchRow(app: WakeupApp, person: PersonV3, key: keyof PersonSettingsV3, label: string, hint = ""): TemplateResult {
+function switchRow(app: WakeupApp, person: Person, key: keyof PersonSettings, label: string, hint = ""): TemplateResult {
   const on = value(app, person, key) as boolean;
   return html`<div class="f row0">
     <span class="rl"><span class="pn">${label}</span>${hint ? html`<span class="s">${hint}</span>` : nothing}</span>
@@ -30,7 +30,7 @@ function switchRow(app: WakeupApp, person: PersonV3, key: keyof PersonSettingsV3
 
 function stepRow(
   app: WakeupApp,
-  person: PersonV3,
+  person: Person,
   key: "snooze_minutes" | "snooze_limit",
   label: string,
   min: number,
@@ -45,16 +45,17 @@ function stepRow(
 }
 
 /** "Right now: asleep", "not asleep", or unknown with the rule that applies. */
-function rightNow(person: PersonV3): string {
+function rightNow(person: Person): string {
   if (person.asleep === null) return "unknown";
   const word = person.asleep ? "asleep" : "not asleep";
   return person.asleep_assumed ? `${word} (assumed: no condition could be read)` : word;
 }
 
-export function renderSettings(app: WakeupApp, person: PersonV3): TemplateResult {
+export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
   const places = app.snapshot?.hub.places ?? [];
   const place = app.val("place", person.defaults.place) ?? "";
   const confirming = app.ui.removePerson === true;
+  const asleep = defaultSet(person);
   const look = app.appearance;
   const lookText = `${SWATCHES.find((s) => s.accent === look.accent)?.label ?? look.accent.toUpperCase()} · ${look.mode[0].toUpperCase()}${look.mode.slice(1)}`;
   return html`
@@ -63,7 +64,7 @@ export function renderSettings(app: WakeupApp, person: PersonV3): TemplateResult
       <div class="f">
         ${select(
           place,
-          [{ value: "", label: places.length ? "No place: alarms use their own trigger" : "No places yet" }, ...places.map((p) => ({ value: p, label: p }))],
+          [{ value: "", label: places.length ? "No place: alarms use their own trigger" : "No places yet" }, ...places.map((p) => ({ value: p.id, label: p.name }))],
           (v) => void app.setSettings({ place: v || null }, "place", v || null),
           "Place",
           !places.length,
@@ -73,11 +74,9 @@ export function renderSettings(app: WakeupApp, person: PersonV3): TemplateResult
     </div>
     ${section("Asleep when (default)")}
     <div class="card pad">
-      ${conditionRows(app, person, person.conditions.config, "person", (set) =>
-        void app.call("wakeup/conditions/set", { person: person.id, conditions: set }),
-      )}
-      ${person.conditions.error ? html`<div class="s warn">${person.conditions.error}</div>` : nothing}
-      <div class="s now">Right now: <b class="acc">${rightNow(person)}</b>${person.conditions.config.conditions.length ? html` (${person.conditions.text})` : nothing}</div>
+      ${conditionRows(app, person, resolveConditions(person, null), "person", (set) => void saveDefaultSet(app, person, set))}
+      ${asleep?.error ? html`<div class="s warn">${asleep.error}</div>` : nothing}
+      <div class="s now">Right now: <b class="acc">${rightNow(person)}</b>${asleep?.config.conditions.length ? html` (${asleep.text})` : nothing}</div>
     </div>
     ${section("Defaults for alarms")}
     <div class="card form">

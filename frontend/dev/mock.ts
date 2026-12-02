@@ -1,6 +1,6 @@
 /**
  * Development and screenshot harness: a fake `hass` with made-up people, triggers, actions,
- * alarms, devices, sounds and about 400 made-up entities, answering the view's v0.3 commands
+ * alarms, devices, sounds and about 400 made-up entities, answering the view's v0.4 commands
  * from memory. Bundled by `npm run dev:build` into dev/out. Every name here is made up.
  *
  * URL parameters: el=panel|card, tab=alarms|triggers|actions|devices|sounds|settings,
@@ -21,18 +21,22 @@ import type {
   AlarmConfig,
   AlarmView,
   ConditionSet,
+  ConditionSetEntry,
+  ConditionSetView,
+  ConditionsForm,
   Device,
   DeviceConfig,
-  PersonV3,
-  SnapshotV3,
+  Person,
+  PlaceView,
+  Snapshot,
   SoundFile,
   SoundsList,
-  TargetsV3,
+  Targets,
   TriggerConfig,
   TriggerView,
   Weekday,
 } from "../src/types";
-import { openCondition } from "../src/screens/conditions";
+import { openCondition, resolveConditions } from "../src/screens/conditions";
 import { openTrigger } from "../src/screens/triggers";
 import { openAction } from "../src/screens/actions";
 
@@ -114,12 +118,20 @@ for (let i = 0; states && Object.keys(states).length < 412; i++) {
   add(`${domain}.${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`, state, name, attrs, room);
 }
 
-// ----- triggers -----
+// ----- places and triggers -----
+
+const hubPlaces: PlaceView[] = params.get("notriggers")
+  ? []
+  : [
+      { id: "p_a", name: "City A", triggers: 0, people: [], missing: [] },
+      { id: "p_b", name: "City B", triggers: 0, people: [], missing: [] },
+    ];
+const placeName = (id: string | null): string | null => hubPlaces.find((p) => p.id === id)?.name ?? null;
 
 function trig(config: TriggerConfig, next: string | null, extra: Partial<TriggerView> = {}): TriggerView {
   return {
     config,
-    name: config.place ? `${config.label} - ${config.place}` : config.label,
+    name: config.place ? `${config.label} - ${placeName(config.place) ?? "?"}` : config.label,
     next,
     estimated: false,
     value: next,
@@ -132,10 +144,10 @@ function trig(config: TriggerConfig, next: string | null, extra: Partial<Trigger
 const hubTriggers: TriggerView[] = params.get("notriggers")
   ? []
   : [
-      trig({ id: "t_fajra", label: "Fajr", place: "City A", kind: "entity_time", entity: "sensor.city_a_fajr_prayer", attribute: null }, "2026-12-02T04:32:00+03:00"),
-      trig({ id: "t_dhuhra", label: "Dhuhr", place: "City A", kind: "entity_time", entity: "sensor.city_a_dhuhr_prayer", attribute: null }, "2026-12-02T11:55:00+03:00"),
-      trig({ id: "t_midna", label: "Midnight", place: "City A", kind: "entity_time", entity: "sensor.city_a_midnight_prayer", attribute: null }, "2026-12-01T23:52:00+03:00"),
-      trig({ id: "t_fajrb", label: "Fajr", place: "City B", kind: "entity_time", entity: "sensor.city_b_fajr_prayer", attribute: null }, "2026-12-02T04:41:00+03:00"),
+      trig({ id: "t_fajra", label: "Fajr", place: "p_a", kind: "entity_time", entity: "sensor.city_a_fajr_prayer", attribute: null }, "2026-12-02T04:32:00+03:00"),
+      trig({ id: "t_dhuhra", label: "Dhuhr", place: "p_a", kind: "entity_time", entity: "sensor.city_a_dhuhr_prayer", attribute: null }, "2026-12-02T11:55:00+03:00"),
+      trig({ id: "t_midna", label: "Midnight", place: "p_a", kind: "entity_time", entity: "sensor.city_a_midnight_prayer", attribute: null }, "2026-12-01T23:52:00+03:00"),
+      trig({ id: "t_fajrb", label: "Fajr", place: "p_b", kind: "entity_time", entity: "sensor.city_b_fajr_prayer", attribute: null }, "2026-12-02T04:41:00+03:00"),
       trig({ id: "t_sunrise", label: "Sunrise", place: null, kind: "entity_time", entity: "sun.sun", attribute: "next_rising" }, "2026-12-02T06:01:00+03:00"),
       trig(
         { id: "t_light", label: "Sunlight", place: null, kind: "event", trigger: { platform: "numeric_state", entity_id: "sensor.outdoor_lux", above: 2000 } },
@@ -166,15 +178,15 @@ function act(config: ActionConfig, summary: string, on = true): ActionView {
 const zoneHome: ConditionSet = { condition: "and", conditions: [{ condition: "zone", entity_id: "person.alex", zone: "zone.home" }] };
 const alexActions: ActionView[] = [
   act(
-    { id: "x_lamp", name: "Bedside lamp", kind: "light", entities: ["light.bedside_lamp"], areas: [], offset: -15, when: null, conditions: zoneHome,
+    { id: "x_lamp", name: "Bedside lamp", kind: "light", entities: ["light.bedside_lamp"], areas: [],
       fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
     "Light on, fade 1 % to 100 % over 15 min",
   ),
-  act({ id: "x_ac", name: "AC off", kind: "climate", entities: ["climate.bedroom"], areas: [], offset: 0, when: null, conditions: null, hvac_mode: "off", temperature: null }, "Bedroom AC: off"),
-  act({ id: "x_shades", name: "Open shades", kind: "cover", entities: ["cover.bedroom_shades"], areas: [], offset: -20, when: null, conditions: null, position: 100, ramp_minutes: 5 }, "Bedroom shades open over 5 min"),
-  act({ id: "x_heater", name: "Heater", kind: "on", entities: ["climate.bathroom_heater"], areas: [], offset: -30, when: "always", conditions: null }, "Bathroom heater on"),
-  act({ id: "x_coffee", name: "Coffee maker", kind: "press", entities: ["button.coffee_start"], areas: [], offset: 10, when: null, conditions: null }, "Press Coffee maker start"),
-  act({ id: "x_pc", name: "Wake PC", kind: "script", entities: ["script.wake_desktop"], areas: [], offset: 0, when: null, conditions: null }, "Run script Wake desktop", false),
+  act({ id: "x_ac", name: "AC off", kind: "climate", entities: ["climate.bedroom"], areas: [], hvac_mode: "off", temperature: null }, "Bedroom AC: off"),
+  act({ id: "x_shades", name: "Open shades", kind: "cover", entities: ["cover.bedroom_shades"], areas: [], position: 100, ramp_minutes: 5 }, "Bedroom shades open over 5 min"),
+  act({ id: "x_heater", name: "Heater", kind: "on", entities: ["climate.bathroom_heater"], areas: [] }, "Bathroom heater on"),
+  act({ id: "x_coffee", name: "Coffee maker", kind: "press", entities: ["button.coffee_start"], areas: [] }, "Press Coffee maker start"),
+  act({ id: "x_pc", name: "Wake PC", kind: "script", entities: ["script.wake_desktop"], areas: [] }, "Run script Wake desktop", false),
 ];
 
 // ----- alarms -----
@@ -185,9 +197,9 @@ function alarmConfig(c: Partial<AlarmConfig> & Pick<AlarmConfig, "id" | "name" |
   return { repeat: "every_day", days: [], window: null, conditions: null, devices: null, ring_minutes: null, snooze: null, actions: [], ...c };
 }
 
-const alexDefaults = { place: "City A", ring_duration: "30", snooze_on: true, snooze_minutes: 5, snooze_limit: 3, ring_when_unknown: true, alarms_on: true };
+const alexDefaults = { place: "p_a" as string | null, ring_duration: "30", snooze_on: true, snooze_minutes: 5, snooze_limit: 3, ring_when_unknown: true, alarms_on: true };
 
-function devicesText(person: PersonV3, config: AlarmConfig): string {
+function devicesText(person: Person, config: AlarmConfig): string {
   const chosen = config.devices ? config.devices.map((d) => d.device) : person.devices.filter((d) => d.on).map((d) => d.id);
   const words = chosen.map((id) => person.devices.find((d) => d.id === id)?.label).filter((n): n is string => !!n);
   if (!person.devices.length) return `Rings on ${person.name}'s Companion phones`;
@@ -196,9 +208,16 @@ function devicesText(person: PersonV3, config: AlarmConfig): string {
 }
 
 /** The AlarmView the integration would send for a config (simplified). */
-function view(person: PersonV3, config: AlarmConfig, values: { enabled?: boolean; sound?: string } = {}, old?: AlarmView): AlarmView {
+function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; sound?: string } = {}, old?: AlarmView): AlarmView {
   const when = config.when;
-  const trigger = when.kind === "trigger" ? hubTriggers.find((t) => t.config.id === when.trigger) : undefined;
+  const chosen = when.kind === "trigger" ? hubTriggers.find((t) => t.config.id === when.trigger) : undefined;
+  // The place rule: a placed trigger follows the person's place to the same label there, else the alarm is held.
+  let trigger = chosen;
+  let held: string | null = null;
+  if (chosen?.config.place && person.place && chosen.config.place !== person.place) {
+    trigger = hubTriggers.find((t) => t.config.label === chosen.config.label && t.config.place === person.place);
+    if (!trigger) held = `No ${chosen.config.label} trigger in ${placeName(person.place) ?? "this place"}`;
+  }
   let next: string | null = null;
   if (when.kind === "trigger" && trigger?.next) {
     let ms = Date.parse(trigger.next) + when.offset * 60_000;
@@ -227,17 +246,37 @@ function view(person: PersonV3, config: AlarmConfig, values: { enabled?: boolean
       ring_minutes: config.ring_minutes ?? (d.ring_duration === "indefinite" ? "indefinite" : (Number(d.ring_duration) as 30)),
       snooze: config.snooze ?? { enabled: d.snooze_on, minutes: d.snooze_minutes, count: d.snooze_limit },
       devices_text: devicesText(person, config),
-      conditions_text: "",
+      conditions_text: setText(resolveConditions(person, config.conditions)),
       defaults: [],
+      actions: config.actions.map((e) => {
+        const a = person.actions.find((x) => x.config.id === e.action);
+        return {
+          action: e.action,
+          name: a?.config.name ?? e.action,
+          offset: e.offset,
+          when: e.when ?? (e.offset > 0 ? "always" : "asleep"),
+          conditions_text: e.conditions ? setText(resolveConditions(person, e.conditions)) : "No extra conditions",
+          summary: a?.summary ?? "",
+        };
+      }),
     },
-    next: enabled && trigger?.config.kind !== "event" ? next : null,
+    next: enabled && !held && trigger?.config.kind !== "event" ? next : null,
     estimated: false,
     asleep: false,
-    error: when.kind === "trigger" && !trigger ? "The trigger of this alarm was deleted" : null,
+    held,
+    error: when.kind === "trigger" && !chosen ? "The trigger of this alarm was deleted" : null,
   };
 }
 
-const alex: PersonV3 = {
+function setText(set: ConditionSet): string {
+  return set.conditions.map((c) => condText(c)).join(set.condition === "and" ? " and " : " or ") || "No conditions: always counts as asleep";
+}
+
+function setViews(sets: ConditionSetEntry[], defaultId: string): ConditionSetView[] {
+  return sets.map((config) => ({ config, text: setText(config), error: null, default: config.id === defaultId, used_by: [] }));
+}
+
+const alex: Person = {
   id: "sub_alex",
   name: "Alex",
   person: "person.alex",
@@ -247,20 +286,26 @@ const alex: PersonV3 = {
   asleep_assumed: false,
   ring: null,
   next: null,
-  place: "City A",
+  place: "p_a",
   defaults: alexDefaults,
-  conditions: {
-    config: {
-      condition: "and",
-      conditions: [
-        { condition: "state", entity_id: "binary_sensor.bed_alex", state: "on" },
-        { condition: "not", conditions: [{ condition: "state", entity_id: "climate.bedroom", state: "off" }] },
-        { condition: "time", after: "21:00", before: "12:00" },
-      ],
-    },
-    text: "Bed (Alex) is on and Bedroom AC is not off and between 21:00 and 12:00",
-    error: null,
-  },
+  condition_sets: setViews(
+    [
+      {
+        id: "cs_asleep",
+        name: "Asleep",
+        condition: "and",
+        conditions: [
+          { condition: "state", entity_id: "binary_sensor.bed_alex", state: "on" },
+          { condition: "not", conditions: [{ condition: "state", entity_id: "climate.bedroom", state: "off" }] },
+          { condition: "time", after: "21:00", before: "12:00" },
+        ],
+      },
+      { id: "cs_home", name: "At home", ...zoneHome },
+      { id: "cs_focus", name: "Focus on", condition: "and", conditions: [{ condition: "state", entity_id: "binary_sensor.alex_focus", state: "on" }] },
+    ],
+    "cs_asleep",
+  ),
+  default_set: "cs_asleep",
   alarms: [],
   trash: [],
   devices: alexDevices,
@@ -286,8 +331,8 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
       ring_minutes: 45,
       snooze: { enabled: true, minutes: 7, count: 6 },
       actions: [
-        { action: "x_lamp", offset: 0 },
-        { action: "x_ac", offset: null },
+        { action: "x_lamp", offset: 0, when: null, conditions: zoneHome },
+        { action: "x_ac", offset: 0, when: null, conditions: null },
       ],
     }),
     {},
@@ -301,7 +346,7 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
         { device: "d1", sound: null, volume: null },
         { device: "d2", sound: null, volume: null },
       ],
-      actions: [{ action: "x_lamp", offset: null }],
+      actions: [{ action: "x_lamp", offset: -15, when: null, conditions: { set: "cs_home" } }],
     }),
     {},
   ],
@@ -312,7 +357,11 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
       when: { kind: "clock", time: "06:00" },
       repeat: "sun_thu",
       devices: [{ device: "d1", sound: "Soft bells.mp3", volume: null }],
-      actions: [{ action: "x_shades", offset: null }, { action: "x_heater", offset: null }, { action: "x_coffee", offset: null }],
+      actions: [
+        { action: "x_shades", offset: -20, when: null, conditions: null },
+        { action: "x_heater", offset: -30, when: "always", conditions: null },
+        { action: "x_coffee", offset: 10, when: null, conditions: null },
+      ],
     }),
     { sound: "Soft bells.mp3" },
   ],
@@ -324,7 +373,7 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
       repeat: "custom",
       days: [0, 1, 2, 3, 5, 6],
       devices: [{ device: "d1", sound: null, volume: null }],
-      actions: [{ action: "x_pc", offset: null }],
+      actions: [{ action: "x_pc", offset: 0, when: null, conditions: null }],
     }),
     { enabled: false },
   ],
@@ -342,21 +391,22 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
 alex.alarms = alexConfigs.map(([c, v]) => view(alex, c, v));
 alex.trash = [{ config: alarmConfig({ id: "a9", name: "Nap", when: { kind: "clock", time: "15:30" }, repeat: "once" }), time: "15:30", repeat: "once" }];
 
-const sam: PersonV3 = {
+const sam: Person = {
   ...structuredClone(alex),
   id: "sub_sam",
   name: "Sam",
   person: "person.sam",
   place: null,
   defaults: { ...alexDefaults, place: null },
-  conditions: { config: { condition: "or", conditions: [] }, text: "No conditions: always counts as asleep", error: null },
+  condition_sets: setViews([{ id: "cs_sam", name: "Asleep", condition: "or", conditions: [] }], "cs_sam"),
+  default_set: "cs_sam",
   devices: [],
   actions: [],
   trash: [],
 };
 sam.alarms = [view(sam, alarmConfig({ id: "s1", name: "School", when: { kind: "clock", time: "06:30" }, repeat: "sun_thu" }))];
 
-function refreshNext(person: PersonV3): void {
+function refreshNext(person: Person): void {
   const next = person.alarms
     .filter((a) => a.enabled && a.next && person.defaults.alarms_on)
     .sort((a, b) => Date.parse(a.next!) - Date.parse(b.next!))[0];
@@ -377,7 +427,18 @@ function refreshNext(person: PersonV3): void {
     );
   }
   for (const a of person.actions) {
-    a.used_by = person.alarms.filter((x) => x.config.actions.some((y) => y.action === a.config.id)).map((x) => ({ person: person.id, alarm: x.config.id, name: x.config.name }));
+    a.used_by = person.alarms.flatMap((x) =>
+      x.config.actions.filter((y) => y.action === a.config.id).map((y) => ({ alarm: x.config.id, name: x.config.name, offset: y.offset })),
+    );
+  }
+  const uses = (form: ConditionsForm, id: string): boolean => (form === null ? id === person.default_set : "set" in form && form.set === id);
+  for (const v of person.condition_sets) {
+    v.used_by = person.alarms.flatMap((x) => [
+      ...(uses(x.config.conditions, v.config.id) ? [{ alarm: x.config.id, name: x.config.name }] : []),
+      ...x.config.actions
+        .filter((e) => e.conditions && uses(e.conditions, v.config.id))
+        .map((e) => ({ alarm: x.config.id, name: x.config.name, action: e.action })),
+    ]);
   }
 }
 
@@ -401,11 +462,11 @@ if (ringState !== "none") {
   };
 }
 
-const snapshot: SnapshotV3 = {
+const snapshot: Snapshot = {
   loaded: true,
-  version: "0.3.0",
+  version: "0.4.0",
   admin,
-  me: "sub_alex",
+  me: { person: "sub_alex", setup: "done", see_everyone: admin },
   hub: {
     sounds: ["Morning birds.wav", "Soft bells.mp3", "Soft bells iPhone.wav", "default"],
     typed: ["default"],
@@ -415,7 +476,8 @@ const snapshot: SnapshotV3 = {
     home_zone: "zone.home",
     time_zone: "Europe/Istanbul",
     triggers: hubTriggers,
-    places: params.get("notriggers") ? [] : ["City A", "City B"],
+    places: hubPlaces,
+    see_everyone: [],
   },
   appearance: {
     home: { accent: "theme", mode: "auto" },
@@ -426,6 +488,18 @@ const snapshot: SnapshotV3 = {
   people: [alex, sam],
 };
 snapshot.people.forEach(refreshNext);
+refreshPlaces();
+
+/** The places' counts and hints, as the integration sends them. */
+function refreshPlaces(): void {
+  for (const p of hubPlaces) {
+    const here = hubTriggers.filter((t) => t.config.place === p.id).map((t) => t.config.label);
+    const placed = hubTriggers.filter((t) => t.config.place && t.config.place !== p.id).map((t) => t.config.label);
+    p.triggers = here.length;
+    p.people = snapshot.people.filter((x) => x.place === p.id).map((x) => x.name);
+    p.missing = [...new Set(placed.filter((l) => !here.includes(l)))];
+  }
+}
 
 // ----- sounds -----
 
@@ -482,7 +556,7 @@ function soundsList(): SoundsList {
   };
 }
 
-const targets: TargetsV3 = {
+const targets: Targets = {
   people: [
     { entity: "person.alex", name: "Alex", picture: null, added: true },
     { entity: "person.sam", name: "Sam", picture: null, added: true },
@@ -508,16 +582,18 @@ const targets: TargetsV3 = {
 
 // ----- the fake connection -----
 
-type Listener = (s: SnapshotV3) => void;
+type Listener = (s: Snapshot) => void;
 const listeners = new Set<Listener>();
 
 function push(): void {
+  for (const p of snapshot.people) p.alarms = p.alarms.map((a) => view(p, a.config, {}, a));
   snapshot.people.forEach(refreshNext);
-  const copy = JSON.parse(JSON.stringify(snapshot)) as SnapshotV3;
+  refreshPlaces();
+  const copy = JSON.parse(JSON.stringify(snapshot)) as Snapshot;
   window.setTimeout(() => listeners.forEach((l) => l(copy)), 30);
 }
 
-function find(id: unknown): PersonV3 {
+function find(id: unknown): Person {
   const person = snapshot.people.find((p) => p.id === id);
   if (!person) throw { code: "not_found", message: "Person not found" };
   return person;
@@ -607,20 +683,26 @@ function answer(msg: Message): unknown {
       }
       return {};
     }
-    case "wakeup/conditions/set": {
+    case "wakeup/condition_sets/set": {
       const person = find(msg.person);
-      const set = msg.conditions as ConditionSet;
-      person.conditions = { config: set, text: set.conditions.map((c) => condText(c)).join(set.condition === "and" ? " and " : " or ") || "No conditions: always counts as asleep", error: null };
-      return {};
+      const sets = (msg.sets as (Omit<ConditionSetEntry, "id"> & { id?: string })[]).map((c) => ({ ...c, id: c.id ?? newId() }));
+      const defaultSet = String(msg.default_set);
+      if (!sets.some((c) => c.id === defaultSet)) throw { code: "invalid_format", message: "The default set is missing" };
+      person.condition_sets = setViews(sets, defaultSet);
+      person.default_set = defaultSet;
+      return { copied: [] };
     }
     case "wakeup/conditions/check": {
-      const set = msg.conditions as ConditionSet;
+      const person = find(msg.person);
+      const set = (msg.conditions as ConditionSet | undefined) ?? resolveConditions(person, msg.set ? { set: String(msg.set) } : null);
       const items = set.conditions.map((c) => ({ text: condText(c), result: condResult(c), frozen: false }));
       return { result: items.every((i) => i.result), assumed: false, items };
     }
     case "wakeup/triggers/set": {
       if (!admin) throw { code: "unauthorized", message: "Unauthorized" };
       const list = msg.triggers as TriggerConfig[];
+      const unknown = list.find((c) => c.place && !hubPlaces.some((p) => p.id === c.place));
+      if (unknown) throw { code: "invalid_format", message: `${unknown.label}: unknown place ${unknown.place}` };
       const kept = list.map((c) => {
         const config = { ...c, id: c.id ?? newId() } as TriggerConfig;
         const old = hubTriggers.find((t) => t.config.id === config.id);
@@ -631,7 +713,22 @@ function answer(msg: Message): unknown {
       const gone = hubTriggers.filter((t) => !kept.some((k) => k.config.id === t.config.id) && t.used_by.length);
       if (gone.length) throw { code: "not_allowed", message: `Still used by ${gone[0].used_by.map((u) => u.name).join(", ")}` };
       hubTriggers.splice(0, hubTriggers.length, ...kept);
-      snapshot.hub.places = [...new Set(kept.map((t) => t.config.place).filter((p): p is string => !!p))].sort();
+      return {};
+    }
+    case "wakeup/places/add": {
+      const name = String(msg.name).trim();
+      if (!name || name.length > 40) throw { code: "invalid_format", message: "A place name has 1 to 40 characters" };
+      if (hubPlaces.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw { code: "not_allowed", message: `${name} exists` };
+      const place = newId();
+      hubPlaces.push({ id: place, name, triggers: 0, people: [], missing: [] });
+      return { place };
+    }
+    case "wakeup/places/set": {
+      if (!admin) throw { code: "unauthorized", message: "Unauthorized" };
+      const list = (msg.places as { id?: string; name: string }[]).map((p) => ({ id: p.id ?? newId(), name: p.name }));
+      const gone = hubTriggers.filter((t) => t.config.place && !list.some((p) => p.id === t.config.place));
+      if (gone.length) throw { code: "not_allowed", message: `Still used by ${gone.map((t) => t.name).join(", ")}` };
+      hubPlaces.splice(0, hubPlaces.length, ...list.map((p) => ({ ...p, triggers: 0, people: [], missing: [] })));
       return {};
     }
     case "wakeup/trigger/preview": {
@@ -644,6 +741,8 @@ function answer(msg: Message): unknown {
     case "wakeup/actions/set": {
       const person = find(msg.person);
       const list = msg.actions as ActionConfig[];
+      const timed = list.find((c) => ["offset", "when", "conditions"].some((k) => k in c));
+      if (timed) throw { code: "invalid_format", message: `${timed.name}: offset, when and conditions belong to each alarm's entry` };
       person.actions = list.map((c) => {
         const config = { ...c, id: c.id ?? newId() };
         const old = person.actions.find((a) => a.config.id === config.id);
@@ -727,7 +826,7 @@ function answer(msg: Message): unknown {
       }
       return {};
     case "wakeup/person/add": {
-      const target = targets.people.find((p) => p.entity === msg.entity);
+      const target = msg.entity ? targets.people.find((p) => p.entity === msg.entity) : targets.people.find((p) => !p.added);
       if (!target) throw { code: "not_found", message: "Person not found" };
       target.added = true;
       const id = `sub_${target.name.toLowerCase()}`;
@@ -750,7 +849,7 @@ const hass = {
       if (message.type !== "wakeup/subscribe") return Promise.reject({ code: "unknown_command", message: "Unknown command" });
       const listener = callback as unknown as Listener;
       listeners.add(listener);
-      listener(JSON.parse(JSON.stringify(snapshot)) as SnapshotV3);
+      listener(JSON.parse(JSON.stringify(snapshot)) as Snapshot);
       return Promise.resolve(async () => {
         listeners.delete(listener);
       });
@@ -834,7 +933,7 @@ async function main(): Promise<void> {
   if (condition) {
     const [where, which] = condition.split(":") as ["person" | "alarm", string];
     const person = el.person;
-    const set = where === "alarm" ? (el.draft?.conditions ?? person?.conditions.config) : person?.conditions.config;
+    const set = person ? resolveConditions(person, where === "alarm" ? (el.draft?.conditions ?? null) : null) : undefined;
     const index = which === "new" ? null : Number(which);
     openCondition(el, where, index === null ? null : (set?.conditions[index] ?? null), index);
     const kind = params.get("condkind");

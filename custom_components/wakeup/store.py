@@ -19,7 +19,8 @@ SAVE_DELAY = 1
 class SettingsStore:
     """One file per hub entry: ``{"people": {subentry_id: {...}}, "appearance": {...}}``.
 
-    ``appearance`` (#34) is ``{"home": {accent, mode}, "users": {user id: {accent, mode}}}``.
+    ``appearance`` (#34) is ``{"home": {accent, mode}, "users": {user id: {accent, mode}}}``;
+    ``setup`` (v0.4, RULES.md 17) is ``{user id: "done" | "skipped"}``.
     """
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
@@ -99,6 +100,24 @@ class SettingsStore:
             appearance["users"].pop(user_id, None)
         else:
             appearance["users"][user_id] = dict(value)
+        self.async_save()
+
+    def setup_state(self, user_id: str | None) -> str | None:
+        """The user's setup flow: "done", "skipped" or None (not yet, or Run the setup again)."""
+        setup = self.data.get("setup")
+        value = setup.get(user_id) if isinstance(setup, dict) and user_id else None
+        return value if value in ("done", "skipped") else None
+
+    @callback
+    def set_setup(self, user_id: str, state: str | None) -> None:
+        """Store the user's setup state (None: show the flow again)."""
+        setup = self.data.get("setup")
+        if not isinstance(setup, dict):
+            setup = self.data["setup"] = {}
+        if state is None:
+            setup.pop(user_id, None)
+        else:
+            setup[user_id] = state
         self.async_save()
 
     @callback

@@ -9,19 +9,19 @@ import { accentStyle } from "./theme";
 import { icon } from "./icons";
 import { avatar } from "./ui";
 import type {
-  AlarmAction,
+  AlarmActionEntry,
   AlarmDevice,
   AllCommands,
   Appearance,
   CardConfig,
-  ConditionSet,
-  PersonV3,
+  ConditionsForm,
+  Person,
   Repeat,
   RingMinutes,
-  SnapshotV3,
+  Snapshot,
   SnoozeConfig,
   SoundsList,
-  TargetsV3,
+  Targets,
   Weekday,
   ActionConfig,
   EventTriggerConfig,
@@ -87,18 +87,18 @@ export interface Draft {
   repeat: Repeat;
   days: Weekday[];
   window: { after: string; before: string } | null;
-  conditions: ConditionSet | null;
+  conditions: ConditionsForm;
   devices: AlarmDevice[] | null;
   ring_minutes: RingMinutes | null;
   snooze: SnoozeConfig | null;
-  actions: AlarmAction[];
+  actions: AlarmActionEntry[];
   sound: string;
   enabled: boolean;
 }
 
 /** The condition being written in the condition sheet, and where it goes. */
 export interface CondDraft {
-  where: "alarm" | "person" | "action";
+  where: "alarm" | "person";
   /** The item's index in its set, null for a new one. */
   index: number | null;
   kind: "state" | "numeric" | "zone" | "time";
@@ -205,7 +205,7 @@ export class WakeupApp extends LitElement {
   isPanel = false;
   config: CardConfig | null = null;
 
-  snapshot: SnapshotV3 | null = null;
+  snapshot: Snapshot | null = null;
   error: string | null = null;
   tab: Tab = "alarms";
   /** The person picked in the picker (for this session). */
@@ -218,7 +218,7 @@ export class WakeupApp extends LitElement {
   now = Date.now();
   /** Values set by the user and not yet in a snapshot (toggles flip at once). */
   pending: Record<string, unknown> = {};
-  targets: TargetsV3 | null = null;
+  targets: Targets | null = null;
   sounds: SoundsList | null = null;
   /** Small view state: open rows, inline forms, confirmations ("key" -> value). */
   ui: Record<string, string | boolean | null> = {};
@@ -302,7 +302,7 @@ export class WakeupApp extends LitElement {
     this.connection = connection;
     connection.addEventListener("ready", this.onReady);
     // resubscribe: the websocket library subscribes again after a reconnect.
-    const pending = connection.subscribeMessage<SnapshotV3>(
+    const pending = connection.subscribeMessage<Snapshot>(
       (snapshot) => this.onSnapshot(snapshot),
       { type: "wakeup/subscribe" },
       { resubscribe: true },
@@ -322,7 +322,7 @@ export class WakeupApp extends LitElement {
     pending?.then((unsub) => unsub()).catch(() => undefined);
   }
 
-  private onSnapshot(snapshot: SnapshotV3): void {
+  private onSnapshot(snapshot: Snapshot): void {
     this.error = null;
     // While the entry reloads, keep the last full snapshot.
     if (!snapshot.loaded && this.snapshot) return;
@@ -362,11 +362,11 @@ export class WakeupApp extends LitElement {
     this.ui = { ...this.ui, [key]: value };
   }
 
-  async loadTargets(force = false): Promise<TargetsV3 | null> {
+  async loadTargets(force = false): Promise<Targets | null> {
     if (!this.snapshot?.admin) return null;
     if (this.targets && !force) return this.targets;
     const answer = await this.call("wakeup/targets", {});
-    if (answer) this.targets = answer as unknown as TargetsV3;
+    if (answer) this.targets = answer as unknown as Targets;
     return this.targets;
   }
 
@@ -416,16 +416,16 @@ export class WakeupApp extends LitElement {
 
   // ----- who is shown -----
 
-  get people(): PersonV3[] {
+  get people(): Person[] {
     return this.snapshot?.people ?? [];
   }
 
   /** The picker's choice, the URL's ?person=, the card's person, the user's person, the first. */
-  get person(): PersonV3 | undefined {
+  get person(): Person | undefined {
     const people = this.people;
     if (!people.length) return undefined;
     const url = new URLSearchParams(window.location.search).get("person");
-    for (const id of [this.chosen, url, this.config?.person ?? null, this.snapshot?.me ?? null]) {
+    for (const id of [this.chosen, url, this.config?.person ?? null, this.snapshot?.me.person ?? null]) {
       const found = id ? people.find((p) => p.id === id) : undefined;
       if (found) return found;
     }
@@ -433,8 +433,8 @@ export class WakeupApp extends LitElement {
   }
 
   /** The person whose ring fills the screen: the shown one (a card without a person: anyone). */
-  get ringing(): PersonV3 | undefined {
-    const rings = (p: PersonV3 | undefined): boolean => !!p && p.state !== "idle" && !!p.ring;
+  get ringing(): Person | undefined {
+    const rings = (p: Person | undefined): boolean => !!p && p.state !== "idle" && !!p.ring;
     const anyone = !this.isPanel && !this.config?.person;
     if (anyone) {
       return (
@@ -557,7 +557,7 @@ export class WakeupApp extends LitElement {
       ${this.renderSheet()} ${this.renderSnack()}`;
   }
 
-  renderTab(person: PersonV3): TemplateResult {
+  renderTab(person: Person): TemplateResult {
     switch (this.tab) {
       case "triggers":
         return renderTriggers(this, person);

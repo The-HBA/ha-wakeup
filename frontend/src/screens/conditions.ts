@@ -1,11 +1,10 @@
 /**
- * "Asleep when" condition sets: rows in words (Settings, the alarm editor, an action's own
- * conditions) and the condition sheet (DESIGN.md v0.3 9). The sheet writes only state, not,
+ * "Asleep when" condition sets: rows in words (Settings, the alarm editor) and the condition sheet (DESIGN.md v0.3 9). The sheet writes only state, not,
  * numeric_state, zone and time items, a time window always with both ends (#46).
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { CondDraft, WakeupApp } from "../app";
-import type { ConditionItem, ConditionSet, PersonV3 } from "../types";
+import type { ConditionItem, ConditionSet, ConditionSetView, ConditionsForm, Person } from "../types";
 import { entityName, type EntityFilter } from "../entity-picker";
 import { icon, type IconName } from "../icons";
 import { segments, stepper } from "../ui";
@@ -26,6 +25,30 @@ function firstEntity(item: ConditionItem): string {
 function forMinutes(item: ConditionItem): number {
   const f = item.for as { hours?: number; minutes?: number } | undefined;
   return f ? (f.hours ?? 0) * 60 + (f.minutes ?? 0) : 0;
+}
+
+/** The person's default set (the library set marked default). */
+export function defaultSet(person: Person): ConditionSetView | undefined {
+  return person.condition_sets.find((s) => s.default) ?? person.condition_sets.find((s) => s.config.id === person.default_set);
+}
+
+/** A library set's items only (no id or name). */
+function plain(view: ConditionSetView | undefined): ConditionSet {
+  return view ? { condition: view.config.condition, conditions: view.config.conditions } : { condition: "and", conditions: [] };
+}
+
+/** The set an alarm's conditions stand for: its own, a library set (`{set: id}`), or the default (null). */
+export function resolveConditions(person: Person, form: ConditionsForm): ConditionSet {
+  if (form && "set" in form) return plain(person.condition_sets.find((s) => s.config.id === form.set) ?? defaultSet(person));
+  return form ?? plain(defaultSet(person));
+}
+
+/** Save the person's default set: every library set sent back, the default's items replaced. */
+export async function saveDefaultSet(app: WakeupApp, person: Person, set: ConditionSet): Promise<boolean> {
+  const sets = person.condition_sets.map((v) =>
+    v.config.id === person.default_set ? { ...v.config, condition: set.condition, conditions: set.conditions } : v.config,
+  );
+  return !!(await app.call("wakeup/condition_sets/set", { person: person.id, sets, default_set: person.default_set }));
 }
 
 /** One item in words: "Bed (Alex) is on", "Bedroom AC is not off", "Between 21:00 and 12:00". */
@@ -77,7 +100,7 @@ function itemEntities(item: ConditionItem): string[] {
 }
 
 /** A row's frozen reason: this alarm's own action changes the entity (#46). */
-function frozenBy(app: WakeupApp, person: PersonV3, item: ConditionItem, actionIds: string[]): string | null {
+function frozenBy(app: WakeupApp, person: Person, item: ConditionItem, actionIds: string[]): string | null {
   const entities = itemEntities(item);
   if (!entities.length) return null;
   for (const id of actionIds) {
@@ -96,7 +119,7 @@ function frozenBy(app: WakeupApp, person: PersonV3, item: ConditionItem, actionI
  */
 export function conditionRows(
   app: WakeupApp,
-  person: PersonV3,
+  person: Person,
   set: ConditionSet,
   where: CondDraft["where"],
   change: ((set: ConditionSet) => void) | null,
@@ -141,7 +164,7 @@ export function conditionRows(
     })}
     ${set.conditions.length
       ? nothing
-      : html`<div class="s pad-v">${where === "action" ? "No conditions of its own." : "No conditions: always counts as asleep."}</div>`}
+      : html`<div class="s pad-v">No conditions: always counts as asleep.</div>`}
     ${greyed
       ? nothing
       : html`<button class="lnk" data-action="add-condition" @click=${() => openCondition(app, where, null, null)}>
@@ -301,26 +324,15 @@ async function done(app: WakeupApp, remove = false): Promise<void> {
     return { ...current, conditions: list };
   };
   if (draft.where === "alarm" && app.draft) {
-    app.draft = { ...app.draft, conditions: put(app.draft.conditions ?? person.conditions.config) };
+    app.draft = { ...app.draft, conditions: put(resolveConditions(person, app.draft.conditions)) };
     app.closeSheet();
-  } else if (draft.where === "action" && app.actDraft) {
-    const actDraft = app.actDraft;
-    const config = actDraft.config;
-    const conditions = put(config.conditions ?? { condition: "and", conditions: [] });
-    app.condDraft = null;
-    app.actDraft = { ...actDraft, config: { ...config, conditions: conditions.conditions.length ? conditions : null } };
-    app.sheet = "action";
   } else if (draft.where === "person") {
-    const ok = await app.call("wakeup/conditions/set", { person: person.id, conditions: put(person.conditions.config) });
-    if (ok) app.closeSheet();
+    if (await saveDefaultSet(app, person, put(plain(defaultSet(person))))) app.closeSheet();
   }
 }
 
 function back(app: WakeupApp): void {
-  if (app.condDraft?.where === "action" && app.actDraft) {
-    app.condDraft = null;
-    app.sheet = "action";
-  } else app.closeSheet();
+  app.closeSheet();
 }
 
 export function renderConditionForm(app: WakeupApp): TemplateResult {

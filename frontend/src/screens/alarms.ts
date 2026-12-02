@@ -1,14 +1,14 @@
 /** Alarms tab (the next alarm and one card of alarms) and the bedside layout (DESIGN.md v0.3 2). */
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
-import type { AlarmView, PersonV3 } from "../types";
+import type { AlarmView, Person } from "../types";
 import { clock, repeatText, until } from "../format";
 import { icon } from "../icons";
 import { avatar, section, toggle } from "../ui";
 import { isEvent, ringsLine, triggerById, whenLine } from "../words";
 
 /** "Night · in 1 h 53 min · Echo Show". */
-function nextText(app: WakeupApp, person: PersonV3): string {
+function nextText(app: WakeupApp, person: Person): string {
   const next = person.next;
   if (!next) return "No alarm set";
   const parts = [next.name, `${next.estimated ? "about " : ""}${until(next.time, app.now)}`];
@@ -16,7 +16,7 @@ function nextText(app: WakeupApp, person: PersonV3): string {
   return parts.join(" · ");
 }
 
-function nextCard(app: WakeupApp, person: PersonV3): TemplateResult {
+function nextCard(app: WakeupApp, person: Person): TemplateResult {
   const next = person.next;
   return html`<div class="hero">
     <div class="hero-l">Next alarm</div>
@@ -25,8 +25,9 @@ function nextCard(app: WakeupApp, person: PersonV3): TemplateResult {
   </div>`;
 }
 
-/** The time shown in a row: the clock time, the next ring of a trigger alarm, or "On event". */
+/** The time shown in a row: the clock time, the next ring of a trigger alarm, "On event", or "Held". */
 function rowTime(app: WakeupApp, alarm: AlarmView): string {
+  if (alarm.held) return "Held";
   if (alarm.config.when.kind === "clock") return alarm.time;
   if (isEvent(app, alarm)) return "On event";
   if (alarm.next) return clock(alarm.next, app.zone);
@@ -43,15 +44,15 @@ function rowRepeat(app: WakeupApp, alarm: AlarmView): string {
   return w ? `${w.after} to ${w.before}` : repeat;
 }
 
-export function alarmRow(app: WakeupApp, person: PersonV3, alarm: AlarmView, compact = false): TemplateResult {
+export function alarmRow(app: WakeupApp, person: Person, alarm: AlarmView, compact = false): TemplateResult {
   const key = `alarm:${alarm.config.id}`;
   const on = app.val(key, alarm.enabled);
   const name = alarm.config.name || "Alarm";
   const time = rowTime(app, alarm);
-  const event = time === "On event";
+  const event = time === "On event" || !!alarm.held;
   const when = alarm.config.when;
   const missing = when.kind === "trigger" && !triggerById(app, when.trigger);
-  const error = alarm.error ?? (missing ? "Its trigger was deleted: choose another one." : null);
+  const error = alarm.error ?? alarm.held ?? (missing ? "Its trigger was deleted: choose another one." : null);
   return html`<div class="row al ${on ? "" : "off"}">
     <button
       class="rl rowbtn"
@@ -74,7 +75,7 @@ export function alarmRow(app: WakeupApp, person: PersonV3, alarm: AlarmView, com
   </div>`;
 }
 
-export function renderAlarms(app: WakeupApp, person: PersonV3): TemplateResult {
+export function renderAlarms(app: WakeupApp, person: Person): TemplateResult {
   const trash = person.trash.length;
   const masterOn = app.val("alarms_on", person.defaults.alarms_on);
   return html`
@@ -99,7 +100,7 @@ export function renderAlarms(app: WakeupApp, person: PersonV3): TemplateResult {
 }
 
 /** Bedside (600 px or wider, under 560 px high): the clock card left, the chosen tab right. */
-export function renderBedside(app: WakeupApp, person: PersonV3): TemplateResult {
+export function renderBedside(app: WakeupApp, person: Person): TemplateResult {
   const next = person.next;
   return html`<div class="bed">
     <section class="bl" aria-label="Clock">

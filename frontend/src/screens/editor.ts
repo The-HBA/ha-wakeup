@@ -6,7 +6,7 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { Draft, WakeupApp } from "../app";
-import type { AlarmDevice, AllCommands, Device, PersonV3, Repeat, RingMinutes, Weekday } from "../types";
+import type { AlarmActionEntry, AlarmDevice, AllCommands, Device, Person, Repeat, RingMinutes, Weekday } from "../types";
 import {
   clock,
   dayNames,
@@ -24,7 +24,7 @@ import {
 } from "../format";
 import { icon } from "../icons";
 import { section, segments, select, stepper, toggle } from "../ui";
-import { conditionRows } from "./conditions";
+import { conditionRows, resolveConditions } from "./conditions";
 import { actionIcon, actionTime, triggerById, triggers } from "../words";
 import type { PickItem } from "../entity-picker";
 import { whenText } from "../format";
@@ -47,7 +47,7 @@ function wrap(value: number, size: number): number {
 }
 
 /** The draft for an alarm (null id: a new alarm, every field the person's default). */
-export function draftFor(_app: WakeupApp, person: PersonV3, alarmId: string | null): Draft | null {
+export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null): Draft | null {
   const alarm = alarmId ? person.alarms.find((a) => a.config.id === alarmId) : undefined;
   if (alarmId && !alarm) return null;
   if (!alarm) {
@@ -169,7 +169,7 @@ function clockBoxes(app: WakeupApp, draft: Draft): TemplateResult {
 // ----- when: a trigger and its offset -----
 
 /** "Rings at 00:07 tomorrow, Wednesday (Midnight 23:52 + 15 min). Follows your place." */
-function preview(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult | typeof nothing {
+function preview(app: WakeupApp, person: Person, draft: Draft): TemplateResult | typeof nothing {
   const trigger = triggerById(app, draft.trigger);
   if (!trigger) return nothing;
   if (trigger.config.kind === "event") {
@@ -192,7 +192,7 @@ function preview(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult
   </div>`;
 }
 
-function whenTrigger(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult {
+function whenTrigger(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   const list = triggers(app);
   const items: PickItem[] = list.map((t) => ({
     value: t.config.id,
@@ -302,7 +302,7 @@ function repeat(app: WakeupApp, draft: Draft): TemplateResult {
 // ----- rings on: each device with a check and a sound -----
 
 /** The devices that ring when the alarm uses the default: the person's enabled devices. */
-function defaultDevices(app: WakeupApp, person: PersonV3): AlarmDevice[] {
+function defaultDevices(app: WakeupApp, person: Person): AlarmDevice[] {
   return person.devices
     .filter((d) => app.val(`ring_on:${d.key}`, d.on))
     .map((d) => ({ device: d.id, sound: null, volume: null }));
@@ -323,7 +323,7 @@ function soundChoices(app: WakeupApp, d: Device): { value: string; label: string
   ];
 }
 
-function ringsOn(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult {
+function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   if (!person.devices.length) {
     return html`<div class="card pad s">No ring device chosen: this alarm rings ${possessive(person.name)} Companion phones.</div>`;
   }
@@ -383,7 +383,7 @@ function defaultTag(isDefault: boolean): TemplateResult | typeof nothing {
   return isDefault ? html`<span class="tag">Default</span>` : nothing;
 }
 
-function ringAndSnooze(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult {
+function ringAndSnooze(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   const d = person.defaults;
   const defaultRing: RingMinutes = d.ring_duration === "indefinite" ? "indefinite" : (parseInt(d.ring_duration, 10) as RingMinutes);
   const ring = draft.ring_minutes ?? defaultRing;
@@ -434,13 +434,13 @@ function ringAndSnooze(app: WakeupApp, person: PersonV3, draft: Draft): Template
 
 // ----- actions -----
 
-function actions(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult {
+function actions(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   const open = app.ui.alarmAction as string | null;
   const rows = draft.actions
     .map((a) => ({ a, view: person.actions.find((x) => x.config.id === a.action) }))
     .filter((r) => r.view);
-  const setOne = (id: string, offset: number | null): void =>
-    set(app, { actions: draft.actions.map((a) => (a.action === id ? { ...a, offset } : a)) });
+  const setOne = (id: string, changes: Partial<AlarmActionEntry>): void =>
+    set(app, { actions: draft.actions.map((a) => (a.action === id ? { ...a, ...changes } : a)) });
   const usual = person.actions.filter((a) => app.val(`action_on:${a.config.id}`, a.on));
   return html`${section(
       "Actions",
@@ -451,7 +451,8 @@ function actions(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult
     <div class="card">
       ${rows.map(({ a, view }) => {
         const config = view!.config;
-        const offset = a.offset ?? config.offset;
+        const offset = a.offset;
+        const when = a.when ?? (offset > 0 ? "always" : "asleep");
         const expanded = open === a.action;
         return html`<button
             class="row rowbtn arow"
@@ -460,22 +461,23 @@ function actions(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult
           >
             ${icon(actionIcon(config), "acc")}
             <span class="pn grow">${config.name}</span>
-            <span class="s">${actionTime(offset)}${a.offset === null ? "" : " (this alarm)"}</span>
+            <span class="s">${actionTime(offset)}</span>
           </button>
           ${expanded
             ? html`<div class="exp inline wrap">
-                ${stepper(Math.abs(offset), `${config.name}: minutes`, 0, OFFSET_MAX, 5, (v) => setOne(a.action, offset < 0 ? -v : v), "min")}
+                ${stepper(Math.abs(offset), `${config.name}: minutes`, 0, OFFSET_MAX, 5, (v) => setOne(a.action, { offset: offset < 0 ? -v : v }), "min")}
                 ${segments(
                   [
                     { value: "before", label: "Before" },
                     { value: "after", label: "After" },
                   ],
                   offset < 0 ? "before" : "after",
-                  (v) => setOne(a.action, v === "before" ? -Math.abs(offset) : Math.abs(offset)),
+                  (v) => setOne(a.action, { offset: v === "before" ? -Math.abs(offset) : Math.abs(offset) }),
                   "Before or after the alarm",
                 )}
+                <span class="pn">Only when asleep</span>
+                ${toggle(when === "asleep", `${config.name}: only when asleep`, (v) => setOne(a.action, { when: v ? "asleep" : "always" }))}
                 <span class="links">
-                  ${a.offset !== null ? html`<button class="lnk" @click=${() => setOne(a.action, null)}>Use its own time</button>` : nothing}
                   <button
                     class="lnk danger-text"
                     @click=${() => {
@@ -498,7 +500,7 @@ function actions(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult
                     ? html`<button
                         class="lnk inl"
                         data-action="usual-actions"
-                        @click=${() => set(app, { actions: usual.map((u) => ({ action: u.config.id, offset: null })) })}
+                        @click=${() => set(app, { actions: usual.map((u) => ({ action: u.config.id, offset: 0, when: null, conditions: null })) })}
                       >
                         Add the usual actions (${usual.length})
                       </button>`
@@ -531,7 +533,7 @@ function changesOf(app: WakeupApp, draft: Draft): AllCommands["wakeup/alarm/upda
   };
 }
 
-async function save(app: WakeupApp, person: PersonV3, draft: Draft): Promise<void> {
+async function save(app: WakeupApp, person: Person, draft: Draft): Promise<void> {
   if (draft.whenKind === "trigger" && !triggerById(app, draft.trigger)) {
     app.toast("Choose a trigger first");
     return;
@@ -557,7 +559,7 @@ async function save(app: WakeupApp, person: PersonV3, draft: Draft): Promise<voi
   }
 }
 
-async function remove(app: WakeupApp, person: PersonV3, draft: Draft): Promise<void> {
+async function remove(app: WakeupApp, person: Person, draft: Draft): Promise<void> {
   if (!draft.id) return;
   const answer = await app.call("wakeup/alarm/delete", { person: person.id, alarm: draft.id });
   if (!answer) return;
@@ -567,13 +569,15 @@ async function remove(app: WakeupApp, person: PersonV3, draft: Draft): Promise<v
   app.undo(`Deleted ${name}`, () => void app.call("wakeup/alarm/restore", { person: person.id, alarm: id }));
 }
 
-export function renderEditor(app: WakeupApp, person: PersonV3, draft: Draft): TemplateResult {
+export function renderEditor(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   const cancel = (): void => {
     app.draft = null;
     app.setUi("alarmAction", null);
   };
   const saved = draft.id ? person.alarms.find((a) => a.config.id === draft.id) : undefined;
-  const conditions = draft.conditions ?? person.conditions.config;
+  const conditions = resolveConditions(person, draft.conditions);
+  const ref = draft.conditions && "set" in draft.conditions ? draft.conditions.set : null;
+  const library = ref ? person.condition_sets.find((v) => v.config.id === ref) : undefined;
   const actionIds = draft.actions.map((a) => a.action);
   return html`<div
     class="app editor"
@@ -622,11 +626,12 @@ export function renderEditor(app: WakeupApp, person: PersonV3, draft: Draft): Te
       ${section(
         "Asleep when",
         draft.conditions === null
-          ? html`<button class="lnk" data-action="customise" @click=${() => set(app, { conditions: structuredClone(person.conditions.config) })}>Customise</button>`
+          ? html`<button class="lnk" data-action="customise" @click=${() => set(app, { conditions: structuredClone(resolveConditions(person, null)) })}>Customise</button>`
           : html`<button class="lnk" @click=${() => set(app, { conditions: null })}>Use ${possessive(person.name)} default</button>`,
       )}
       <div class="card pad">
         ${draft.conditions === null ? html`<div class="s">${possessive(person.name)} default:</div>` : nothing}
+        ${library ? html`<div class="s">The set "${library.config.name}" (a change here makes it this alarm's own):</div>` : nothing}
         ${conditionRows(app, person, conditions, "alarm", draft.conditions === null ? null : (c) => set(app, { conditions: c }), actionIds)}
         <div class="s">Not asleep at the alarm time: it does not ring.</div>
       </div>

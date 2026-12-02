@@ -279,6 +279,8 @@ class PersonController:
         # The person's default set (the asleep sensor) and each alarm's own set, compiled in async_prepare.
         self.default_set: conditions.CompiledSet = conditions.CompiledSet("and", [])
         self.alarm_sets: dict[str, conditions.CompiledSet] = {}
+        # Why Home Assistant refuses a library set now {set id: error} (the snapshot's ConditionSetView).
+        self.set_errors: dict[str, str] = {}
         self.asleep = True
         self.asleep_assumed = False
         self.ring: RingState | None = None
@@ -320,6 +322,18 @@ class PersonController:
         """Compile the condition sets with Home Assistant's helpers (once per reload: a change to
         the library or an alarm reloads the entry, so every alarm using a set plans again)."""
         self.default_set = await conditions.async_compile(self.hass, self.conditions, where=f"{self.subentry.title}'s default asleep set")
+        for item in self.condition_sets:
+            compiled = (
+                self.default_set
+                if item.get("id") == self.default_set_id
+                else await conditions.async_compile(
+                    self.hass,
+                    {"condition": item.get("condition", "and"), "conditions": item.get("conditions") or []},
+                    where=f"the condition set {item.get('name')}",
+                )
+            )
+            if compiled.error is not None:
+                self.set_errors[str(item.get("id"))] = compiled.error
         for alarm in self.alarms:
             if alarm.get("conditions") is not None:
                 self.alarm_sets[alarm[ALARM_ID]] = await conditions.async_compile(

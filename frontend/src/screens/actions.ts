@@ -4,21 +4,19 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { ActDraft, WakeupApp } from "../app";
-import type { ActionConfig, ActionKind, PersonV3, WithoutId } from "../types";
+import type { ActionConfig, ActionKind, ActionView, Person, WithoutId } from "../types";
 import { entityName } from "../entity-picker";
 import { icon } from "../icons";
-import { section, segments, stepper, toggle } from "../ui";
-import { actionGate, actionIcon, actionTime, kindForEntity } from "../words";
-import { conditionRows } from "./conditions";
+import { section, stepper, toggle } from "../ui";
+import { actionIcon, actionTime, kindForEntity } from "../words";
 import { possessive } from "../format";
 
-const OFFSET_MAX = 720;
 /** Domains an action can change (ARCHITECTURE.md "Actions"): the kinds' own and those with turn_on/turn_off. */
 const ACTION_DOMAINS = new Set(["light", "cover", "climate", "button", "input_button", "script", "scene", "switch", "fan", "input_boolean", "media_player", "humidifier", "siren", "valve", "water_heater", "vacuum"]);
 const ACTIONABLE = (id: string): boolean => ACTION_DOMAINS.has(id.split(".")[0]);
 const FADE = { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 };
 
-export function renderActions(app: WakeupApp, person: PersonV3): TemplateResult {
+export function renderActions(app: WakeupApp, person: Person): TemplateResult {
   const admin = app.admin;
   return html`
     ${section(
@@ -36,7 +34,7 @@ export function renderActions(app: WakeupApp, person: PersonV3): TemplateResult 
             <span class="rl">
               <span class="pn">${a.config.name}</span>
               <span class="s">${a.summary}</span>
-              <span class="s2">${actionTime(a.config.offset).replace(/^at/, "At")} · ${actionGate(a.config)}</span>
+              <span class="s2">${usedBy(a.used_by)}</span>
               ${failed ? html`<span class="s2 warn">Last run: ${failed}</span>` : nothing}
             </span>
           </button>
@@ -49,8 +47,14 @@ export function renderActions(app: WakeupApp, person: PersonV3): TemplateResult 
         ? nothing
         : html`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating or runs a script, before or after an alarm.</div>`}
     </div>
-    <div class="hint">Each alarm picks its own actions and can change an action's time. The switch turns an action off for every alarm.</div>
+    <div class="hint">Each alarm picks its own actions and sets their times. The switch turns an action off for every alarm.</div>
   `;
+}
+
+/** "In Fajr (15 min before), Weekdays (at the alarm)" or "Not in an alarm yet". */
+function usedBy(list: ActionView["used_by"]): string {
+  if (!list.length) return "Not in an alarm yet";
+  return `In ${list.map((u) => `${u.name} (${actionTime(u.offset)})`).join(", ")}`;
 }
 
 // ----- the action sheet -----
@@ -61,7 +65,7 @@ export function openAction(app: WakeupApp, index: number | null): void {
   const view = index === null ? undefined : person?.actions[index];
   const config: WithoutId<ActionConfig> = view
     ? structuredClone(view.config)
-    : { name: "", kind: "on", entities: [], areas: [], offset: -15, when: null, conditions: null };
+    : { name: "", kind: "on", entities: [], areas: [] };
   app.actDraft = { index, config };
   app.sheet = "action";
 }
@@ -161,8 +165,7 @@ async function save(app: WakeupApp, remove = false): Promise<void> {
     return;
   }
   const list: WithoutId<ActionConfig>[] = person.actions.map((a) => a.config);
-  const conditions = c.conditions?.conditions.length ? c.conditions : null;
-  const clean = JSON.parse(JSON.stringify({ ...c, name: c.name.trim(), conditions })) as WithoutId<ActionConfig>;
+  const clean = JSON.parse(JSON.stringify({ ...c, name: c.name.trim() })) as WithoutId<ActionConfig>;
   if (d.index === null) list.push(clean);
   else if (remove) list.splice(d.index, 1);
   else list[d.index] = clean;
@@ -186,7 +189,6 @@ export function renderActionForm(app: WakeupApp): TemplateResult {
   if (!d || !person) return html``;
   const c = d.config;
   const entity = c.entities[0] ?? "";
-  const when = c.when ?? (c.offset > 0 ? "always" : "asleep");
   const used = d.index === null ? 0 : (person.actions[d.index]?.used_by.length ?? 0);
   return html`<div class="ebar sh">
       <button class="lnk" @click=${() => app.closeSheet()}>Cancel</button>
@@ -219,30 +221,7 @@ export function renderActionForm(app: WakeupApp): TemplateResult {
         ? html`<div class="s">Also: ${[...c.entities.slice(1).map((x) => entityName(app.hass, x)), ...c.areas.map((a) => app.hass?.areas?.[a]?.name ?? a)].join(", ")}</div>`
         : nothing}
       ${entity ? html`<span class="lbl">Do</span>${doChips(app, d)}` : nothing}
-      <span class="lbl">Usual time</span>
-      <div class="offrow">
-        ${stepper(Math.abs(c.offset), "Usual time, minutes", 0, OFFSET_MAX, 5, (v) => set(app, { offset: c.offset < 0 ? -v : v }), "min")}
-        ${segments(
-          [
-            { value: "before", label: "Before" },
-            { value: "after", label: "After" },
-          ],
-          c.offset < 0 ? "before" : "after",
-          (v) => set(app, { offset: v === "before" ? -Math.abs(c.offset) : Math.abs(c.offset) }),
-          "Before or after the alarm",
-        )}
-      </div>
-      <div class="s">${actionTime(c.offset).replace(/^at/, "At")}; each alarm can change it.</div>
-      <div class="f row0 tight">
-        <span class="rl"><span class="pn">Only when asleep</span><span class="s">Off: it runs even when the person is up (a coffee maker).</span></span>
-        ${toggle(when === "asleep", "Only when asleep", (v) => set(app, { when: v ? "asleep" : "always" }))}
-      </div>
-      <span class="lbl">Only when … (its own conditions)</span>
-      ${c.conditions
-        ? conditionRows(app, person, c.conditions, "action", (s) => set(app, { conditions: s.conditions.length ? s : null }))
-        : html`<button class="lnk" data-action="action-condition" @click=${() => {
-            set(app, { conditions: { condition: "and", conditions: [] } });
-          }}>${icon("plus")} Only when … (a condition, for example at home)</button>`}
+      <div class="s">Each alarm that picks it sets its time (before or after the alarm) and when it runs.</div>
       ${d.index !== null
         ? html`<div class="exp-btns">
               <button class="btn" data-action="test-action" @click=${() => void test(app)}>Test now</button>
@@ -267,12 +246,12 @@ export function renderPickAction(app: WakeupApp): TemplateResult {
           html`<button
             class="row rowbtn"
             @click=${() => {
-              if (app.draft) app.draft = { ...app.draft, actions: [...app.draft.actions, { action: a.config.id, offset: null }] };
+              if (app.draft) app.draft = { ...app.draft, actions: [...app.draft.actions, { action: a.config.id, offset: 0, when: null, conditions: null }] };
               app.closeSheet();
             }}
           >
             <span class="dk">${icon(actionIcon(a.config))}</span>
-            <span class="rl"><span class="pn">${a.config.name}</span><span class="s">${a.summary} · ${actionTime(a.config.offset)}</span></span>
+            <span class="rl"><span class="pn">${a.config.name}</span><span class="s">${a.summary}</span></span>
             ${icon("plus")}
           </button>`,
       )}

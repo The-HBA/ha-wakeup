@@ -1,7 +1,7 @@
 /** Sounds tab: upload, the folder's files (play, rename, delete, iPhone help), typed names. */
 import { html, nothing, type TemplateResult } from "lit";
 import { errorText, type WakeupApp } from "../app";
-import type { PersonV3, SoundFile, SoundsList } from "../types";
+import type { Person, SoundFile, SoundsList } from "../types";
 import { bytes, length } from "../format";
 import { icon } from "../icons";
 import { section } from "../ui";
@@ -310,7 +310,7 @@ function typedNames(app: WakeupApp, list: SoundsList): TemplateResult {
     </div>`;
 }
 
-export function renderSounds(app: WakeupApp, _person: PersonV3): TemplateResult {
+export function renderSounds(app: WakeupApp, _person: Person): TemplateResult {
   const list = app.sounds;
   if (!list) return html`<div class="empty">Loading sounds…</div>`;
   return html`

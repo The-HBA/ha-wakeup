@@ -61,9 +61,9 @@ export interface Device {
   result: string | null;
 }
 
-/** `wakeup/targets` (admin): phones, players, sirens, scripts, TTS engines; other entities come
+/** `wakeup/targets` (any user): phones, players, sirens, scripts, TTS engines; other entities come
  * from the searchable picker (RULES.md 12). */
-export interface TargetsV3 {
+export interface Targets {
   people: { entity: string; name: string; picture: string | null; added: boolean }[];
   phones: { device_id: string; name: string; os: "ios" | "android" | null }[];
   media_players: { entity: string; name: string; alexa: boolean; announce: boolean; volume: boolean }[];
@@ -104,18 +104,17 @@ export interface SoundFile {
   url: string;
 }
 
-// ----- commands kept from v0.2 with the same fields: type -> fields (answers in comments) -----
+// ----- commands kept from v0.2 with the same fields: type -> fields (answers in comments; who may in RULES.md 18) -----
 
 export interface Commands {
-  "wakeup/alarm/delete": { person: string; alarm: string }; // -> { alarm: id } (for Undo)
-  "wakeup/alarm/restore": { person: string; alarm?: string }; // -> { alarm: id } (alarm left out: newest)
-  "wakeup/person/add": { entity: string }; // admin -> { person: id }
+  "wakeup/alarm/delete": { person: string; alarm: string }; // own person -> { alarm: id } (for Undo)
+  "wakeup/alarm/restore": { person: string; alarm?: string }; // own person -> { alarm: id } (alarm left out: newest)
   "wakeup/person/remove": { person: string }; // admin -> {}
-  "wakeup/devices/set": { person: string; devices: DeviceConfig[] }; // admin -> {}
-  "wakeup/ring/stop": { person: string }; // -> { done }
-  "wakeup/ring/snooze": { person: string }; // -> { done } (false: no snoozes left, #33)
-  "wakeup/ring/test": { person: string; device?: string }; // -> {} (device: a Device.id); not_allowed when a real alarm rings or every device is off
-  "wakeup/targets": Record<string, never>; // admin -> TargetsV3
+  "wakeup/devices/set": { person: string; devices: DeviceConfig[] }; // own person -> {}
+  "wakeup/ring/stop": { person: string }; // who sees the person -> { done }
+  "wakeup/ring/snooze": { person: string }; // who sees the person -> { done } (false: no snoozes left, #33)
+  "wakeup/ring/test": { person: string; device?: string }; // own person -> {} (device: a Device.id); not_allowed when a real alarm rings or every device is off
+  "wakeup/targets": Record<string, never>; // any user -> Targets
   "wakeup/sounds/list": Record<string, never>; // -> SoundsList
   "wakeup/sounds/rename": { name: string; new_name: string }; // admin -> { name }
   /** home: admin. `clear` (scope "me" only, without accent and mode) drops the user's own look. */
@@ -124,9 +123,9 @@ export interface Commands {
     | { scope: "me"; clear: true }; // -> {}
 }
 
-// ===== v0.3 (ARCHITECTURE.md "Data shapes" and "Websocket commands") =====
-// Written first in P3.S2; websocket.py builds them from P3.S5 and tests/test_websocket.py checks
-// the keys. The view uses them from P3.S6 (the v0.2 shapes were removed then).
+// ===== v0.4 (ARCHITECTURE.md "Data shapes", "Websocket commands" and "v0.4 changes") =====
+// websocket.py and snapshot.py build these shapes (P4.S4); tests/test_websocket.py and
+// tests/test_permissions.py check the keys. The v0.3-only shapes were removed in P4.S4.
 // `null` in an AlarmConfig field always means "the person's default" (Q3).
 
 export interface Duration {
@@ -152,11 +151,18 @@ export type EventTriggerConfig =
       for?: Duration;
     };
 
+/** A place made by the user; triggers and the person's place hold its id (RULES.md 16). */
+export interface Place {
+  id: string;
+  /** 1 to 40 characters, unique ignoring case. */
+  name: string;
+}
+
 /** A time read from an entity: its state, or `attribute` (sun.sun next_rising). */
 export interface EntityTimeTrigger {
   id: string;
   label: string;
-  /** Shown as "label - place"; the person's place re-points alarms to the same label there. */
+  /** A place id (shown as "label - place name"); the person's place re-points alarms to the same label there. */
   place: string | null;
   kind: "entity_time";
   entity: string;
@@ -166,6 +172,7 @@ export interface EntityTimeTrigger {
 export interface EventTrigger {
   id: string;
   label: string;
+  /** A place id, or null. */
   place: string | null;
   kind: "event";
   trigger: EventTriggerConfig;
@@ -185,12 +192,26 @@ export interface ConditionSet {
   conditions: ConditionItem[];
 }
 
+/** A reference to a library set: live, a change to the set changes every alarm and entry using it. */
+export interface SetRef {
+  set: string;
+}
+
+/** An alarm's conditions: null is the person's default set; an action entry's: null is none. */
+export type ConditionsForm = ConditionSet | SetRef | null;
+
+/** A named set of the person's condition library. */
+export interface ConditionSetEntry extends ConditionSet {
+  id: string;
+  /** 1 to 40 characters, unique ignoring case. */
+  name: string;
+}
+
 export type ActionKind = "light" | "on" | "off" | "climate" | "cover" | "press" | "script" | "scene";
-/** null: asleep for offsets up to 0, always after the alarm. */
 export type ActionWhen = "asleep" | "always";
 
 export interface LightFade {
-  /** null: the minutes before the alarm (-offset), else 15. */
+  /** null: the minutes before the alarm (the entry's -offset), else 15. */
   minutes: number | null;
   start_pct: number;
   end_pct: number;
@@ -198,7 +219,8 @@ export interface LightFade {
   end_kelvin: number;
 }
 
-/** One action of the person's library (the Actions tab); `wakeup/actions/set` sends the full list. */
+/** One action of the person's library (the Actions tab): only what it does; its time and gate
+ * are in each alarm's entry (`wakeup/actions/set` refuses offset, when and conditions). */
 export interface ActionConfig {
   id: string;
   name: string;
@@ -206,11 +228,6 @@ export interface ActionConfig {
   entities: string[];
   /** Light actions only. */
   areas: string[];
-  /** Minutes before (negative) or after the alarm; an alarm may override it. */
-  offset: number;
-  when: ActionWhen | null;
-  /** The action's own conditions (a zone: no lights in an empty house). */
-  conditions: ConditionSet | null;
   // light
   brightness_pct?: number | null;
   color_temp_kelvin?: number | null;
@@ -245,10 +262,14 @@ export interface SnoozeConfig {
   count: number;
 }
 
-export interface AlarmAction {
+/** An action chosen by an alarm, with its time and gate. */
+export interface AlarmActionEntry {
   action: string;
-  /** null: the action's own offset. */
-  offset: number | null;
+  /** Minutes from the alarm, -720..720; default 0 (null is refused). */
+  offset: number;
+  /** null: asleep for offsets of 0 or less, always after. */
+  when: ActionWhen | null;
+  conditions: ConditionsForm;
 }
 
 export type DefaultField = "ring_minutes" | "snooze" | "conditions" | "devices";
@@ -263,11 +284,11 @@ export interface AlarmConfig {
   days: number[];
   /** Event triggers only: when a firing counts ("HH:MM", crosses midnight when after > before). */
   window: { after: string; before: string } | null;
-  conditions: ConditionSet | null;
+  conditions: ConditionsForm;
   devices: AlarmDevice[] | null;
   ring_minutes: RingMinutes | null;
   snooze: SnoozeConfig | null;
-  actions: AlarmAction[];
+  actions: AlarmActionEntry[];
 }
 
 export interface UsedBy {
@@ -287,11 +308,35 @@ export interface TriggerView {
   value: string | null;
   /** Why there is no time ("entity not found", "unavailable"), or null. */
   error: string | null;
+  /** The alarms that chose it, of the people the user sees. */
   used_by: UsedBy[];
 }
 
+export interface PlaceView {
+  id: string;
+  name: string;
+  /** How many triggers are in this place. */
+  triggers: number;
+  /** Names of the people (of those the user sees) whose place it is. */
+  people: string[];
+  /** Labels placed triggers in other places have and this place lacks (the "+ Add" hints). */
+  missing: string[];
+}
+
+/** An alarm's action entry as it runs. */
+export interface EffectiveAction {
+  action: string;
+  name: string;
+  offset: number;
+  when: ActionWhen;
+  /** The entry's conditions in words ("No extra conditions" when it has none). */
+  conditions_text: string;
+  /** What it does, with this entry's fade minutes. */
+  summary: string;
+}
+
 export interface AlarmEffective {
-  /** The trigger used now (after the place rule), or null for clock alarms. */
+  /** The trigger used now (after the place rule), or null for clock alarms and held alarms. */
   trigger: string | null;
   trigger_name: string | null;
   ring_minutes: RingMinutes;
@@ -299,6 +344,7 @@ export interface AlarmEffective {
   devices_text: string;
   conditions_text: string;
   defaults: DefaultField[];
+  actions: EffectiveAction[];
 }
 
 export interface AlarmView {
@@ -314,11 +360,13 @@ export interface AlarmView {
   trigger: string | null;
   offset: number;
   effective: AlarmEffective;
-  /** When it rings next; null when off, unknown, or on an event trigger. */
+  /** When it rings next; null when off, held, unknown, or on an event trigger. */
   next: string | null;
   estimated: boolean;
   /** The alarm's own asleep result now (null: unknown). */
   asleep: boolean | null;
+  /** Why the alarm is held ("No Fajr trigger in City B": no counterpart in the person's place), or null. */
+  held: string | null;
   error: string | null;
 }
 
@@ -326,21 +374,34 @@ export interface ActionView {
   config: ActionConfig;
   /** The action_on value. */
   on: boolean;
-  /** "Lamp on, fade 1 % to 100 % over 15 min". */
+  /** What it does: "Lamp on, fade 1 % to 100 % over 15 min". */
   summary: string;
-  used_by: UsedBy[];
+  /** The alarms that chose it, with their offsets. */
+  used_by: { alarm: string; name: string; offset: number }[];
   last: { at: string; result: string } | null;
 }
 
-export interface ConditionView {
-  config: ConditionSet;
+export interface ConditionSetUse {
+  alarm: string;
+  name: string;
+  /** Set when an action entry of the alarm uses the set. */
+  action?: string;
+}
+
+export interface ConditionSetView {
+  config: ConditionSetEntry;
   /** Each item in words. */
   text: string;
   error: string | null;
+  /** True for the person's default set (it cannot be deleted). */
+  default: boolean;
+  /** Alarms (an alarm saying null uses the default set) and action entries using it. */
+  used_by: ConditionSetUse[];
 }
 
 /** The person's entity-backed defaults and switches (`wakeup/person/update` changes them). */
-export interface PersonSettingsV3 {
+export interface PersonSettings {
+  /** A place id, or null. */
   place: string | null;
   /** "5".."60" or "indefinite". */
   ring_duration: string;
@@ -352,7 +413,7 @@ export interface PersonSettingsV3 {
   alarms_on: boolean;
 }
 
-export interface RingV3 {
+export interface Ring {
   ring_id: string;
   /** The alarm's name. */
   name: string;
@@ -371,7 +432,7 @@ export interface RingV3 {
   devices: string[];
 }
 
-export interface NextV3 {
+export interface Next {
   time: string;
   name: string;
   kind: "clock" | "trigger";
@@ -381,13 +442,13 @@ export interface NextV3 {
   devices: string[];
 }
 
-export interface TrashedAlarmV3 {
+export interface TrashedAlarm {
   config: AlarmConfig;
   time: string;
   repeat: Repeat;
 }
 
-export interface PersonV3 {
+export interface Person {
   id: string;
   name: string;
   person: string;
@@ -396,20 +457,23 @@ export interface PersonV3 {
   /** The default set's result now (null: unknown); `asleep_assumed` when every item was unknown. */
   asleep: boolean | null;
   asleep_assumed: boolean;
-  ring: RingV3 | null;
-  next: NextV3 | null;
+  ring: Ring | null;
+  next: Next | null;
+  /** A place id, or null. */
   place: string | null;
-  defaults: PersonSettingsV3;
-  conditions: ConditionView;
+  defaults: PersonSettings;
+  condition_sets: ConditionSetView[];
+  /** The id of the default set. */
+  default_set: string;
   alarms: AlarmView[];
-  trash: TrashedAlarmV3[];
+  trash: TrashedAlarm[];
   devices: Device[];
   actions: ActionView[];
   /** The sound switches {sound name: on} (missing: on); `wakeup/person/update` sound_on changes them. */
   sound_on: Record<string, boolean>;
 }
 
-export interface HubV3 {
+export interface Hub {
   sounds: string[];
   typed: string[];
   panel: boolean;
@@ -418,18 +482,32 @@ export interface HubV3 {
   home_zone: string;
   time_zone: string;
   triggers: TriggerView[];
-  /** Distinct trigger places, sorted. */
-  places: string[];
+  places: PlaceView[];
+  /** User ids that see every person (shared screens); sent to admins only, else []. */
+  see_everyone: string[];
 }
 
-export interface SnapshotV3 {
+export type SetupState = "done" | "skipped";
+
+/** The signed-in user (RULES.md 17, 18). */
+export interface Me {
+  /** The person linked to this user, or null. */
+  person: string | null;
+  /** The setup flow: finished, skipped, or null (show it when the user has no person). */
+  setup: SetupState | null;
+  /** An admin or in the hub's see_everyone list: every person is in `people`. */
+  see_everyone: boolean;
+}
+
+export interface Snapshot {
   loaded: boolean;
   version: string;
   admin: boolean;
-  me: string | null;
-  hub: HubV3;
+  me: Me;
+  hub: Hub;
   appearance: { home: Appearance; me: Appearance | null };
-  people: PersonV3[];
+  /** Only the people this user sees: admins and see_everyone users every person, others their own. */
+  people: Person[];
 }
 
 /** `wakeup/conditions/check`: the form's "Right now" line. */
@@ -447,27 +525,34 @@ export interface TriggerPreview {
   error: string | null;
 }
 
+/** `wakeup/entity/states`: the values the state condition offers (never unknown or unavailable, at most 50). */
+export interface EntityStates {
+  states: string[];
+  /** True when the recorder's history was read. */
+  recorded: boolean;
+}
+
 /** An item the view made, before the integration gave it an id (per member of a union). */
 export type WithoutId<T> = T extends unknown ? Omit<T, "id"> & { id?: string } : never;
 
-/** v0.3 commands: type -> fields (answers in comments). Kept from v0.2 with the same fields:
- * alarm/delete, alarm/restore, person/add, person/remove, devices/set, ring/stop, ring/snooze,
- * ring/test, targets, sounds/list, sounds/rename, appearance/set. Removed: groups/set, sensors/set. */
-export interface CommandsV3 {
+/** Commands that are new or changed since v0.2: type -> fields (answers in comments).
+ * "Own person" means the person's own user or an admin (RULES.md 18). Removed: groups/set and
+ * sensors/set (v0.3), conditions/set (v0.4: condition_sets/set). */
+export interface CommandsV4 {
   /** enabled defaults to true and sound to "random"; an empty name (allowed for clock alarms only) becomes "Alarm N". */
   "wakeup/alarm/add": {
     person: string;
     alarm: Partial<Omit<AlarmConfig, "id">> & { name: string; when: AlarmWhen } & Partial<{ enabled: boolean; sound: string }>;
-  }; // -> { alarm: id }
+  }; // own person -> { alarm: id }
   /** null resets a field to the person's default. */
   "wakeup/alarm/update": {
     person: string;
     alarm: string;
     changes: Partial<Omit<AlarmConfig, "id">> & Partial<{ enabled: boolean; sound: string }>;
-  }; // -> {}
+  }; // own person -> {}
   "wakeup/person/update": {
     person: string;
-    changes: Partial<PersonSettingsV3> &
+    changes: Partial<PersonSettings> &
       Partial<{
         ring_on: Record<string, boolean>;
         ring_sound: Record<string, string>;
@@ -475,169 +560,30 @@ export interface CommandsV3 {
         sound_on: Record<string, boolean>;
         action_on: Record<string, boolean>;
       }>;
-  }; // -> {}
-  "wakeup/conditions/set": { person: string; conditions: ConditionSet }; // own person, else admin -> {} (invalid_format with HA's text)
-  "wakeup/conditions/check": { person: string; conditions: ConditionSet; alarm?: string }; // -> ConditionCheck
+  }; // own person -> {} (place: a place id)
+  /** A user who is not an admin adds only the person linked to them (entity may be left out). */
+  "wakeup/person/add": { entity?: string }; // -> { person: id } (not_found: no person linked, an admin has to make one)
+  "wakeup/condition_sets/set": { person: string; sets: WithoutId<ConditionSetEntry>[]; default_set: string }; // own person -> { copied: names } (invalid_format with HA's text)
+  /** The set to check: conditions, else the library set `set`, else what `alarm` (or its entry for `action`) uses now. */
+  "wakeup/conditions/check": { person: string; set?: string; conditions?: ConditionSet; alarm?: string; action?: string }; // who sees the person -> ConditionCheck
+  "wakeup/places/set": { places: WithoutId<Place>[] }; // admin -> {} (not_allowed lists the triggers of a deleted place)
+  "wakeup/places/add": { name: string }; // any user -> { place: id } (not_allowed when the name exists)
   /** A new trigger or action may leave out its id: the integration gives one. */
-  "wakeup/triggers/set": { triggers: WithoutId<TriggerConfig>[] }; // admin -> {} (invalid_format names the trigger; not_allowed lists alarms still using a deleted one, or ringing before a new event trigger)
-  "wakeup/trigger/preview": { trigger: WithoutId<TriggerConfig> }; // admin -> TriggerPreview
-  "wakeup/actions/set": { person: string; actions: WithoutId<ActionConfig>[] }; // admin -> {} (a removed action leaves the alarms that chose it)
-  "wakeup/action/test": { person: string; action: string }; // admin -> { result }
+  "wakeup/triggers/add": { trigger: WithoutId<TriggerConfig> }; // any user -> { trigger: id } (not_allowed when the label is in that place)
+  "wakeup/triggers/set": { triggers: WithoutId<TriggerConfig>[] }; // admin -> {} (place ids only; invalid_format names the trigger; not_allowed lists alarms still using a deleted one, or ringing before a new event trigger)
+  "wakeup/trigger/preview": { trigger: WithoutId<TriggerConfig> }; // any user -> TriggerPreview
+  "wakeup/actions/set": { person: string; actions: WithoutId<ActionConfig>[] }; // own person -> {} (a removed action leaves the alarms that chose it)
+  "wakeup/action/test": { person: string; action: string }; // own person -> { result }
   "wakeup/sounds/iphone_copy": { name: string }; // admin -> { name } (not_allowed, not_found, unavailable without ffmpeg, unknown_error with ffmpeg's text)
   "wakeup/hub/update": {
-    changes: Partial<{ typed: string[]; panel: boolean; tts_engine: string | null; home_zone: string }>;
+    changes: Partial<{ typed: string[]; panel: boolean; tts_engine: string | null; home_zone: string; see_everyone: string[] }>;
   }; // admin -> {}
+  "wakeup/setup/set": { state: SetupState | null }; // any user -> {} (null: run the setup again)
+  "wakeup/entity/states": { entity_id: string }; // any user -> EntityStates (not_found)
 }
 
 /** Every command the view sends. */
-export type AllCommands = Omit<Commands, keyof CommandsV3> & CommandsV3;
-
-// ===== v0.4 shapes (ARCHITECTURE.md "Data shapes"; P4.S2), beside the v0.3 ones until the view moves (P4.S5, P4.S6) =====
-
-/** A place made by the user; triggers and the person's place hold its id (RULES.md 16). */
-export interface Place {
-  id: string;
-  /** 1 to 40 characters, unique ignoring case. */
-  name: string;
-}
-
-/** A v0.4 trigger: as v0.3, but `place` is a place id (or null). */
-export type TriggerConfigV4 = TriggerConfig;
-
-/** A reference to a library set: live, a change to the set changes every alarm and entry using it. */
-export interface SetRef {
-  set: string;
-}
-
-/** An alarm's conditions: null is the person's default set; an action entry's: null is none. */
-export type ConditionsForm = ConditionSet | SetRef | null;
-
-/** A named set of the person's condition library. */
-export interface ConditionSetEntry extends ConditionSet {
-  id: string;
-  name: string;
-}
-
-/** A v0.4 library action: only what it does; its time and gate are in each alarm's entry. */
-export type ActionConfigV4 = Omit<ActionConfig, "offset" | "when" | "conditions">;
-
-/** An action chosen by an alarm, with its time and gate. */
-export interface AlarmActionEntry {
-  action: string;
-  /** Minutes from the alarm, -720..720; default 0. */
-  offset: number;
-  /** null: asleep for offsets of 0 or less, always after. */
-  when: ActionWhen | null;
-  conditions: ConditionsForm;
-}
-
-export interface AlarmConfigV4 extends Omit<AlarmConfig, "conditions" | "actions"> {
-  conditions: ConditionsForm;
-  actions: AlarmActionEntry[];
-}
-
-export interface PlaceView {
-  id: string;
-  name: string;
-  /** How many triggers are in this place. */
-  triggers: number;
-  /** Names of the people whose place it is. */
-  people: string[];
-  /** Labels placed triggers in other places have and this place lacks. */
-  missing: string[];
-}
-
-export interface TriggerViewV4 extends Omit<TriggerView, "config"> {
-  config: TriggerConfigV4;
-}
-
-export interface UsedByV4 {
-  alarm: string;
-  name: string;
-  /** Set when an action entry uses the condition set. */
-  action?: string;
-}
-
-export interface ConditionSetView {
-  config: ConditionSetEntry;
-  /** Each item in words. */
-  text: string;
-  error: string | null;
-  /** True for the person's default set (it cannot be deleted). */
-  default: boolean;
-  used_by: UsedByV4[];
-}
-
-export interface EffectiveActionV4 {
-  action: string;
-  name: string;
-  offset: number;
-  when: ActionWhen;
-  conditions_text: string;
-  summary: string;
-}
-
-export interface AlarmEffectiveV4 extends AlarmEffective {
-  actions: EffectiveActionV4[];
-}
-
-export interface AlarmViewV4 extends Omit<AlarmView, "config" | "effective"> {
-  config: AlarmConfigV4;
-  effective: AlarmEffectiveV4;
-  /** Why the alarm is held (no counterpart in the person's place), or null. */
-  held: string | null;
-}
-
-export interface ActionViewV4 extends Omit<ActionView, "config" | "used_by"> {
-  config: ActionConfigV4;
-  used_by: { alarm: string; name: string; offset: number }[];
-}
-
-export interface PersonV4 extends Omit<PersonV3, "conditions" | "alarms" | "actions" | "trash"> {
-  condition_sets: ConditionSetView[];
-  default_set: string;
-  alarms: AlarmViewV4[];
-  actions: ActionViewV4[];
-  trash: (Omit<TrashedAlarmV3, "config"> & { config: AlarmConfigV4 })[];
-}
-
-export interface HubV4 extends Omit<HubV3, "triggers" | "places"> {
-  triggers: TriggerViewV4[];
-  places: PlaceView[];
-  /** User ids that see every person (shared screens); admins only. */
-  see_everyone: string[];
-}
-
-export type SetupState = "done" | "skipped";
-
-/** `wakeup/entity/states`: the values the state condition offers. */
-export interface EntityStates {
-  states: string[];
-  /** True when the recorder's history was read. */
-  recorded: boolean;
-}
-
-/** v0.4 commands that are new or changed (ARCHITECTURE.md "Websocket commands"); P4.S4 builds them. */
-export interface CommandsV4 {
-  "wakeup/places/set": { places: WithoutId<Place>[] }; // admin -> {} (not_allowed lists the triggers of a deleted place)
-  "wakeup/places/add": { name: string }; // any user -> { place: id }
-  "wakeup/triggers/add": { trigger: WithoutId<TriggerConfigV4> }; // any user -> { trigger: id }
-  "wakeup/triggers/set": { triggers: WithoutId<TriggerConfigV4>[] }; // admin -> {} (unknown place ids refused)
-  "wakeup/condition_sets/set": { person: string; sets: WithoutId<ConditionSetEntry>[]; default_set: string }; // -> { copied: names }
-  "wakeup/conditions/check": { person: string; set?: string; conditions?: ConditionSet; alarm?: string; action?: string }; // -> ConditionCheck
-  "wakeup/actions/set": { person: string; actions: WithoutId<ActionConfigV4>[] }; // -> {}
-  "wakeup/alarm/add": {
-    person: string;
-    alarm: Partial<Omit<AlarmConfigV4, "id">> & { name: string; when: AlarmWhen } & Partial<{ enabled: boolean; sound: string }>;
-  }; // -> { alarm: id }
-  "wakeup/alarm/update": {
-    person: string;
-    alarm: string;
-    changes: Partial<Omit<AlarmConfigV4, "id">> & Partial<{ enabled: boolean; sound: string }>;
-  }; // -> {}
-  "wakeup/setup/set": { state: SetupState | null }; // -> {}
-  "wakeup/entity/states": { entity_id: string }; // -> EntityStates
-}
+export type AllCommands = Omit<Commands, keyof CommandsV4> & CommandsV4;
 
 /** Card config (`type: custom:wakeup-card`). */
 export interface CardConfig {
