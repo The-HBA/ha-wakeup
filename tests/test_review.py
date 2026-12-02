@@ -14,12 +14,10 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.wakeup.const import DOMAIN, SUBENTRY_PERSON
 
 from .conftest import FOCUS, PERSON, SOUNDS, entity_id, person_data, setup_entry
-from .test_alarms import add_alarm, local, move, press
+from .test_alarms import add_alarm, choose_actions, local, move, press
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
-# Wake groups became actions in P3.S3; P3.S4 ports these tests to light actions and ramps.
-S4_ACTIONS = pytest.mark.skip(reason="P3.S4 ports this to actions: wake groups became actions in P3.S3")
 
 GROUP = {"id": "g1", "name": "Bedroom", "lights": ["light.bedside"], "only_when": ["switch.bedroom_ac"]}
 
@@ -186,12 +184,11 @@ async def test_indefinite_ring_snoozes_and_keeps_ringing(hass, make_entry, scrip
     assert hass.states.get(entity_id(hass, entry, "ringing")).state == "on"
 
 
-@S4_ACTIONS
 async def test_lights_run_when_planned_inside_the_lead_window(hass, make_entry, script_calls, freezer) -> None:
     freezer.move_to(local(2026, 11, 26, 6, 28))
     entry = make_entry(wake_groups=[GROUP])
     await setup_entry(hass, entry)
-    await add_alarm(hass, entry, "06:30:00")  # lights at 06:25 have passed
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))  # lights at 06:25 have passed
     assert len(light_calls(script_calls)) == 1
     await hass.config_entries.async_reload(entry.entry_id)  # planned again: not twice
     await hass.async_block_till_done()
@@ -201,30 +198,28 @@ async def test_lights_run_when_planned_inside_the_lead_window(hass, make_entry, 
     assert len(ring_calls(script_calls)) == 1
 
 
-@S4_ACTIONS
 async def test_lights_once_per_alarm_after_a_change(hass, make_entry, script_calls, freezer) -> None:
     freezer.move_to(local(2026, 11, 26, 6, 0))
     entry = make_entry(wake_groups=[GROUP])
     await setup_entry(hass, entry)
-    await add_alarm(hass, entry, "06:30:00")
+    alarm_id = await add_alarm(hass, entry, "06:30:00")
+    await choose_actions(hass, entry, alarm_id)
     await move(hass, freezer, local(2026, 11, 26, 6, 25))
     assert len(light_calls(script_calls)) == 1
-    await hass.services.async_call(
-        "number", "set_value", {"entity_id": entity_id(hass, entry, "lights_lead"), "value": 10}, blocking=True
+    await choose_actions(hass, entry, alarm_id, offset=-10)  # the lights' time moved for this alarm
+    assert len(light_calls(script_calls)) == 1
+    await hass.services.async_call(  # the alarm moved: an occurrence that started keeps what it did
+        "time", "set_value", {"entity_id": entity_id(hass, entry, f"alarm_{alarm_id}_time"), "time": "06:33:00"}, blocking=True
     )
-    await hass.async_block_till_done()
+    await move(hass, freezer, local(2026, 11, 26, 6, 28))
     assert len(light_calls(script_calls)) == 1
 
 
-@S4_ACTIONS
 async def test_lights_lead_zero_runs_with_the_alarm(hass, make_entry, script_calls, freezer) -> None:
     freezer.move_to(local(2026, 11, 26, 6, 0))
     entry = make_entry(wake_groups=[GROUP])
     await setup_entry(hass, entry)
-    await hass.services.async_call(
-        "number", "set_value", {"entity_id": entity_id(hass, entry, "lights_lead"), "value": 0}, blocking=True
-    )
-    await add_alarm(hass, entry, "06:30:00")
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"), offset=0)
     await move(hass, freezer, local(2026, 11, 26, 6, 29))
     assert light_calls(script_calls) == []
     await move(hass, freezer, local(2026, 11, 26, 6, 30))
@@ -330,12 +325,11 @@ async def test_once_alarm_missed_long_ago_switches_off(hass, make_entry, script_
     assert hass.states.get(entity_id(hass, entry, "next_alarm")).state == "unknown"
 
 
-@S4_ACTIONS
 async def test_lights_in_the_window_wait_for_start(hass, make_entry, script_calls, freezer) -> None:
     freezer.move_to(local(2026, 11, 26, 6, 0))
     entry = make_entry(wake_groups=[GROUP])
     await setup_entry(hass, entry)
-    await add_alarm(hass, entry, "06:30:00")
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))
     hass.states.async_remove(PERSON)  # as at boot, before the person entity exists
     await restart(hass, entry, freezer, local(2026, 11, 26, 6, 27))
     assert light_calls(script_calls) == []

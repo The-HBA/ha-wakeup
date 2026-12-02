@@ -1,8 +1,10 @@
-"""The sunrise fade of a wake group (#26).
+"""Ramps: the light fade (#26) and the cover ramp of an action (ARCHITECTURE.md "Actions").
 
-Pure maths first (progress, values per step, clamping, the manual-change test), then
-``FadeRun``: one step every 30 seconds with ``async_call_later``, each ``light.turn_on`` with a
-transition that reaches the clock's value at the next step, under a Context of Wake-up's own.
+Pure maths first (progress, values per step, clamping, the manual-change tests), then the
+shared 30-second stepper ``_Stepper`` (``async_call_later``, Wake-up's own Context, the
+manual-change exit, stop) with ``FadeRun`` (each ``light.turn_on`` with a transition that
+reaches the clock's value at the next step) and ``CoverRamp`` (``cover.set_cover_position``
+from each cover's start to the target, by the clock).
 """
 
 from __future__ import annotations
@@ -74,11 +76,21 @@ class FadeSpec:
             except (TypeError, ValueError):
                 return float(FADE_DEFAULTS[key])
 
+        return cls.from_values(value(GRP_FADE_START_PCT), value(GRP_FADE_END_PCT), value(GRP_FADE_START_KELVIN), value(GRP_FADE_END_KELVIN))
+
+    @classmethod
+    def from_fade(cls, fade: Mapping[str, Any]) -> FadeSpec:
+        """A light action's ``fade`` {start_pct, end_pct, start_kelvin, end_kelvin}; empty: the defaults."""
+        return cls.from_group({f"fade_{key}": value for key, value in fade.items() if key != "minutes"})
+
+    @classmethod
+    def from_values(cls, start_pct: float, end_pct: float, start_kelvin: float, end_kelvin: float) -> FadeSpec:
+        """Clamped to 1..100 % and 1000..20000 K."""
         return cls(
-            start_pct=min(max(value(GRP_FADE_START_PCT), 1.0), 100.0),
-            end_pct=min(max(value(GRP_FADE_END_PCT), 1.0), 100.0),
-            start_kelvin=int(min(max(value(GRP_FADE_START_KELVIN), KELVIN_MIN), KELVIN_MAX)),
-            end_kelvin=int(min(max(value(GRP_FADE_END_KELVIN), KELVIN_MIN), KELVIN_MAX)),
+            start_pct=min(max(start_pct, 1.0), 100.0),
+            end_pct=min(max(end_pct, 1.0), 100.0),
+            start_kelvin=int(min(max(start_kelvin, KELVIN_MIN), KELVIN_MAX)),
+            end_kelvin=int(min(max(end_kelvin, KELVIN_MIN), KELVIN_MAX)),
         )
 
 
@@ -225,16 +237,179 @@ def looks_manual(state: str, attributes: Mapping[str, Any], band: Band | None) -
     return False
 
 
-# ----- the run ------------------------------------------------------------------------------
+# ----- covers -----------------------------------------------------------------------------------
+
+COVER_MARGIN = 5  # percent: a cover reporting outside its step's band was moved by hand
 
 
-class FadeRun:
-    """One wake group's fade: steps, the manual-change exit, stop.
+def cover_position(start: float, end: float, p: float) -> int:
+    """A cover's position at progress p, 0..100."""
+    return min(max(round(lerp(start, end, p)), 0), 100)
 
-    ``on_leave(light)`` is called when a light leaves the fade (so the owner can store it);
-    ``on_done()`` when the fade reached its end or no light is left. ``stop()`` ends it quietly
-    (ring stopped, unload); the lights stay as they are.
+
+def cover_band(before: Any, sent: int) -> tuple[int, int] | None:
+    """What a cover may report while a step is in flight (None: its position before is unknown)."""
+    if not isinstance(before, (int, float)):
+        return None
+    return (round(min(before, sent)), round(max(before, sent)))
+
+
+def cover_moved_by_hand(position: Any, band: tuple[int, int] | None) -> bool:
+    """A cover's own report outside the step's band, widened by COVER_MARGIN."""
+    if band is None or not isinstance(position, (int, float)):
+        return False
+    low, high = band
+    return not low - COVER_MARGIN <= position <= high + COVER_MARGIN
+
+
+# ----- the runs ---------------------------------------------------------------------------------
+
+
+class _Stepper:
+    """The shared 30-second stepper: one step by the clock, the next 30 s later, the manual-change
+    exit (an entity changed by hand leaves; none left ends the run), stop.
+
+    ``on_leave(entity)`` is called when an entity leaves (so the owner can store it); ``on_done()``
+    when the run reached its end or nothing is left. ``stop()`` ends it quietly (ring ended,
+    unload); the entities stay as they are.
     """
+
+    what = "ramp"
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        *,
+        name: str,
+        entities: list[str],
+        start: datetime,
+        end: datetime,
+        left: list[str] | None = None,
+        on_leave: Callable[[str], None] | None = None,
+        on_done: Callable[[], None] | None = None,
+    ) -> None:
+        """Prepare the run; nothing is sent until async_begin."""
+        self.hass = hass
+        self.entry = entry
+        self.name = name
+        self.start = start
+        self.end = end
+        self.left: list[str] = list(left or [])
+        self.entities: list[str] = [e for e in dict.fromkeys(entities) if e not in self.left]
+        self.context = Context()
+        self.done = False
+        self.steps = 0
+        self._on_leave = on_leave
+        self._on_done = on_done
+        self._timer: CALLBACK_TYPE | None = None
+        self._unsub_state: CALLBACK_TYPE | None = None
+
+    async def async_begin(self) -> None:
+        """Watch the entities for changes by hand, then send the first step."""
+        if not self.entities:
+            self._finish()
+            return
+        self._unsub_state = async_track_state_change_event(self.hass, self.entities, self._state_changed)
+        await self.async_step()
+
+    async def async_step(self) -> None:
+        """Send every entity its value for the next step, then plan the one after."""
+        self._timer = None
+        if self.done:
+            return
+        step = next_step(self.start, self.end, dt_util.now())
+        calls = self._calls(step)
+        self.steps += 1
+        if calls:
+            await asyncio.gather(*calls)
+        if self.done:
+            return
+        if step.last:
+            _LOGGER.debug("%s: the %s reached its end", self.name, self.what)
+            self._finish()
+            return
+        self._timer = async_call_later(self.hass, STEP_SECONDS, HassJob(self._tick, cancel_on_shutdown=True))
+
+    def _calls(self, step: Step) -> list[Any]:
+        raise NotImplementedError
+
+    def _judge(self, entity: str, new: State) -> str | None:
+        """Why a report without Wake-up's context means a change by hand (None: it does not)."""
+        raise NotImplementedError
+
+    @callback
+    def _tick(self, _now: datetime) -> None:
+        self._timer = None
+        if not self.done:
+            self.entry.async_create_task(self.hass, self.async_step(), f"wakeup {self.what} step")
+
+    async def _call(self, entity: str, domain: str, service: str, data: dict[str, Any]) -> None:
+        if self.done or entity not in self.entities:
+            return
+        try:
+            async with asyncio.timeout(CALL_TIMEOUT):
+                await self.hass.services.async_call(domain, service, data, blocking=True, context=self.context)
+        except TimeoutError:
+            _LOGGER.warning("%s: %s gave no answer within %s s during the %s", self.name, entity, CALL_TIMEOUT, self.what)
+        except Exception as err:  # one entity must not stop the others
+            _LOGGER.warning("%s: %s step for %s failed: %s", self.name, self.what, entity, err)
+
+    @callback
+    def _state_changed(self, event: Event[EventStateChangedData]) -> None:
+        entity = event.data["entity_id"]
+        if self.done or entity not in self.entities:
+            return
+        new = event.data["new_state"]
+        if new is None:
+            self._leave(entity, "was removed")
+            return
+        context = new.context
+        if self.context.id in (context.id, context.parent_id):
+            return  # Wake-up's own step
+        if new.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return
+        if why := self._judge(entity, new):
+            self._leave(entity, why)
+
+    @callback
+    def _leave(self, entity: str, why: str) -> None:
+        _LOGGER.info("%s: %s %s, so it leaves the %s", self.name, entity, why, self.what)
+        self.entities.remove(entity)
+        self.left.append(entity)
+        self._forget(entity)
+        if self._on_leave is not None:
+            self._on_leave(entity)
+        if not self.entities:
+            self._finish()
+
+    def _forget(self, entity: str) -> None:
+        """Drop what the run keeps about an entity that left."""
+
+    @callback
+    def _finish(self) -> None:
+        if self.done:
+            return
+        self.stop()
+        if self._on_done is not None:
+            self._on_done()
+
+    @callback
+    def stop(self) -> None:
+        """End the run now; the entities stay as they are."""
+        self.done = True
+        if self._timer is not None:
+            self._timer()
+            self._timer = None
+        if self._unsub_state is not None:
+            self._unsub_state()
+            self._unsub_state = None
+
+
+class FadeRun(_Stepper):
+    """One light fade: the lights from the fade's start values to its end values."""
+
+    what = "sunrise fade"
 
     def __init__(
         self,
@@ -250,40 +425,21 @@ class FadeRun:
         on_leave: Callable[[str], None] | None = None,
         on_done: Callable[[], None] | None = None,
     ) -> None:
-        """Prepare the run; nothing is sent until async_begin."""
-        self.hass = hass
-        self.entry = entry
-        self.name = name
+        """Prepare the fade; nothing is sent until async_begin."""
+        super().__init__(
+            hass, entry, name=name, entities=lights, start=start, end=end, left=left, on_leave=on_leave, on_done=on_done
+        )
         self.spec = spec
-        self.start = start
-        self.end = end
-        self.left: list[str] = list(left or [])
-        self.lights: list[str] = [light for light in dict.fromkeys(lights) if light not in self.left]
-        self.context = Context()
-        self.done = False
-        self.steps = 0
         self._bands: dict[str, Band] = {}
-        self._on_leave = on_leave
-        self._on_done = on_done
-        self._timer: CALLBACK_TYPE | None = None
-        self._unsub_state: CALLBACK_TYPE | None = None
 
-    async def async_begin(self) -> None:
-        """Watch the lights for changes by hand, then send the first step."""
-        if not self.lights:
-            self._finish()
-            return
-        self._unsub_state = async_track_state_change_event(self.hass, self.lights, self._state_changed)
-        await self.async_step()
+    @property
+    def lights(self) -> list[str]:
+        """The lights still in the fade."""
+        return self.entities
 
-    async def async_step(self) -> None:
-        """Send every light its value for the next step, then plan the one after."""
-        self._timer = None
-        if self.done:
-            return
-        step = next_step(self.start, self.end, dt_util.now())
+    def _calls(self, step: Step) -> list[Any]:
         calls = []
-        for light in list(self.lights):
+        for light in list(self.entities):
             state = self.hass.states.get(light)
             if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
                 self._bands.pop(light, None)  # its values when it comes back are not judged
@@ -293,82 +449,68 @@ class FadeRun:
             data["entity_id"] = light
             if step.transition >= 1:
                 data["transition"] = round(step.transition)
-            calls.append(self._call(light, data))
-        self.steps += 1
-        if calls:
-            await asyncio.gather(*calls)
-        if self.done:
-            return
-        if step.last:
-            _LOGGER.debug("%s: sunrise fade reached its end", self.name)
-            self._finish()
-            return
-        self._timer = async_call_later(self.hass, STEP_SECONDS, HassJob(self._tick, cancel_on_shutdown=True))
+            calls.append(self._call(light, "light", "turn_on", data))
+        return calls
 
-    @callback
-    def _tick(self, _now: datetime) -> None:
-        self._timer = None
-        if not self.done:
-            self.entry.async_create_task(self.hass, self.async_step(), "wakeup fade step")
-
-    async def _call(self, light: str, data: dict[str, Any]) -> None:
-        if self.done or light not in self.lights:
-            return
-        try:
-            async with asyncio.timeout(CALL_TIMEOUT):
-                await self.hass.services.async_call("light", "turn_on", data, blocking=True, context=self.context)
-        except TimeoutError:
-            _LOGGER.warning("%s: %s gave no answer within %s s during the fade", self.name, light, CALL_TIMEOUT)
-        except Exception as err:  # one light must not stop the others
-            _LOGGER.warning("%s: fade step for %s failed: %s", self.name, light, err)
-
-    @callback
-    def _state_changed(self, event: Event[EventStateChangedData]) -> None:
-        light = event.data["entity_id"]
-        if self.done or light not in self.lights:
-            return
-        new = event.data["new_state"]
-        if new is None:
-            self._leave(light, "was removed")
-            return
-        context = new.context
-        if self.context.id in (context.id, context.parent_id):
-            return  # Wake-up's own step
-        if new.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-            return
+    def _judge(self, entity: str, new: State) -> str | None:
         if new.state == STATE_OFF:
-            self._leave(light, "was turned off")
-        elif context.user_id or context.parent_id:
-            self._leave(light, "was changed by a user or an automation")
-        elif looks_manual(new.state, new.attributes, self._bands.get(light)):
-            self._leave(light, "was changed on the light")
+            return "was turned off"
+        if new.context.user_id or new.context.parent_id:
+            return "was changed by a user or an automation"
+        if looks_manual(new.state, new.attributes, self._bands.get(entity)):
+            return "was changed on the light"
+        return None
 
-    @callback
-    def _leave(self, light: str, why: str) -> None:
-        _LOGGER.info("%s: %s %s, so it leaves the sunrise fade", self.name, light, why)
-        self.lights.remove(light)
-        self.left.append(light)
-        self._bands.pop(light, None)
-        if self._on_leave is not None:
-            self._on_leave(light)
-        if not self.lights:
-            self._finish()
+    def _forget(self, entity: str) -> None:
+        self._bands.pop(entity, None)
 
-    @callback
-    def _finish(self) -> None:
-        if self.done:
-            return
-        self.stop()
-        if self._on_done is not None:
-            self._on_done()
 
-    @callback
-    def stop(self) -> None:
-        """End the fade now; the lights stay as they are."""
-        self.done = True
-        if self._timer is not None:
-            self._timer()
-            self._timer = None
-        if self._unsub_state is not None:
-            self._unsub_state()
-            self._unsub_state = None
+class CoverRamp(_Stepper):
+    """One cover ramp: each cover from its position at the ramp's start to the target."""
+
+    what = "cover ramp"
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        *,
+        name: str,
+        covers: list[str],
+        origin: Mapping[str, float],
+        target: int,
+        start: datetime,
+        end: datetime,
+        left: list[str] | None = None,
+        on_leave: Callable[[str], None] | None = None,
+        on_done: Callable[[], None] | None = None,
+    ) -> None:
+        """Prepare the ramp; ``origin`` {cover: position at the ramp's start}."""
+        super().__init__(
+            hass, entry, name=name, entities=covers, start=start, end=end, left=left, on_leave=on_leave, on_done=on_done
+        )
+        self.origin = dict(origin)
+        self.target = target
+        self._bands: dict[str, tuple[int, int] | None] = {}
+
+    def _calls(self, step: Step) -> list[Any]:
+        calls = []
+        for cover in list(self.entities):
+            state = self.hass.states.get(cover)
+            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                self._bands.pop(cover, None)
+                continue
+            position = cover_position(self.origin.get(cover, 0), self.target, step.p)
+            self._bands[cover] = cover_band(state.attributes.get("current_position"), position)
+            calls.append(self._call(cover, "cover", "set_cover_position", {"entity_id": cover, "position": position}))
+        return calls
+
+    def _judge(self, entity: str, new: State) -> str | None:
+        if new.context.user_id or new.context.parent_id:
+            return "was moved by a user or an automation"
+        if cover_moved_by_hand(new.attributes.get("current_position"), self._bands.get(entity)):
+            return "was moved by hand"
+        return None
+
+    def _forget(self, entity: str) -> None:
+        self._bands.pop(entity, None)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime
 
 from freezegun.api import FrozenDateTimeFactory
@@ -13,12 +14,10 @@ from pytest_homeassistant_custom_component.common import async_capture_events, a
 
 from custom_components.wakeup.const import DOMAIN
 
-from .conftest import FOCUS, PERSON, add_city, entity_id, setup_entry
+from .conftest import FOCUS, PERSON, entity_id, setup_entry
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
-# Wake groups became actions in P3.S3; P3.S4 ports these tests to light actions and ramps.
-S4_ACTIONS = pytest.mark.skip(reason="P3.S4 ports this to actions: wake groups became actions in P3.S3")
 
 
 def local(y: int, mo: int, d: int, h: int, mi: int, s: int = 0) -> datetime:
@@ -54,6 +53,23 @@ async def add_alarm(hass, entry, at: str = "07:00:00", repeat: str = "every_day"
     )
     await hass.async_block_till_done()
     return alarm_id
+
+
+async def choose_actions(hass, entry, alarm_id: str, offset: int | None = None) -> None:
+    """The alarm chooses every action of the person's library (the editor's "Add the usual
+    actions"); ``offset`` overrides each action's own. Migrated wake groups are such actions."""
+    sub = next(iter(entry.subentries.values()))
+    data = copy.deepcopy(dict(sub.data))
+    for alarm in data["alarms"]:
+        if alarm["id"] == alarm_id:
+            alarm["actions"] = [{"action": a["id"], "offset": offset} for a in data["actions"]]
+    hass.config_entries.async_update_subentry(entry, sub, data=data)
+    await hass.async_block_till_done()
+
+
+def set_action_on(entry, action_id: str, value: bool) -> None:
+    """The action's switch (its entity comes in P3.S5; the store value is what the gate reads)."""
+    next(iter(entry.runtime_data.controllers.values())).async_set_map("action_on", action_id, value)
 
 
 async def test_setup_creates_device_and_entities(hass, make_entry) -> None:
@@ -385,7 +401,6 @@ async def test_missing_ring_script_is_reported(hass, make_entry, script_calls, f
     assert hass.states.get(entity_id(hass, entry, "ringing")).state == "on"  # Stop still works
 
 
-@S4_ACTIONS
 async def test_lights_before_the_alarm(hass, make_entry, script_calls, freezer) -> None:
     freezer.move_to(local(2026, 11, 26, 6, 0))
     group = {
@@ -401,7 +416,9 @@ async def test_lights_before_the_alarm(hass, make_entry, script_calls, freezer) 
     }
     entry = make_entry(wake_groups=[group])
     await setup_entry(hass, entry)
-    await add_alarm(hass, entry, "06:30:00")
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))
+    await move(hass, freezer, local(2026, 11, 26, 6, 24))
+    assert [c for c in script_calls if c.data["entity_id"] == "script.wake_lights"] == []
     await move(hass, freezer, local(2026, 11, 26, 6, 25))
     lights = [c for c in script_calls if c.data["entity_id"] == "script.wake_lights"]
     assert len(lights) == 1
@@ -416,37 +433,34 @@ async def test_lights_before_the_alarm(hass, make_entry, script_calls, freezer) 
     }
 
 
-@S4_ACTIONS
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
+        ("none", 1),
         ("away", 0),
         ("ac_off", 0),
+        ("ac_unavailable", 0),
         ("group_off", 0),
         ("awake", 0),
-        ("other_city", 0),
     ],
 )
 async def test_lights_conditions(hass, make_entry, script_calls, freezer, change, expected) -> None:
+    # v0.2's home-city check is gone (#46: the at-home condition covers a person away).
     freezer.move_to(local(2026, 11, 26, 6, 0))
-    home_city = add_city(hass, "Home Town", local(2026, 11, 26, 5, 0).isoformat(), local(2026, 11, 26, 12, 0).isoformat())
-    other = add_city(hass, "Far Town", local(2026, 11, 26, 5, 0).isoformat(), local(2026, 11, 26, 12, 0).isoformat())
     group = {"id": "g1", "name": "Bedroom", "lights": ["light.bedside"], "only_when": ["switch.bedroom_ac"]}
-    entry = make_entry({"prayer_entry": home_city.entry_id}, wake_groups=[group])
+    entry = make_entry(wake_groups=[group])
     await setup_entry(hass, entry)
-    await add_alarm(hass, entry, "06:30:00")
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))
     if change == "away":
         hass.states.async_set(PERSON, "not_home")
     elif change == "ac_off":
         hass.states.async_set("switch.bedroom_ac", "off")
+    elif change == "ac_unavailable":
+        hass.states.async_set("switch.bedroom_ac", "unavailable")  # strict (#48): not active
     elif change == "group_off":
-        await hass.services.async_call("switch", "turn_off", {"entity_id": entity_id(hass, entry, "wake_g1")}, blocking=True)
+        set_action_on(entry, "g1", False)
     elif change == "awake":
         hass.states.async_set(FOCUS, "off")
-    elif change == "other_city":
-        await hass.services.async_call(
-            "select", "select_option", {"entity_id": entity_id(hass, entry, "city"), "option": other.title}, blocking=True
-        )
     await hass.async_block_till_done()
     await move(hass, freezer, local(2026, 11, 26, 6, 25))
     lights = [c for c in script_calls if c.data["entity_id"] == "script.wake_lights"]

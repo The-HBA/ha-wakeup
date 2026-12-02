@@ -9,16 +9,14 @@ from unittest.mock import patch
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import Context, CoreState, HomeAssistant, ServiceCall, State
-from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import async_mock_service
 
-from custom_components.wakeup import fade
+from custom_components.wakeup import fade, model
 
 from .conftest import PERSON, entity_id, setup_entry
-from .test_alarms import add_alarm, local, move, press
-from .test_config_flow import _reconfigure
+from .test_alarms import add_alarm, choose_actions, local, move, press
 from .test_review import restart, started
 from .test_ringer import make_v2  # noqa: F401  (fixture)
 
@@ -30,8 +28,6 @@ PHONE = [{"id": "d1", "entity": PERSON, "way": "phone"}]
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
-# Wake groups became actions in P3.S3; P3.S4 ports these tests to light actions and ramps.
-S4_ACTIONS = pytest.mark.skip(reason="P3.S4 ports this to actions: wake groups became actions in P3.S3")
 
 
 # ----- the maths ------------------------------------------------------------------------------
@@ -148,20 +144,21 @@ def sent(calls: list[ServiceCall], light: str) -> list[dict[str, Any]]:
 
 
 def fade_records(entry) -> dict[str, Any]:
+    """The stored fades by action ID (stored by run key ``action:<alarm>:<action>``)."""
     controller = next(iter(entry.runtime_data.controllers.values()))
-    return controller.settings["fade"]
+    return {key.rsplit(":", 1)[1]: record for key, record in controller.settings["fade"].items()}
 
 
-async def fading_entry(hass, make_v2, freezer, **group: Any):  # noqa: F811
+async def fading_entry(hass, make_v2, freezer, offset: int | None = None, **group: Any):  # noqa: F811
     freezer.move_to(at(0))
     set_lights(hass)
     entry = make_v2(PHONE, wake_groups=[fade_group(**group)])
     await setup_entry(hass, entry)
-    await add_alarm(hass, entry, "06:30:00")  # lights lead 5: the fade starts at 06:25
+    # The group became the light action g1 with offset -5 (the v0.2 lights lead): the fade starts at 06:25.
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"), offset)
     return entry
 
 
-@S4_ACTIONS
 async def test_fade_steps_every_30_seconds_by_the_clock(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -190,7 +187,6 @@ async def test_fade_steps_every_30_seconds_by_the_clock(hass, make_v2, freezer) 
     assert len(on) == count
 
 
-@S4_ACTIONS
 async def test_a_light_changed_by_hand_leaves_the_fade(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -224,7 +220,6 @@ async def test_a_light_changed_by_hand_leaves_the_fade(hass, make_v2, freezer) -
     assert len(on) == 5
 
 
-@S4_ACTIONS
 async def test_a_light_turned_off_leaves_the_fade(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -240,7 +235,6 @@ async def test_a_light_turned_off_leaves_the_fade(hass, make_v2, freezer) -> Non
     assert [c.data["entity_id"] for c in on[2:]] == ["light.bedside"]
 
 
-@S4_ACTIONS
 @pytest.mark.parametrize("end", ["stop", "duration"])
 async def test_the_fade_stops_with_the_ring(hass, make_v2, freezer, end) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
@@ -267,7 +261,6 @@ async def test_the_fade_stops_with_the_ring(hass, make_v2, freezer, end) -> None
     assert len(on) == count  # the lights stay as they are
 
 
-@S4_ACTIONS
 async def test_a_test_ring_ending_keeps_the_fade(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -281,7 +274,6 @@ async def test_a_test_ring_ending_keeps_the_fade(hass, make_v2, freezer) -> None
     assert len(on) == count + 2
 
 
-@S4_ACTIONS
 async def test_the_fade_goes_on_after_a_restart(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer, fade_minutes=10)  # 06:25 to 06:35
@@ -301,7 +293,6 @@ async def test_the_fade_goes_on_after_a_restart(hass, make_v2, freezer) -> None:
     assert len(on) == before + 2
 
 
-@S4_ACTIONS
 async def test_a_finished_fade_is_not_resumed(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -313,7 +304,6 @@ async def test_a_finished_fade_is_not_resumed(hass, make_v2, freezer) -> None:  
     assert fade_records(entry) == {}
 
 
-@S4_ACTIONS
 async def test_light_areas_are_expanded_at_the_start(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     area = ar.async_get(hass).async_create("Bedroom")
@@ -330,7 +320,6 @@ async def test_light_areas_are_expanded_at_the_start(hass, make_v2, freezer) -> 
     assert {c.data["entity_id"] for c in on} == {"light.bedside", ceiling.entity_id}
 
 
-@S4_ACTIONS
 async def test_no_fade_keeps_the_single_values(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer, fade=False, brightness_pct=60, transition=10)
@@ -343,58 +332,16 @@ async def test_no_fade_keeps_the_single_values(hass, make_v2, freezer) -> None: 
     assert len(on) == 1
 
 
-@S4_ACTIONS
-async def test_reconfigure_sets_the_fade(hass: HomeAssistant, make_v2) -> None:  # noqa: F811
-    old = fade_group(fade=False)
-    for key in ("fade_start_pct", "fade_end_pct", "fade_start_kelvin", "fade_end_kelvin", "fade_minutes"):
-        old.pop(key)  # a migrated v0.1 group
-    entry = make_v2(PHONE, wake_groups=[old])
-    await setup_entry(hass, entry)
-
-    def groups() -> list[dict[str, Any]]:
-        return next(iter(entry.subentries.values())).data["wake_groups"]
-
-    # Editing a v0.1 group without touching the fade keeps "no fade".
-    result = await _reconfigure(hass, entry, "pick_group")
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"choice": "g1"})
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Bedroom lamp"})
-    await hass.async_block_till_done()
-    assert groups()[0]["fade"] is False and groups()[0]["name"] == "Bedroom lamp"
-
-    result = await _reconfigure(hass, entry, "pick_group")
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"choice": "g1"})
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {
-            "name": "Bedroom lamp",
-            "sunrise": {
-                "fade": True,
-                "fade_start_pct": 5,
-                "fade_end_pct": 80,
-                "fade_start_kelvin": 2000,
-                "fade_end_kelvin": 4000,
-                "fade_minutes": 15,
-            },
-        },
+def test_a_light_action_s_fade_values_and_defaults() -> None:
+    # Replaces v0.2's Reconfigure wake-group test: the view edits actions now (RULES.md 9).
+    assert fade.FadeSpec.from_fade({}) == fade.FadeSpec(1, 100, 2200, 5000)
+    assert fade.FadeSpec.from_fade({"minutes": 15, "start_pct": 5, "end_pct": 80, "start_kelvin": 2000, "end_kelvin": 4000}) == fade.FadeSpec(
+        5, 80, 2000, 4000
     )
-    assert result["type"] is FlowResultType.ABORT
-    await hass.async_block_till_done()
-    group = groups()[0]
-    assert {k: group[k] for k in group if k.startswith("fade")} == {
-        "fade": True,
-        "fade_start_pct": 5,
-        "fade_end_pct": 80,
-        "fade_start_kelvin": 2000,
-        "fade_end_kelvin": 4000,
-        "fade_minutes": 15.0,
-    }
-
-    # A new group fades by default, with the defaults of #26 and the lights lead as its time.
-    result = await _reconfigure(hass, entry, "add_group")
-    await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Hall", "lights": ["light.hall"]})
-    await hass.async_block_till_done()
-    new = groups()[1]
-    assert (new["fade"], new["fade_start_pct"], new["fade_end_kelvin"], new["fade_minutes"]) == (True, 1, 5000, None)
+    checked = model.validate_action({"id": "lamp0001", "name": "Lamp", "kind": "light", "entities": ["light.bedside"], "fade": {}})
+    assert checked["fade"] == {"minutes": None, "start_pct": 1, "end_pct": 100, "start_kelvin": 2200, "end_kelvin": 5000}
+    assert model.fade_minutes(checked["fade"], -20) == 20  # the time before the alarm
+    assert model.fade_minutes(checked["fade"], 0) == 15
 
 
 def test_fade_minutes_of_zero_lead() -> None:
@@ -403,13 +350,9 @@ def test_fade_minutes_of_zero_lead() -> None:
     assert fade.next_step(start, start, start) == fade.Step(1, 0, True)
 
 
-@S4_ACTIONS
 async def test_lead_zero_fade_starts_with_the_ring(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
-    entry = await fading_entry(hass, make_v2, freezer, fade_minutes=2)
-    await hass.services.async_call(
-        "number", "set_value", {"entity_id": entity_id(hass, entry, "lights_lead"), "value": 0}, blocking=True
-    )
+    entry = await fading_entry(hass, make_v2, freezer, offset=0, fade_minutes=2)
     await move(hass, freezer, at(25))
     assert on == []
     await move(hass, freezer, at(30))
@@ -418,20 +361,15 @@ async def test_lead_zero_fade_starts_with_the_ring(hass, make_v2, freezer) -> No
     assert sent(on, "light.bedside") == [{"brightness_pct": 26, "color_temp_kelvin": 2900, "transition": 30}]
 
 
-@S4_ACTIONS
 async def test_a_broken_fade_never_stops_the_ring(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
-    entry = await fading_entry(hass, make_v2, freezer)
-    await hass.services.async_call(
-        "number", "set_value", {"entity_id": entity_id(hass, entry, "lights_lead"), "value": 0}, blocking=True
-    )
+    entry = await fading_entry(hass, make_v2, freezer, offset=0)
     with patch.object(fade.FadeRun, "async_begin", side_effect=RuntimeError("boom")):
         await move(hass, freezer, at(30))
     assert hass.states.get(entity_id(hass, entry, "ringing")).state == "on"
     assert on == []
 
 
-@S4_ACTIONS
 async def test_the_fade_goes_on_after_a_reload(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -445,7 +383,6 @@ async def test_the_fade_goes_on_after_a_reload(hass, make_v2, freezer) -> None: 
     assert len(on) == count + 2
 
 
-@S4_ACTIONS
 async def test_a_ring_that_ended_while_stopped_ends_its_fade(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer, fade_minutes=40)  # 06:25 to 07:05
@@ -462,7 +399,6 @@ async def test_a_ring_that_ended_while_stopped_ends_its_fade(hass, make_v2, free
     assert len(on) == before
 
 
-@S4_ACTIONS
 async def test_a_hanging_light_never_delays_a_catch_up_ring(hass, make_v2, freezer) -> None:  # noqa: F811
     on: list[ServiceCall] = []
     release = asyncio.Event()

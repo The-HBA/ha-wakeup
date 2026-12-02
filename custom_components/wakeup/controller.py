@@ -1,7 +1,7 @@
 """One person's alarms: per-alarm planning, occurrences, asleep conditions, ringing, stop and snooze.
 
 ARCHITECTURE.md "Triggers and how each gives the next time", "Asleep: conditions per alarm",
-"One occurrence of an alarm" and "Per-alarm ringing". Actions and ramps come in P3.S4.
+"One occurrence of an alarm" and "Per-alarm ringing"; the action runs of an occurrence are planned here and run by ``actions.py``.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util import dt as dt_util, slugify
 
-from . import conditions, engine, model, ringer, targets as target_lookup, ways
+from . import actions, conditions, engine, model, ringer, targets as target_lookup, ways
 from .const import (
     A_ENABLED,
     A_OFFSET,
@@ -99,6 +99,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 SOUNDS_REFRESH_TIMEOUT = 3  # seconds the ring waits for a fresh look at the sounds folder
+# An occurrence that started before its fire follows a T moved by less than this (a correction);
+# a bigger move (another day) starts a new occurrence, as the rollover rule's 12 hours.
+MOVE_HOURS = 12
 
 
 @dataclass
@@ -294,6 +297,9 @@ class PersonController:
         self._in_flight: set[tuple[str, str]] = set()
         self._listeners: set[Callable[[], None]] = set()
         self._stopped = False
+        # The action runs of each alarm's occurrence (actions.py) and the planned ones by run key.
+        self.action_runner = actions.ActionRunner(self)
+        self.action_runs: dict[str, actions.Run] = {}
 
     async def async_prepare(self) -> None:
         """Compile the condition sets with Home Assistant's helpers (once per reload)."""
@@ -303,6 +309,7 @@ class PersonController:
                 self.alarm_sets[alarm[ALARM_ID]] = await conditions.async_compile(
                     self.hass, alarm["conditions"], where=f"the asleep conditions of {alarm.get(ALARM_NAME) or alarm[ALARM_ID]}"
                 )
+        await self.action_runner.async_prepare()
 
     # ----- identity -------------------------------------------------------
 
@@ -367,6 +374,7 @@ class PersonController:
         self._stopped = True
         self._cancel_timers()
         self._unwatch_ring()
+        self.action_runner.async_stop()
         if self.ring_loop:
             self.ring_loop.async_cancel()
             self.ring_loop = None
@@ -458,8 +466,11 @@ class PersonController:
 
     @callback
     def async_set_alarm(self, alarm_id: str, key: str, value: Any) -> None:
-        """Change an alarm's dashboard value."""
+        """Change an alarm's dashboard value. Switching an alarm off cancels its action runs, also
+        the after-alarm runs of a once alarm that switched itself off."""
         self.hub.store.alarm(self.subentry_id, alarm_id)[key] = value
+        if key == A_ENABLED and not value and isinstance(occurrence := self.occurrence(alarm_id), dict):
+            occurrence.pop("once_off", None)
         self._changed()
 
     @callback
@@ -515,6 +526,50 @@ class PersonController:
     def _alarm_active(self, alarm_id: str) -> bool:
         return bool(self.setting(S_ALARMS_ON) is not False and self.alarm(alarm_id) and self.alarm_setting(alarm_id, A_ENABLED))
 
+    def runs_allowed(self, alarm_id: str, occurrence: dict[str, Any] | None) -> bool:
+        """The alarm's actions may run: it is switched on, or it is a once alarm that switched
+        itself off at this occurrence's fire (its after-alarm actions still run)."""
+        if self._alarm_active(alarm_id):
+            return True
+        return bool(
+            self.setting(S_ALARMS_ON) is not False
+            and self.alarm(alarm_id) is not None
+            and isinstance(occurrence, dict)
+            and occurrence.get("fired")
+            and occurrence.get("once_off")
+        )
+
+    def is_event_alarm(self, alarm: dict[str, Any]) -> bool:
+        """True when the alarm uses an event trigger (its runs before T run at T)."""
+        trigger = self.alarm_trigger(alarm)
+        return trigger is not None and trigger["kind"] == model.KIND_EVENT
+
+    def alarm_runs(self, alarm: dict[str, Any], fire: datetime) -> list[actions.Run]:
+        """The action runs of the alarm's occurrence at ``fire``."""
+        chosen = self.effective(alarm)["actions"]
+        return actions.runs_for(chosen, alarm[ALARM_ID], fire, event=self.is_event_alarm(alarm)) if chosen else []
+
+    # ----- occurrences ------------------------------------------------------
+
+    def occurrence(self, alarm_id: str) -> dict[str, Any] | None:
+        """The alarm's stored occurrence (the current or the last one)."""
+        found = (self.settings.get(S_OCCURRENCE) or {}).get(alarm_id)
+        return found if isinstance(found, dict) else None
+
+    @callback
+    def occurrence_for(self, alarm_id: str, fire: datetime) -> dict[str, Any]:
+        """The alarm's occurrence at ``fire``; a new one makes the first check now."""
+        occurrences = self.settings.setdefault(S_OCCURRENCE, {})
+        found = occurrences.get(alarm_id)
+        if isinstance(found, dict) and found.get("fire") == fire.isoformat():
+            found.setdefault("done", [])
+            found.setdefault("frozen", {})
+            return found
+        created: dict[str, Any] = {"fire": fire.isoformat(), "first_check": dt_util.now().isoformat(), "gate": None, "frozen": {}, "done": []}
+        occurrences[alarm_id] = created
+        created["gate"] = self.alarm_asleep(alarm_id)[0]  # the first check (nothing frozen yet)
+        return created
+
     def trigger_entities(self) -> set[str]:
         """Entities of the entity-time triggers that enabled alarms use (TriggerManager listens)."""
         if self._stopped:
@@ -542,8 +597,20 @@ class PersonController:
     # ----- asleep -----------------------------------------------------------
 
     def _frozen(self, alarm_id: str | None) -> dict[str, bool] | None:
-        occurrence = (self.settings.get(S_OCCURRENCE) or {}).get(alarm_id or "")
-        return occurrence.get("frozen") if isinstance(occurrence, dict) else None
+        """The frozen items of the alarm's occurrence while it lasts: before its fire, during its
+        ring, and while after-alarm actions of it are still planned."""
+        occurrence = self.occurrence(alarm_id or "")
+        if occurrence is None:
+            return None
+        if occurrence.get("fired"):
+            ring = self.ring
+            ringing = ring is not None and ring.kind != KIND_TEST and ring.alarm == alarm_id
+            pending = any(
+                run.alarm_id == alarm_id and run.fire.isoformat() == occurrence.get("fire") for run in self.action_runs.values()
+            )
+            if not (ringing or pending):
+                return None
+        return occurrence.get("frozen")
 
     def alarm_asleep(self, alarm_id: str | None) -> tuple[bool, bool]:
         """(asleep, assumed) by the alarm's set now, with the occurrence's frozen items."""
@@ -701,13 +768,94 @@ class PersonController:
         self.planned = planned
         for item in planned.values():
             self._timers.append(async_track_point_in_time(self.hass, self._make_fire(item), item.fire))
+        try:  # actions must never cost an alarm (RULES.md 8)
+            runs, run_now = self._plan_runs(planned, now)
+            self.action_runner.prune()
+        except Exception:
+            _LOGGER.exception("%s: the action runs could not be planned", self.name)
+            runs, run_now = {}, []
+        self.action_runs = runs
+        for run in runs.values():
+            self._timers.append(async_track_point_in_time(self.hass, self._make_run(run), run.at))
+        for run in run_now:
+            # Planned again after its time (a change, a reload, a restart): run once now.
+            self.action_runner.start(run)
         for item in due:
             self.hub.entry.async_create_task(self.hass, self._async_fire(item), "wakeup due alarm")
-        self.settings[S_PLANNED] = {key: item.fire.isoformat() for key, item in planned.items()}
+        self.settings[S_PLANNED] = {
+            **{key: item.fire.isoformat() for key, item in planned.items()},
+            **{key: run.at.isoformat() for key, run in runs.items()},
+        }
         self.settings[S_PLANNED_VALUE] = values
         self.hub.store.async_save()
         self.hub.triggers.async_update()
         self._notify()
+
+    def _plan_runs(self, planned: dict[str, Planned], now: datetime) -> tuple[dict[str, actions.Run], list[actions.Run]]:
+        """The action runs to plan (by run key) and those to run now.
+
+        Before T: the runs of the next planned fire (an event alarm's run at T instead). After T:
+        the runs of the occurrence that fired. A run whose time has passed runs now: before T
+        while T is still ahead, after T within CATCH_UP_MINUTES; only once Home Assistant runs.
+        An occurrence that started before its fire (first check done) follows T when T moves;
+        an alarm switched off or deleted drops its occurrence that has not fired.
+        """
+        runs: dict[str, actions.Run] = {}
+        run_now: list[actions.Run] = []
+        occurrences = self.settings.setdefault(S_OCCURRENCE, {})
+        running = self.hass.is_running
+        catch_up = timedelta(minutes=CATCH_UP_MINUTES)
+        for alarm in self.alarms:
+            alarm_id = alarm[ALARM_ID]
+            occurrence = self.occurrence(alarm_id)
+            item = planned.get(alarm_key(alarm_id))
+            if occurrence is not None and occurrence.get("fired"):
+                fire = dt_util.parse_datetime(str(occurrence.get("fire")))
+                if fire is not None and self.runs_allowed(alarm_id, occurrence):
+                    for run in self.alarm_runs(alarm, fire):
+                        if run.offset <= 0 or run.action_id in occurrence.get("done", []):
+                            continue
+                        if run.at > now:
+                            runs[run.key] = run
+                        elif running and now - run.at <= catch_up:
+                            run_now.append(run)
+            elif occurrence is not None:
+                old = dt_util.parse_datetime(str(occurrence.get("fire")))
+                if not self._alarm_active(alarm_id) or old is None:
+                    occurrences.pop(alarm_id, None)
+                    occurrence = None
+                elif item is not None and old > now and old != item.fire:
+                    if abs(item.fire - old) < timedelta(hours=MOVE_HOURS):
+                        occurrence["fire"] = item.fire.isoformat()  # T moved: done and frozen are kept
+                    else:
+                        occurrences.pop(alarm_id, None)  # moved to another day: a new occurrence
+                        occurrence = None
+                elif old < now - catch_up:
+                    occurrences.pop(alarm_id, None)  # never fired (stale)
+                    occurrence = None
+            if item is None or not self._alarm_active(alarm_id) or self.is_event_alarm(alarm):
+                continue
+            done = occurrence.get("done", []) if occurrence and occurrence.get("fire") == item.fire.isoformat() else []
+            for run in self.alarm_runs(alarm, item.fire):
+                if run.offset >= 0 or run.action_id in done:
+                    continue
+                if run.at > now:
+                    runs[run.key] = run
+                elif running and now < item.fire:
+                    run_now.append(run)
+        return runs, run_now
+
+    def _make_run(self, run: actions.Run) -> Callable[[datetime], None]:
+        @callback
+        def _run(_now: datetime) -> None:
+            if not self._stopped:
+                self.action_runner.start(run)
+
+        return _run
+
+    async def async_resume_actions(self) -> None:
+        """After a reload or restart: the stored ramps go on at the clock's progress."""
+        await self.action_runner.async_resume()
 
     def next_alarm(self, keys: tuple[str, ...] | None = None) -> Planned | None:
         """The earliest planned alarm, optionally among some keys."""
@@ -810,12 +958,34 @@ class PersonController:
         if not (isinstance(occurrence, dict) and occurrence.get("fire") == fire.isoformat()):
             occurrence = {"fire": fire.isoformat(), "first_check": None, "gate": None, "frozen": {}, "done": []}
             occurrences[alarm_id] = occurrence
+        occurrence.setdefault("done", [])
+        occurrence.setdefault("frozen", {})
         asleep, assumed = self.alarm_asleep(alarm_id)
+        now = dt_util.now()
         if occurrence.get("first_check") is None:
-            occurrence["first_check"] = dt_util.now().isoformat()
+            occurrence["first_check"] = now.isoformat()
             occurrence["gate"] = asleep
         occurrence["rang"] = False
+        occurrence["fired"] = True
+        # A once alarm switched itself off at this fire: its after-alarm actions still run.
+        occurrence["once_off"] = self.alarm_setting(alarm_id, A_REPEAT) == "once" and not self.alarm_setting(alarm_id, A_ENABLED)
         self.hub.store.async_save()
+        # Actions at T run first (each in its own task: none can delay or stop the ring), on the
+        # same check; a run before T not made yet (missed while stopped) runs now within
+        # CATCH_UP_MINUTES. What they change is frozen before they run.
+        try:
+            runs = self.alarm_runs(alarm, fire)
+        except Exception:
+            _LOGGER.exception("%s: the actions of %s could not be read", self.name, alarm_id)
+            runs = []
+        for run in runs:
+            if run.at_fire:
+                self.action_runner.start(run, asleep=asleep, occurrence=occurrence)
+            elif run.offset < 0 and run.action_id not in occurrence["done"]:
+                if now - run.at <= timedelta(minutes=CATCH_UP_MINUTES):
+                    self.action_runner.start(run, asleep=asleep, occurrence=occurrence)
+                else:
+                    self.action_runner.skip(run, occurrence, "missed")
         name = self.alarm_name(alarm)
         if not asleep:
             _LOGGER.info("%s: %s alarm not rung, the alarm's conditions say awake", self.name, name)
@@ -1111,6 +1281,8 @@ class PersonController:
             alive = now < ring.started + timedelta(hours=RESTORE_INDEFINITE_HOURS)
         if not alive:
             self.settings[S_RING] = None
+            if ring.kind != KIND_TEST:
+                self.action_runner.stop_for_ring(ring.alarm, now)  # it ended while Home Assistant was stopped
             self.hub.store.async_save()
             return
         if ring.snoozed_until is not None and ring.snoozed_until <= now:
@@ -1220,6 +1392,9 @@ class PersonController:
                 loop.mark_ended()  # nothing rings from now on, before the end task runs
                 minutes = max(round((dt_util.now() - ring.started).total_seconds() / 60), 1)
                 self.hub.entry.async_create_task(self.hass, loop.async_end(reason, minutes), "wakeup ring end")
+            if ring.kind != KIND_TEST:
+                # After the loop's end: nothing here may keep a ring going. A ramp stops where it is.
+                self.action_runner.stop_for_ring(ring.alarm, dt_util.now())
 
     @callback
     def async_stop(self, *, from_event: bool = False) -> bool:

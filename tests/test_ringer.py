@@ -20,12 +20,10 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.wakeup.const import DOMAIN, SUBENTRY_PERSON
 
 from .conftest import FOCUS, PERSON, SOUNDS, entity_id, person_data, setup_entry
-from .test_alarms import add_alarm, local, move, press
+from .test_alarms import add_alarm, choose_actions, local, move, press
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
-# Wake groups became actions in P3.S3; P3.S4 ports these tests to light actions and ramps.
-S4_ACTIONS = pytest.mark.skip(reason="P3.S4 ports this to actions: wake groups became actions in P3.S3")
 
 
 @pytest.fixture
@@ -438,7 +436,6 @@ async def test_person_without_a_phone_is_reported_and_stop_works(hass, make_v2, 
 # ----- wake groups ---------------------------------------------------------------------------
 
 
-@S4_ACTIONS
 async def test_wake_group_lights_way(hass, make_v2, freezer) -> None:
     freezer.move_to(local(2026, 11, 26, 6, 0))
     on = async_mock_service(hass, "light", "turn_on")
@@ -457,7 +454,7 @@ async def test_wake_group_lights_way(hass, make_v2, freezer) -> None:
     }
     entry = make_v2([{"id": "d1", "entity": PERSON, "way": "phone"}], wake_groups=[group])
     await setup_entry(hass, entry)
-    await add_alarm(hass, entry, "06:30:00")
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))  # the light and "Bedroom off" actions
     await move(hass, freezer, local(2026, 11, 26, 6, 25))
     assert [c.data for c in off] == [{"entity_id": ["switch.bedroom_ac"]}]
     assert on[0].data == {
