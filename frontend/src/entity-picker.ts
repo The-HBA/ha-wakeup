@@ -87,6 +87,7 @@ export class WkEntityPicker extends LitElement {
     placeholder: {},
     exclude: { attribute: false },
     always: { type: Boolean },
+    plain: { type: Boolean },
     query: { state: true },
     open: { state: true },
   };
@@ -99,6 +100,8 @@ export class WkEntityPicker extends LitElement {
   value = "";
   label = "Entity";
   placeholder = "Search";
+  /** No aside beside the chosen name in the closed field (the editor's Trigger, never clipped at 320 px). */
+  plain = false;
   /** Values left out (already chosen elsewhere). */
   exclude: string[] = [];
   /** Show the rows even before the field gets focus (a short list, as in "Add a device"). */
@@ -300,7 +303,7 @@ export class WkEntityPicker extends LitElement {
         />
         ${showing
           ? html`<span class="count">${found.length} of ${all.length}</span>`
-          : chosen?.aside
+          : chosen?.aside && !this.plain
             ? html`<span class="aside">${chosen.aside}</span>`
             : nothing}
       </div>

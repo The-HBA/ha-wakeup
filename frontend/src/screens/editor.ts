@@ -173,6 +173,7 @@ function whenTrigger(app: WakeupApp, person: Person, draft: Draft): TemplateResu
       <wk-entity-picker
         label="Trigger"
         placeholder="Search triggers"
+        plain
         .items=${triggerItems(app, person)}
         .value=${draft.trigger ?? ""}
         @picked=${(e: CustomEvent<{ value: string }>) => {
@@ -207,7 +208,11 @@ function whenTrigger(app: WakeupApp, person: Person, draft: Draft): TemplateResu
           ${draft.window
             ? html`${timeRow("From", draft.window.after, (v) => set(app, { window: { ...draft.window!, after: v } }))}
                 ${timeRow("Until", draft.window.before, (v) => set(app, { window: { ...draft.window!, before: v } }))}
-                <div class="s">It rings only when the trigger happens in this window.</div>`
+                <div class="s ${draft.window.after === draft.window.before ? "warn" : ""}">
+                  ${draft.window.after === draft.window.before
+                    ? "From and Until must differ."
+                    : "It rings only when the trigger happens in this window."}
+                </div>`
             : html`<div class="s">Off: it rings whenever the trigger happens.</div>`}
         </div>`
       : nothing}`;
@@ -332,6 +337,9 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
                 `Sound on ${d.label}`,
               )
             : html`<span class="s">Plays the sound set on the device.</span>`
+          : nothing}
+        ${pick && sounds && !pick.sound && usualSound(app, d)
+          ? html`<span class="s">Plays ${usualSound(app, d)}, the sound set for ${d.label} in Devices.</span>`
           : nothing}
       </div>`;
     })}
@@ -503,6 +511,10 @@ function changesOf(app: WakeupApp, draft: Draft): AllCommands["wakeup/alarm/upda
 async function save(app: WakeupApp, person: Person, draft: Draft): Promise<void> {
   if (draft.whenKind === "trigger" && !triggerById(app, draft.trigger)) {
     app.toast("Choose a trigger first");
+    return;
+  }
+  if (draft.whenKind === "trigger" && draft.window && draft.window.after === draft.window.before) {
+    app.toast("The time window's From and Until must differ");
     return;
   }
   if (draft.devices && !draft.devices.length) {

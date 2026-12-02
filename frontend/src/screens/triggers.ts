@@ -231,7 +231,8 @@ export function renderPlaceForm(app: WakeupApp): TemplateResult {
 export function openTrigger(app: WakeupApp, index: number | null, preset: { place?: string; label?: string } = {}): void {
   if (index !== null && !app.admin) return;
   const view = index === null ? undefined : triggers(app)[index];
-  const twin = preset.label ? triggers(app).find((t) => t.config.label === preset.label && t.config.place) : undefined;
+  const key = preset.label?.trim().toLowerCase();
+  const twin = key ? triggers(app).find((t) => t.config.label.trim().toLowerCase() === key && t.config.place) : undefined;
   const draft: TrigDraft = {
     index,
     label: preset.label ?? "",

@@ -249,8 +249,8 @@ export async function loadConditionStates(app: WakeupApp, entity: string): Promi
   if (!list) {
     try {
       const answer = await app.hass?.callWS<EntityStates>({ type: "wakeup/entity/states", entity_id: entity });
-      list = answer?.states ?? [];
-      known.set(entity, list);
+      list = answer?.states ?? stateChoices(app, entity);
+      if (answer) known.set(entity, list);
     } catch {
       list = stateChoices(app, entity);
     }
