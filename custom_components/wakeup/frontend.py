@@ -41,7 +41,16 @@ async def async_setup_static(hass: HomeAssistant, version: str) -> None:
 
 
 async def async_add_panel(hass: HomeAssistant, version: str) -> None:
-    """Show the sidebar panel "Wake-up" (entry setup, when the hub option is on)."""
+    """Show the sidebar panel "Wake-up" (entry setup, when the hub option is on).
+
+    A panel kept from before a reload, with the same bundle, stays as it is: removing it and
+    adding it again let an open view's Home Assistant frontend build the panel while it was gone,
+    and the page stayed blank (found in P4.S6's real-HA check).
+    """
+    url = module_url(version)
+    current = hass.data.get(frontend.DATA_PANELS, {}).get(PANEL_URL)
+    if current is not None and (current.config or {}).get("_panel_custom", {}).get("module_url") == url:
+        return
     async_remove_panel(hass)  # a panel left from an earlier setup would refuse the new one
     await panel_custom.async_register_panel(
         hass,
@@ -49,7 +58,7 @@ async def async_add_panel(hass: HomeAssistant, version: str) -> None:
         webcomponent_name=PANEL_COMPONENT,
         sidebar_title=NAME,
         sidebar_icon=PANEL_ICON,
-        module_url=module_url(version),
+        module_url=url,
         embed_iframe=False,
         require_admin=False,
     )
@@ -57,5 +66,5 @@ async def async_add_panel(hass: HomeAssistant, version: str) -> None:
 
 @callback
 def async_remove_panel(hass: HomeAssistant) -> None:
-    """Remove the sidebar panel (entry unload), if it is shown."""
+    """Remove the sidebar panel (the panel option off, the entry disabled or removed), if shown."""
     frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)

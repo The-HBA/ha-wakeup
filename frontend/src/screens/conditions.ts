@@ -49,7 +49,7 @@ export function defaultSet(person: Person): ConditionSetView | undefined {
 }
 
 /** A library set's items only (no id or name). */
-function plain(view: ConditionSetView | undefined): ConditionSet {
+export function plain(view: ConditionSetView | undefined): ConditionSet {
   return view ? { condition: view.config.condition, conditions: view.config.conditions } : { condition: "and", conditions: [] };
 }
 
@@ -57,14 +57,6 @@ function plain(view: ConditionSetView | undefined): ConditionSet {
 export function resolveConditions(person: Person, form: ConditionsForm): ConditionSet {
   if (form && "set" in form) return plain(person.condition_sets.find((s) => s.config.id === form.set) ?? defaultSet(person));
   return form ?? plain(defaultSet(person));
-}
-
-/** Save the person's default set: every library set sent back, the default's items replaced. */
-export async function saveDefaultSet(app: WakeupApp, person: Person, set: ConditionSet): Promise<boolean> {
-  const sets = person.condition_sets.map((v) =>
-    v.config.id === person.default_set ? { ...v.config, condition: set.condition, conditions: set.conditions } : v.config,
-  );
-  return !!(await app.call("wakeup/condition_sets/set", { person: person.id, sets, default_set: person.default_set }));
 }
 
 /** One item in words: "Bed (Alex) is on", "Bedroom AC is not off", "Between 21:00 and 12:00". */
@@ -92,8 +84,15 @@ export function itemText(app: WakeupApp, item: ConditionItem): string {
     }
     case "zone":
       return `${name(firstEntity(item))} is at ${name(str(item.zone))}`;
-    case "time":
-      return `Between ${str(item.after) || "00:00"} and ${str(item.before) || "24:00"}`;
+    case "time": {
+      const time = (t: unknown, fallback: string): string => {
+        const v = str(t);
+        return !v ? fallback : /^\d\d:\d\d/.test(v) ? v.slice(0, 5) : `the time of ${name(v)}`;
+      };
+      const days = Array.isArray(item.weekday) ? item.weekday.map(str) : item.weekday ? [str(item.weekday)] : [];
+      const on = days.length ? ` on ${days.map((d) => d.charAt(0).toUpperCase() + d.slice(1, 3)).join(", ")}` : "";
+      return `Between ${time(item.after, "00:00")} and ${time(item.before, "24:00")}${on}`;
+    }
     default:
       return `A ${item.condition} condition`;
   }
@@ -124,7 +123,7 @@ function frozenBy(app: WakeupApp, person: Person, item: ConditionItem, actionIds
     const action = person.actions.find((a) => a.config.id === id)?.config;
     if (action && entities.every((e) => action.entities.includes(e))) {
       const thing = entityName(app.hass, entities[0]);
-      return `${action.name} changes ${thing}, so ${thing} is checked once, when the alarm starts.`;
+      return `${action.name} changes ${thing}, so ${thing} is checked once, just before ${action.name} runs.`;
     }
   }
   return null;
@@ -132,7 +131,7 @@ function frozenBy(app: WakeupApp, person: Person, item: ConditionItem, actionIds
 
 /**
  * The rows of a set with All or Any, "+ Add a condition" and the reasons for frozen rows.
- * `greyed`: the person's default shown in an alarm that uses it (read only).
+ * `greyed`: a library set shown in an alarm or entry that uses it (read only; "Edit set" changes it).
  */
 export function conditionRows(
   app: WakeupApp,
@@ -141,19 +140,24 @@ export function conditionRows(
   where: CondDraft["where"],
   change: ((set: ConditionSet) => void) | null,
   actionIds: string[] = [],
+  empty = "No conditions: always counts as asleep.",
 ): TemplateResult {
   const greyed = !change;
   const reasons: string[] = [];
   return html`<div class="conds ${greyed ? "greyed" : ""}">
-    ${segments(
-      [
-        { value: "and", label: "All of these", disabled: greyed },
-        { value: "or", label: "Any of these", disabled: greyed },
-      ],
-      set.condition,
-      (v) => change?.({ ...set, condition: v }),
-      "All or any",
-    )}
+    ${greyed
+      ? set.conditions.length > 1
+        ? html`<div class="s">${set.condition === "and" ? "All of these:" : "Any of these:"}</div>`
+        : nothing
+      : segments(
+          [
+            { value: "and", label: "All of these" },
+            { value: "or", label: "Any of these" },
+          ],
+          set.condition,
+          (v) => change?.({ ...set, condition: v }),
+          "All or any",
+        )}
     ${set.conditions.map((item, index) => {
       const frozen = frozenBy(app, person, item, actionIds);
       if (frozen) reasons.push(frozen);
@@ -181,7 +185,7 @@ export function conditionRows(
     })}
     ${set.conditions.length
       ? nothing
-      : html`<div class="s pad-v">No conditions: always counts as asleep.</div>`}
+      : html`<div class="s pad-v">${empty}</div>`}
     ${greyed
       ? nothing
       : html`<button class="lnk" data-action="add-condition" @click=${() => openCondition(app, where, null, null)}>
@@ -229,6 +233,10 @@ export function openCondition(app: WakeupApp, where: CondDraft["where"], item: C
       Object.assign(draft, { kind: "numeric", entity: firstEntity(item), above: str(item.above), below: str(item.below) });
     } else if (item.condition === "zone") {
       Object.assign(draft, { kind: "zone", person: firstEntity(item), zone: str(item.zone) });
+    } else if (item.condition === "time" && (item.weekday !== undefined || ![item.after, item.before].every((t) => t === undefined || /^\d\d:\d\d/.test(str(t))))) {
+      // Weekdays or an entity's time: the sheet's two boxes cannot show them, so saving would drop them.
+      draft.kind = "time";
+      draft.foreign = itemText(app, item);
     } else if (item.condition === "time") {
       Object.assign(draft, { kind: "time", after: str(item.after).slice(0, 5) || "00:00", before: str(item.before).slice(0, 5) || "23:59" });
     } else {
@@ -350,8 +358,8 @@ function stateChoices(app: WakeupApp, entity: string): string[] {
 const NUMERIC: EntityFilter = (_id, attrs, state) =>
   !Number.isNaN(Number(state)) || typeof attrs.unit_of_measurement === "string";
 
-/** Put the item into its set (the editor's draft, the person's set, or the action being written). */
-async function done(app: WakeupApp, remove = false): Promise<void> {
+/** Put the item into its set (the editor's draft, the entry sheet's or the set sheet's); nothing is saved here. */
+function done(app: WakeupApp, remove = false): void {
   const draft = app.condDraft;
   const person = app.person;
   if (!draft || !person) return;
@@ -370,10 +378,16 @@ async function done(app: WakeupApp, remove = false): Promise<void> {
   };
   if (draft.where === "alarm" && app.draft) {
     app.draft = { ...app.draft, conditions: put(resolveConditions(person, app.draft.conditions)) };
-    app.closeSheet();
-  } else if (draft.where === "person") {
-    if (await saveDefaultSet(app, person, put(plain(defaultSet(person))))) app.closeSheet();
+  } else if (draft.where === "entry" && app.entDraft) {
+    const entry = app.entDraft.entry;
+    const own = entry.conditions && !("set" in entry.conditions) ? entry.conditions : { condition: "and" as const, conditions: [] };
+    app.entDraft = { ...app.entDraft, entry: { ...entry, conditions: put(own) } };
+  } else if (draft.where === "set" && app.setDraft) {
+    const next = put(app.setDraft);
+    app.setDraft = { ...app.setDraft, conditions: next.conditions };
   }
+  // Back to the editor, the entry sheet or the set sheet (app.closeSheet).
+  app.closeSheet();
 }
 
 function back(app: WakeupApp): void {
@@ -504,7 +518,7 @@ export function renderConditionForm(app: WakeupApp): TemplateResult {
   return html`<div class="ebar sh">
       <button class="lnk" @click=${() => back(app)}>Cancel</button>
       <h2>${d.index === null ? "Add condition" : "Change condition"}</h2>
-      <button class="lnk strong" data-action="save-condition" @click=${() => void done(app)}>${d.index === null ? "Add" : "Save"}</button>
+      <button class="lnk strong" data-action="save-condition" @click=${() => done(app)}>${d.index === null ? "Add" : "Done"}</button>
     </div>
     <div class="form-sheet">
       <span class="lbl">Kind</span>
@@ -527,7 +541,7 @@ export function renderConditionForm(app: WakeupApp): TemplateResult {
       ${body}
       ${d.check ? html`<div class="s now">${d.check}</div>` : nothing}
       ${d.index !== null
-        ? html`<button class="danger" @click=${() => void done(app, true)}>${icon("trash")} Remove condition</button>`
+        ? html`<button class="danger" @click=${() => done(app, true)}>${icon("trash")} Remove condition</button>`
         : nothing}
     </div>`;
 }

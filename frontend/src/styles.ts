@@ -1576,4 +1576,41 @@ export const styles = css`
   #wk-sounds {
     scroll-margin-top: var(--wk-s3);
   }
+  /* v0.4 View 2 (P4.S6): condition sets, action entries */
+  .tag.on {
+    background: var(--wk-accent);
+    color: var(--wk-accent-text);
+  }
+  .lnk.below {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wk-s1);
+    min-height: var(--wk-touch);
+    margin: 0 0 var(--wk-s2) var(--wk-s1);
+  }
+  .ebar h2.clip {
+    flex: 1;
+    min-width: 0;
+    padding: 0 var(--wk-s2);
+    text-align: center;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .namerow {
+    display: flex;
+    gap: var(--wk-s2);
+    align-items: center;
+  }
+  .namerow .in {
+    flex: 1;
+    min-width: 0;
+  }
+  .pad-h {
+    padding: 0 var(--wk-s1);
+  }
+  .danger:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
 `;

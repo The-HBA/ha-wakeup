@@ -1,9 +1,9 @@
 /** Lookups and words shared by the screens: triggers, actions and alarms in plain words. */
-import type { WakeupApp } from "./app";
-import type { ActionConfig, ActionKind, AlarmView, Person, PlaceView, TriggerConfig, TriggerView } from "./types";
+import type { Draft, WakeupApp } from "./app";
+import type { ActionConfig, ActionKind, AlarmView, Person, PlaceView, TriggerConfig, TriggerView, Weekday } from "./types";
 import type { IconName } from "./icons";
 import { entityName } from "./entity-picker";
-import { minutesText, offsetText, plural } from "./format";
+import { clock, daysOf, minutesText, offsetText, plural, two, weekdayOf } from "./format";
 
 export function triggers(app: WakeupApp): TriggerView[] {
   return app.snapshot?.hub.triggers ?? [];
@@ -81,6 +81,17 @@ export function actionIcon(config: Pick<ActionConfig, "kind" | "entities">): Ico
   }
 }
 
+/**
+ * What an action does only (DESIGN.md v0.4 7): the integration's library summary, without the
+ * "over 15 min" a fade without its own minutes gets (each alarm's entry decides those minutes).
+ */
+export function whatOnly(view: { config: Pick<ActionConfig, "kind" | "fade">; summary: string }): string {
+  const fade = view.config.kind === "light" ? view.config.fade : null;
+  const text = fade && !fade.minutes ? view.summary.replace(/ over \d+ min$/, "") : view.summary;
+  // A number keeps its unit on the same line ("100 %" never wraps before the %).
+  return text.replace(/(\d) (%|K|min)\b/g, "$1\u00a0$2").replace(/(\d) %/g, "$1\u00a0%");
+}
+
 /** "15 min before", "at the alarm", "30 min after". */
 export function actionTime(offset: number): string {
   if (!offset) return "at the alarm";
@@ -147,4 +158,42 @@ export function heldText(app: WakeupApp, person: Person, alarm: AlarmView): stri
   const label = when.kind === "trigger" ? triggerById(app, when.trigger)?.config.label : undefined;
   const place = placeName(app, person.place);
   return label && place ? `Off in ${place}: no ${label} trigger there` : `Off: ${alarm.held}`;
+}
+
+const MINUTE = 60_000;
+const DAY = 86_400_000;
+
+/**
+ * When the alarm being edited rings next (ms), for the editor's previews: the saved next time
+ * while the time is unchanged, else the next matching minute (clock) or the trigger's next time
+ * plus the offset after the place rule. Null: held, an event trigger, or no time known.
+ */
+export function ringMs(app: WakeupApp, person: Person, draft: Draft): number | null {
+  const saved = draft.id ? person.alarms.find((a) => a.config.id === draft.id) : undefined;
+  if (draft.whenKind === "clock") {
+    const time = `${two(draft.hour)}:${two(draft.minute)}`;
+    const days = daysOf(draft.repeat, draft.days);
+    const sameDays = saved && saved.repeat === draft.repeat && days.join() === daysOf(saved.repeat, saved.days).join();
+    if (saved?.next && saved.config.when.kind === "clock" && saved.time === time && sameDays) return Date.parse(saved.next);
+    let ms = Math.ceil((app.now + 1) / MINUTE) * MINUTE;
+    let found = false;
+    for (let i = 0; i < 1500 && !found; i++) {
+      if (clock(ms, app.zone) === time) found = true;
+      else ms += MINUTE;
+    }
+    if (!found) return null;
+    if (!days.length) return ms; // once: the next time it comes
+    const wanted = new Set<Weekday>(days);
+    for (let i = 0; i < 8; i++, ms += DAY) {
+      if (wanted.has(weekdayOf(ms, app.zone).toLowerCase().slice(0, 3) as Weekday)) return ms;
+    }
+    return null;
+  }
+  const { trigger, held } = resolveTrigger(app, person, draft.trigger);
+  if (held || !trigger || trigger.config.kind === "event" || !trigger.next) return null;
+  const offset = draft.before ? -draft.offset : draft.offset;
+  const same = saved && saved.config.when.kind === "trigger" && saved.config.when.trigger === draft.trigger && saved.offset === offset;
+  let ms = same && saved.next ? Date.parse(saved.next) : Date.parse(trigger.next) + offset * MINUTE;
+  while (ms < app.now) ms += DAY;
+  return ms;
 }

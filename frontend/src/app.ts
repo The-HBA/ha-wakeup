@@ -24,6 +24,7 @@ import type {
   Targets,
   Weekday,
   ActionConfig,
+  ConditionItem,
   EventTriggerConfig,
   WithoutId,
 } from "./types";
@@ -36,6 +37,8 @@ import { renderDevices, renderAddDevice } from "./screens/devices";
 import { renderSoundsHelp } from "./screens/sounds";
 import { renderTriggers, renderTriggerForm, renderPlaceForm } from "./screens/triggers";
 import { renderActions, renderActionForm, renderPickAction } from "./screens/actions";
+import { renderCopyActions, renderEntryForm } from "./screens/entries";
+import { refreshSetCheck, renderSetForm } from "./screens/sets";
 import { renderConditionForm } from "./screens/conditions";
 import { renderSettings, renderLook } from "./screens/settings";
 import { renderPicker, renderRestore } from "./screens/people";
@@ -100,7 +103,8 @@ export interface Draft {
 
 /** The condition being written in the condition sheet, and where it goes. */
 export interface CondDraft {
-  where: "alarm" | "person";
+  /** The alarm's own set (editor), an action entry's own set (entry sheet), or a library set (set sheet). */
+  where: "alarm" | "entry" | "set";
   /** The item's index in its set, null for a new one. */
   index: number | null;
   kind: "state" | "numeric" | "zone" | "time";
@@ -151,6 +155,25 @@ export interface ActDraft {
   config: WithoutId<ActionConfig>;
 }
 
+/** An action entry of the alarm being edited, in its sheet (DESIGN.md v0.4 15); Done writes it back. */
+export interface EntryDraft {
+  entry: AlarmActionEntry;
+  /** Added by "+ Add action" just now: Cancel removes it again. */
+  added: boolean;
+}
+
+/** A library set in the set sheet (DESIGN.md v0.4 11); id null: a new set. */
+export interface SetDraft {
+  id: string | null;
+  name: string;
+  condition: "and" | "or";
+  conditions: ConditionItem[];
+  /** The "<person>'s default" switch. */
+  makeDefault: boolean;
+  /** The "Right now" line, from `wakeup/conditions/check`. */
+  check: string | null;
+}
+
 /** The place being renamed in the place sheet. */
 export interface PlaceDraft {
   id: string | null;
@@ -170,6 +193,9 @@ export type Sheet =
   | "trigger"
   | "action"
   | "pick-action"
+  | "alarm-action"
+  | "copy-actions"
+  | "set"
   | "sounds-help"
   | "place"
   | "look";
@@ -213,6 +239,8 @@ export class WakeupApp extends LitElement {
     trigDraft: { state: true },
     actDraft: { state: true },
     placeDraft: { state: true },
+    entDraft: { state: true },
+    setDraft: { state: true },
     config: { state: true },
   };
 
@@ -244,6 +272,8 @@ export class WakeupApp extends LitElement {
   trigDraft: TrigDraft | null = null;
   actDraft: ActDraft | null = null;
   placeDraft: PlaceDraft | null = null;
+  entDraft: EntryDraft | null = null;
+  setDraft: SetDraft | null = null;
 
   private unsubscribe?: Promise<() => Promise<void>>;
   private connection?: HassConnection;
@@ -480,6 +510,11 @@ export class WakeupApp extends LitElement {
     return !!this.snapshot?.admin;
   }
 
+  /** The user may change this person (RULES.md 18): an admin, or the person linked to their user. */
+  mayChange(person: Person | undefined = this.person): boolean {
+    return !!person && (this.admin || this.snapshot?.me.person === person.id);
+  }
+
   get appearance(): Appearance {
     const look = this.snapshot?.appearance;
     return look?.me ?? look?.home ?? { accent: "theme", mode: "auto" };
@@ -530,7 +565,22 @@ export class WakeupApp extends LitElement {
   }
 
   closeSheet(): void {
+    // A condition opened from the entry or set sheet goes back to that sheet, its draft kept.
+    const back = this.sheet === "condition" ? this.condDraft?.where : undefined;
+    if (back === "entry" && this.entDraft) {
+      this.condDraft = null;
+      this.sheet = "alarm-action";
+      return;
+    }
+    if (back === "set" && this.setDraft) {
+      this.condDraft = null;
+      this.sheet = "set";
+      void refreshSetCheck(this);
+      return;
+    }
     this.sheet = null;
+    this.entDraft = null;
+    this.setDraft = null;
     this.condDraft = null;
     this.trigDraft = null;
     this.actDraft = null;
@@ -671,6 +721,9 @@ export class WakeupApp extends LitElement {
       trigger: () => ({ title: this.trigDraft?.index === null ? "Add trigger" : "Change trigger", body: renderTriggerForm(this), form: true }),
       action: () => ({ title: this.actDraft?.index === null ? "Add action" : "Change action", body: renderActionForm(this), form: true }),
       "pick-action": () => ({ title: "Add an action to this alarm", body: renderPickAction(this) }),
+      "alarm-action": () => ({ title: "An action in this alarm", body: renderEntryForm(this), form: true }),
+      "copy-actions": () => ({ title: "Copy actions from another alarm", body: renderCopyActions(this) }),
+      set: () => ({ title: "Condition set", body: renderSetForm(this), form: true }),
       "sounds-help": () => ({ title: "About sounds", body: renderSoundsHelp(this) }),
       place: () => ({ title: "Place", body: renderPlaceForm(this), form: true }),
       look: () => ({ title: "Look of the view", body: renderLook(this) }),

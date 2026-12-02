@@ -6,7 +6,9 @@
  * URL parameters: el=panel|card, tab=alarms|triggers|actions|devices|sounds|settings,
  * editor=<alarm id>|new, picker=1, restore=1, adddevice=1, expand=<device id>,
  * help=<sound name>, soundshelp=1, look=1, pickaction=1 (with editor),
- * condition=person:<index>|person:new|alarm:<index>|alarm:new (alarm: with editor),
+ * set=<set id>|new (the set sheet), condition=set:<index>|set:new (with set) or alarm:<index>|alarm:new
+ * (with editor), entry=<action id> (with editor: that entry's sheet, or a new one), entrycustom=1,
+ * copyactions=1 (with editor), setname=<text> (the "Save as a named set" field open),
  * condkind=state|numeric|zone|time, query=<text typed into the first picker>,
  * trigger=<index>|new, trigkind=entity_time|event, action=<index>|new,
  * ring=ringing|snoozed|none, theme=light|dark (Home Assistant's dark mode), mode=auto|light|dark,
@@ -39,6 +41,8 @@ import type {
 import { loadConditionStates, openCondition, resolveConditions } from "../src/screens/conditions";
 import { openPlace, openTrigger } from "../src/screens/triggers";
 import { openAction } from "../src/screens/actions";
+import { openEntry } from "../src/screens/entries";
+import { openSet } from "../src/screens/sets";
 
 const params = new URLSearchParams(window.location.search);
 
@@ -376,6 +380,7 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
       when: { kind: "trigger", trigger: "t_dhuhra", offset: -10 },
       repeat: "custom",
       days: [0, 1, 2, 3, 5, 6],
+      conditions: { set: "cs_focus" },
       devices: [{ device: "d1", sound: null, volume: null }],
       actions: [{ action: "x_pc", offset: 0, when: null, conditions: null }],
     }),
@@ -692,13 +697,40 @@ function answer(msg: Message): unknown {
       const sets = (msg.sets as (Omit<ConditionSetEntry, "id"> & { id?: string })[]).map((c) => ({ ...c, id: c.id ?? newId() }));
       const defaultSet = String(msg.default_set);
       if (!sets.some((c) => c.id === defaultSet)) throw { code: "invalid_format", message: "The default set is missing" };
+      const names = sets.map((c) => c.name.trim().toLowerCase());
+      if (new Set(names).size !== names.length) throw { code: "invalid_format", message: "Condition set names must be unique" };
+      // As model.replace_condition_sets: a removed set an alarm or entry used becomes its own copy.
+      const copied: string[] = [];
+      const keep = (form: ConditionsForm, where: string): ConditionsForm => {
+        if (!form || !("set" in form) || sets.some((c) => c.id === form.set)) return form;
+        const old = person.condition_sets.find((v) => v.config.id === form.set)?.config;
+        copied.push(where);
+        return { condition: old?.condition ?? "and", conditions: structuredClone(old?.conditions ?? []) };
+      };
+      for (const a of person.alarms) {
+        a.config.conditions = keep(a.config.conditions, a.config.name);
+        for (const e of a.config.actions) {
+          const name = person.actions.find((x) => x.config.id === e.action)?.config.name ?? e.action;
+          e.conditions = keep(e.conditions, `${a.config.name}: ${name}`);
+        }
+      }
       person.condition_sets = setViews(sets, defaultSet);
       person.default_set = defaultSet;
-      return { copied: [] };
+      return { copied };
     }
     case "wakeup/conditions/check": {
       const person = find(msg.person);
-      const set = (msg.conditions as ConditionSet | undefined) ?? resolveConditions(person, msg.set ? { set: String(msg.set) } : null);
+      const alarm = msg.alarm ? person.alarms.find((a) => a.config.id === msg.alarm) : undefined;
+      const entry = alarm && msg.action ? alarm.config.actions.find((e) => e.action === msg.action) : undefined;
+      const set =
+        (msg.conditions as ConditionSet | undefined) ??
+        (msg.set
+          ? resolveConditions(person, { set: String(msg.set) })
+          : entry
+            ? entry.conditions
+              ? resolveConditions(person, entry.conditions)
+              : { condition: "and" as const, conditions: [] }
+            : resolveConditions(person, alarm?.config.conditions ?? null));
       const items = set.conditions.map((c) => ({ text: condText(c), result: condResult(c), frozen: false }));
       return { result: items.every((i) => i.result), assumed: false, items };
     }
@@ -965,11 +997,28 @@ async function main(): Promise<void> {
     await el.loadSounds();
     el.sheet = "sounds-help";
   }
+  const setSheet = params.get("set");
+  if (setSheet) openSet(el, setSheet === "new" ? null : setSheet);
+  const entry = params.get("entry");
+  if (entry && el.draft) {
+    const found = el.draft.actions.find((e) => e.action === entry);
+    openEntry(el, found ?? { action: entry, offset: 0, when: null, conditions: null }, !found);
+    const custom = params.get("entrycustom");
+    if (custom && el.entDraft) el.entDraft = { ...el.entDraft, entry: { ...el.entDraft.entry, conditions: zoneHome } };
+  }
+  if (params.get("copyactions")) el.sheet = "copy-actions";
+  const naming = params.get("setname");
+  if (naming) el.setUi(el.entDraft ? "entrySetName" : "alarmSetName", naming);
   const condition = params.get("condition");
   if (condition) {
-    const [where, which] = condition.split(":") as ["person" | "alarm", string];
+    const [where, which] = condition.split(":") as ["set" | "alarm" | "entry", string];
     const person = el.person;
-    const set = person ? resolveConditions(person, where === "alarm" ? (el.draft?.conditions ?? null) : null) : undefined;
+    const set =
+      where === "set" && el.setDraft
+        ? { condition: el.setDraft.condition, conditions: el.setDraft.conditions }
+        : person
+          ? resolveConditions(person, el.draft?.conditions ?? null)
+          : undefined;
     const index = which === "new" ? null : Number(which);
     openCondition(el, where, index === null ? null : (set?.conditions[index] ?? null), index);
     const kind = params.get("condkind");

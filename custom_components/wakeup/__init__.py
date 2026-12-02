@@ -74,6 +74,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: WakeupConfigEntry) -> bo
     hub.async_start()
     if hub.panel:
         await frontend.async_add_panel(hass, hass.data.get(DATA_VERSION, "0"))
+    else:
+        frontend.async_remove_panel(hass)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 
@@ -100,11 +102,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: WakeupConfigEntry) -> b
     """Unload a config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        frontend.async_remove_panel(hass)
+        # The panel stays over a reload (an open view keeps it); a disabled entry loses it, and
+        # a removed one in async_remove_entry.
+        if entry.disabled_by is not None:
+            frontend.async_remove_panel(hass)
         await entry.runtime_data.async_unload()
     return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: WakeupConfigEntry) -> None:
-    """Delete the stored dashboard values."""
+    """Delete the stored dashboard values and the panel."""
+    frontend.async_remove_panel(hass)
     await SettingsStore(hass, entry.entry_id).async_remove()

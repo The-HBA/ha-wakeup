@@ -281,9 +281,15 @@ class WakeupHub:
         if self.hass.is_running:
             self.entry.async_create_background_task(self.hass, _catch_up(), "wakeup catch-up")
         else:
-            self._unsubs.append(
-                self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _catch_up)
-            )
+            # A one-time listener must not be removed after it fired (Home Assistant logs an error).
+            pending: list[CALLBACK_TYPE] = []
+
+            async def _started(event: Event) -> None:
+                pending.clear()
+                await _catch_up(event)
+
+            pending.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _started))
+            self._unsubs.append(lambda: pending and pending.pop()())
 
     async def async_unload(self) -> None:
         """Stop everything and write the store."""

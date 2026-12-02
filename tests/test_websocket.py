@@ -6,10 +6,13 @@ import asyncio
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from unittest.mock import patch
 
+from homeassistant import core
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, DATA_PANELS
-from homeassistant.config_entries import ConfigSubentryData
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntryDisabler, ConfigSubentryData
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import DATA_DISPATCHER
 from homeassistant.loader import async_get_integration
@@ -846,8 +849,45 @@ async def test_hub_update_and_the_panel(hass, make_hub, hass_ws_client, hass_rea
     assert "wakeup" in hass.data[DATA_PANELS]
     assert await error(client, type="wakeup/hub/update", changes={"prayer_entry": "nowhere"}) == "invalid_format"  # gone
     assert await error(client, type="wakeup/hub/update", changes={"home_zone": "light.x"}) == "invalid_format"
-    await hass.config_entries.async_unload(entry.entry_id)
+    # A reload keeps the same panel registered all the time (an open view keeps its panel).
+    kept = hass.data[DATA_PANELS]["wakeup"]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.data[DATA_PANELS]["wakeup"] is kept
+    # Disabled: the panel goes; enabled again: it is back; removed: it goes.
+    assert await hass.config_entries.async_set_disabled_by(entry.entry_id, ConfigEntryDisabler.USER)
+    await hass.async_block_till_done()
     assert "wakeup" not in hass.data[DATA_PANELS]
+    await hass.config_entries.async_set_disabled_by(entry.entry_id, None)
+    await hass.async_block_till_done()
+    assert "wakeup" in hass.data[DATA_PANELS]
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert "wakeup" not in hass.data[DATA_PANELS]
+
+
+async def test_start_listener_is_removed_only_while_pending(hass, make_hub) -> None:
+    """Set up before Home Assistant has started: the one-time start listener is removed on an
+    unload before the start, and not removed again after it fired (HA logged an error, P4.S6).
+    Checked through core's logger, not caplog (the start check runs pytest with -p no:logging)."""
+    message = "Unable to remove unknown job listener"
+    entry = make_hub()
+    hass.set_state(CoreState.not_running)
+    before = hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STARTED, 0)
+    with patch.object(core._LOGGER, "exception", wraps=core._LOGGER.exception) as logged:
+        # Unloaded before the start: the pending listener goes.
+        await setup_entry(hass, entry)
+        assert hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STARTED, 0) == before + 1
+        await hass.config_entries.async_unload(entry.entry_id)
+        assert hass.bus.async_listeners().get(EVENT_HOMEASSISTANT_STARTED, 0) == before
+        # Set up again, started, then reloaded: the fired listener is not removed a second time.
+        await setup_entry(hass, entry)
+        hass.set_state(CoreState.running)
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await hass.async_block_till_done()
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert not [c for c in logged.call_args_list if message in str(c.args[0])]
 
 
 async def test_static_path_and_card_module_are_registered(hass, hass_client) -> None:

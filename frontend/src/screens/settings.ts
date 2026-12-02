@@ -1,5 +1,5 @@
 /**
- * Settings tab (DESIGN.md v0.3 7): the person's place, the default "Asleep when" set, the
+ * Settings tab (DESIGN.md v0.4 10): the person's place, the condition sets, the
  * defaults for alarms, the master switch, a test ring, and "Look of the view" as a sheet.
  */
 import { html, nothing, type TemplateResult } from "lit";
@@ -10,7 +10,7 @@ import { heldIn, placeName } from "../words";
 import { icon } from "../icons";
 import { section, segments, select, stepper, toggle } from "../ui";
 import { DEFAULT_HEX, HEX, SWATCHES } from "../theme";
-import { conditionRows, defaultSet, resolveConditions, saveDefaultSet } from "./conditions";
+import { renderSetRows } from "./sets";
 
 const DURATIONS = [
   ...Array.from({ length: 12 }, (_, i) => String((i + 1) * 5)).map((v) => ({ value: v, label: `${v} min` })),
@@ -57,7 +57,6 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
   const place = app.val("place", person.defaults.place) ?? "";
   const held = place ? heldIn(app, person, place) : [];
   const confirming = app.ui.removePerson === true;
-  const asleep = defaultSet(person);
   const look = app.appearance;
   const lookText = `${SWATCHES.find((s) => s.accent === look.accent)?.label ?? look.accent.toUpperCase()} · ${look.mode[0].toUpperCase()}${look.mode.slice(1)}`;
   return html`
@@ -80,12 +79,8 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
           : nothing}
       </div>
     </div>
-    ${section("Asleep when (default)")}
-    <div class="card pad">
-      ${conditionRows(app, person, resolveConditions(person, null), "person", (set) => void saveDefaultSet(app, person, set))}
-      ${asleep?.error ? html`<div class="s warn">${asleep.error}</div>` : nothing}
-      <div class="s now">Right now: <b class="acc">${rightNow(person)}</b>${asleep?.config.conditions.length ? html` (${asleep.text})` : nothing}</div>
-    </div>
+    ${renderSetRows(app, person)}
+    <div class="s now pad-h">${possessive(person.name)} default right now: <b class="acc">${rightNow(person)}</b></div>
     ${section("Defaults for alarms")}
     <div class="card form">
       <div class="f row0">

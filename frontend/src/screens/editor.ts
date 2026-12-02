@@ -6,7 +6,7 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { Draft, WakeupApp } from "../app";
-import type { AlarmActionEntry, AlarmDevice, AllCommands, Device, Person, Repeat, RingMinutes, TriggerView, Weekday } from "../types";
+import type { AlarmDevice, AllCommands, Device, Person, Repeat, RingMinutes, TriggerView, Weekday } from "../types";
 import {
   clock,
   dayNames,
@@ -16,6 +16,7 @@ import {
   listWords,
   longWeekday,
   minutesText,
+  plural,
   possessive,
   REPEATS,
   soundLabel,
@@ -24,8 +25,10 @@ import {
 } from "../format";
 import { icon } from "../icons";
 import { numBox, section, segments, select, stepper, timeRow, toggle } from "../ui";
-import { conditionRows, resolveConditions } from "./conditions";
-import { actionIcon, actionTime, resolveTrigger, triggerById, triggers } from "../words";
+import { conditionRows, defaultSet, plain } from "./conditions";
+import { renderEntries } from "./entries";
+import { addNamedSet, openSet } from "./sets";
+import { resolveTrigger, ringMs, triggerById, triggers } from "../words";
 import type { PickItem } from "../entity-picker";
 import { whenText } from "../format";
 import { ALEXA_SOUNDS, alexaLabel, isAlexaSound } from "./devices";
@@ -114,12 +117,9 @@ function preview(app: WakeupApp, person: Person, draft: Draft): TemplateResult |
   if (trigger.config.kind === "event") {
     return html`<div class="s">Rings ${draft.offset ? `${minutesText(draft.offset)} after` : "when"} ${trigger.name} happens; its time is not known ahead.</div>`;
   }
-  if (!trigger.next) return html`<div class="s warn">${trigger.name} has no time now${trigger.error ? `: ${trigger.error}` : ""}.</div>`;
   const offset = draft.before ? -draft.offset : draft.offset;
-  const saved = draft.id ? person.alarms.find((a) => a.config.id === draft.id) : undefined;
-  const same = saved && saved.config.when.kind === "trigger" && saved.config.when.trigger === draft.trigger && saved.offset === offset;
-  let ms = same && saved.next ? Date.parse(saved.next) : Date.parse(trigger.next) + offset * 60_000;
-  while (ms < app.now) ms += 86_400_000;
+  const ms = ringMs(app, person, draft);
+  if (!trigger.next || ms === null) return html`<div class="s warn">${trigger.name} has no time now${trigger.error ? `: ${trigger.error}` : ""}.</div>`;
   const iso = new Date(ms).toISOString();
   const day = dayWord(iso, app.now, app.zone);
   const sign = offset < 0 ? "−" : "+";
@@ -407,81 +407,70 @@ function ringAndSnooze(app: WakeupApp, person: Person, draft: Draft): TemplateRe
   </div>`;
 }
 
-// ----- actions -----
+// ----- asleep when: the person's default, a library set, or the alarm's own (DESIGN.md v0.4 13) -----
 
-function actions(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
-  const open = app.ui.alarmAction as string | null;
-  const rows = draft.actions
-    .map((a) => ({ a, view: person.actions.find((x) => x.config.id === a.action) }))
-    .filter((r) => r.view);
-  const setOne = (id: string, changes: Partial<AlarmActionEntry>): void =>
-    set(app, { actions: draft.actions.map((a) => (a.action === id ? { ...a, ...changes } : a)) });
-  const usual = person.actions.filter((a) => app.val(`action_on:${a.config.id}`, a.on));
+const CUSTOM = "__custom";
+
+function asleepWhen(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
+  const form = draft.conditions;
+  const fallback = defaultSet(person);
+  const library = form === null ? fallback : "set" in form ? person.condition_sets.find((v) => v.config.id === form.set) : undefined;
+  const own = form && !("set" in form) ? form : null;
+  const choice = form === null ? "" : "set" in form ? form.set : CUSTOM;
+  const actionIds = draft.actions.map((a) => a.action);
+  const options = [
+    { value: "", label: `${fallback?.config.name ?? "Asleep"} (${possessive(person.name)} default)` },
+    ...person.condition_sets.filter((v) => !v.default || choice === v.config.id).map((v) => ({ value: v.config.id, label: v.config.name })),
+    { value: CUSTOM, label: "Custom for this alarm" },
+  ];
+  const lost = !!form && "set" in form && !library;
+  if (lost) options.push({ value: choice, label: "A deleted set" });
+  const naming = app.ui.alarmSetName as string | null | undefined;
+  const others = library ? library.used_by.filter((u) => !u.action && u.alarm !== draft.id).length : 0;
   return html`${section(
-      "Actions",
-      person.actions.length
-        ? html`<button class="lnk" data-action="add-alarm-action" @click=${() => (app.sheet = "pick-action")}>+ Add action</button>`
+      "Asleep when",
+      library && app.mayChange(person)
+        ? html`<button class="lnk" data-action="edit-set" @click=${() => openSet(app, library.config.id)}>Edit set</button>`
         : nothing,
     )}
-    <div class="card">
-      ${rows.map(({ a, view }) => {
-        const config = view!.config;
-        const offset = a.offset;
-        const when = a.when ?? (offset > 0 ? "always" : "asleep");
-        const expanded = open === a.action;
-        return html`<button
-            class="row rowbtn arow"
-            aria-expanded=${expanded ? "true" : "false"}
-            @click=${() => app.setUi("alarmAction", expanded ? null : a.action)}
-          >
-            ${icon(actionIcon(config), "acc")}
-            <span class="pn grow">${config.name}</span>
-            <span class="s">${actionTime(offset)}</span>
-          </button>
-          ${expanded
-            ? html`<div class="exp inline wrap">
-                ${stepper(Math.abs(offset), `${config.name}: minutes`, 0, OFFSET_MAX, 5, (v) => setOne(a.action, { offset: offset < 0 ? -v : v }), "min")}
-                ${segments(
-                  [
-                    { value: "before", label: "Before" },
-                    { value: "after", label: "After" },
-                  ],
-                  offset < 0 ? "before" : "after",
-                  (v) => setOne(a.action, { offset: v === "before" ? -Math.abs(offset) : Math.abs(offset) }),
-                  "Before or after the alarm",
-                )}
-                <span class="pn">Only when asleep</span>
-                ${toggle(when === "asleep", `${config.name}: only when asleep`, (v) => setOne(a.action, { when: v ? "asleep" : "always" }))}
-                <span class="links">
-                  <button
-                    class="lnk danger-text"
-                    @click=${() => {
-                      app.setUi("alarmAction", null);
-                      set(app, { actions: draft.actions.filter((x) => x.action !== a.action) });
-                    }}
-                  >
-                    Remove from this alarm
-                  </button>
-                </span>
-              </div>`
-            : nothing}`;
-      })}
-      ${rows.length
-        ? nothing
-        : html`<div class="row s">
-            ${person.actions.length
-              ? html`No actions for this alarm.
-                  ${usual.length
-                    ? html`<button
-                        class="lnk inl"
-                        data-action="usual-actions"
-                        @click=${() => set(app, { actions: usual.map((u) => ({ action: u.config.id, offset: 0, when: null, conditions: null })) })}
-                      >
-                        Add the usual actions (${usual.length})
-                      </button>`
-                    : nothing}`
-              : "No actions yet: add them in Actions (lights, covers, heating)."}
-          </div>`}
+    <div class="card pad">
+      ${select(
+        choice,
+        options,
+        (v) =>
+          set(app, {
+            conditions: v === "" ? null : v === CUSTOM ? structuredClone(plain(library ?? fallback)) : { set: v },
+          }),
+        "Asleep when",
+      )}
+      ${lost ? html`<div class="s warn">${icon("info")} This set was deleted: choose another one, or Custom.</div>` : nothing}
+      ${library
+        ? html`${conditionRows(app, person, library.config, "alarm", null, actionIds)}
+            <div class="s">
+              ${others
+                ? `${library.config.name} is used by ${plural(others, "other alarm")} too: Edit set changes ${others === 1 ? "both" : "them all"}.`
+                : `Edit set changes ${library.config.name}; Custom gives this alarm its own conditions.`}
+            </div>`
+        : nothing}
+      ${own
+        ? html`${conditionRows(app, person, own, "alarm", (c) => set(app, { conditions: c }), actionIds)}
+            ${own.conditions.length
+              ? naming === null || naming === undefined
+                ? html`<button class="lnk" data-action="save-named-set" @click=${() => app.setUi("alarmSetName", "")}>Save as a named set</button>`
+                : html`<div class="namerow">
+                    <input class="in" maxlength="40" aria-label="Name of the new set" placeholder="Name of the set" .value=${naming}
+                      @input=${(e: Event) => app.setUi("alarmSetName", (e.target as HTMLInputElement).value)} />
+                    <button class="btn" data-action="save-named-set-ok" @click=${async () => {
+                      const id = await addNamedSet(app, person, naming, own);
+                      if (id) {
+                        set(app, { conditions: { set: id } });
+                        app.setUi("alarmSetName", null);
+                      }
+                    }}>Save</button>
+                  </div>`
+              : nothing}`
+        : nothing}
+      <div class="s">Not asleep at the alarm time: it does not ring.</div>
     </div>`;
 }
 
@@ -533,7 +522,7 @@ async function save(app: WakeupApp, person: Person, draft: Draft): Promise<void>
   }
   if (ok) {
     app.draft = null;
-    app.setUi("alarmAction", null);
+    app.setUi("alarmSetName", null);
     app.toast(draft.id ? "Alarm saved" : draft.whenKind === "clock" ? `Alarm set for ${two(draft.hour)}:${two(draft.minute)}` : "Alarm added");
   }
 }
@@ -551,13 +540,9 @@ async function remove(app: WakeupApp, person: Person, draft: Draft): Promise<voi
 export function renderEditor(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   const cancel = (): void => {
     app.draft = null;
-    app.setUi("alarmAction", null);
+    app.setUi("alarmSetName", null);
   };
   const saved = draft.id ? person.alarms.find((a) => a.config.id === draft.id) : undefined;
-  const conditions = resolveConditions(person, draft.conditions);
-  const ref = draft.conditions && "set" in draft.conditions ? draft.conditions.set : null;
-  const library = ref ? person.condition_sets.find((v) => v.config.id === ref) : undefined;
-  const actionIds = draft.actions.map((a) => a.action);
   return html`<div
     class="app editor"
     role="dialog"
@@ -603,21 +588,10 @@ export function renderEditor(app: WakeupApp, person: Person, draft: Draft): Temp
           ${draft.whenKind === "trigger" ? html`<div class="s">Repeat days count the day it rings.</div>` : nothing}
         </div>
       </div>
-      ${section(
-        "Asleep when",
-        draft.conditions === null
-          ? html`<button class="lnk" data-action="customise" @click=${() => set(app, { conditions: structuredClone(resolveConditions(person, null)) })}>Customise</button>`
-          : html`<button class="lnk" @click=${() => set(app, { conditions: null })}>Use ${possessive(person.name)} default</button>`,
-      )}
-      <div class="card pad">
-        ${draft.conditions === null ? html`<div class="s">${possessive(person.name)} default:</div>` : nothing}
-        ${library ? html`<div class="s">The set "${library.config.name}" (a change here makes it this alarm's own):</div>` : nothing}
-        ${conditionRows(app, person, conditions, "alarm", draft.conditions === null ? null : (c) => set(app, { conditions: c }), actionIds)}
-        <div class="s">Not asleep at the alarm time: it does not ring.</div>
-      </div>
+      ${asleepWhen(app, person, draft)}
       ${section("Rings on")} ${ringsOn(app, person, draft)}
       ${section("Ring and snooze")} ${ringAndSnooze(app, person, draft)}
-      ${actions(app, person, draft)}
+      ${renderEntries(app, person, draft)}
       ${draft.id
         ? html`<button class="danger" data-action="delete" @click=${() => void remove(app, person, draft)}>
               ${icon("trash")} Delete alarm

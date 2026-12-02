@@ -8,8 +8,9 @@ import type { ActionConfig, ActionKind, ActionView, Person, WithoutId } from "..
 import { entityName } from "../entity-picker";
 import { icon } from "../icons";
 import { section, stepper, toggle } from "../ui";
-import { actionIcon, actionTime, kindForEntity } from "../words";
-import { possessive } from "../format";
+import { actionIcon, kindForEntity, whatOnly } from "../words";
+import { listWords, possessive } from "../format";
+import { openEntry } from "./entries";
 
 /** Domains an action can change (ARCHITECTURE.md "Actions"): the kinds' own and those with turn_on/turn_off. */
 const ACTION_DOMAINS = new Set(["light", "cover", "climate", "button", "input_button", "script", "scene", "switch", "fan", "input_boolean", "media_player", "humidifier", "siren", "valve", "water_heater", "vacuum"]);
@@ -17,7 +18,7 @@ const ACTIONABLE = (id: string): boolean => ACTION_DOMAINS.has(id.split(".")[0])
 const FADE = { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 };
 
 export function renderActions(app: WakeupApp, person: Person): TemplateResult {
-  const admin = app.admin;
+  const admin = app.mayChange(person);
   return html`
     ${section(
       `${possessive(person.name)} actions`,
@@ -33,7 +34,7 @@ export function renderActions(app: WakeupApp, person: Person): TemplateResult {
             <span class="dk">${icon(actionIcon(a.config))}</span>
             <span class="rl">
               <span class="pn">${a.config.name}</span>
-              <span class="s">${a.summary}</span>
+              <span class="s">${whatOnly(a)}</span>
               <span class="s2">${usedBy(a.used_by)}</span>
               ${failed ? html`<span class="s2 warn">Last run: ${failed}</span>` : nothing}
             </span>
@@ -45,22 +46,25 @@ export function renderActions(app: WakeupApp, person: Person): TemplateResult {
       })}
       ${person.actions.length
         ? nothing
-        : html`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating or runs a script, before or after an alarm.</div>`}
+        : html`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating or runs a script.</div>`}
     </div>
-    <div class="hint">Each alarm picks its own actions and sets their times. The switch turns an action off for every alarm.</div>
+    <div class="hint">
+      An action says what to do. Each alarm sets when it runs, whether only while asleep, and its conditions. The switch turns an action off
+      for every alarm.
+    </div>
   `;
 }
 
-/** "In Fajr (15 min before), Weekdays (at the alarm)" or "Not in an alarm yet". */
+/** "Used by Fajr and Night" or "Not in an alarm yet" (each alarm sets the time, DESIGN.md v0.4 7). */
 function usedBy(list: ActionView["used_by"]): string {
   if (!list.length) return "Not in an alarm yet";
-  return `In ${list.map((u) => `${u.name} (${actionTime(u.offset)})`).join(", ")}`;
+  return `Used by ${listWords([...new Set(list.map((u) => u.name || "Alarm"))])}`;
 }
 
 // ----- the action sheet -----
 
 export function openAction(app: WakeupApp, index: number | null): void {
-  if (!app.admin) return;
+  if (!app.mayChange()) return;
   const person = app.person;
   const view = index === null ? undefined : person?.actions[index];
   const config: WithoutId<ActionConfig> = view
@@ -110,7 +114,8 @@ function doChips(app: WakeupApp, d: ActDraft): TemplateResult {
           ${chip("Fade like a sunrise", !!c.fade, () => set(app, { fade: { ...FADE } }))}
         </div>
         ${c.fade
-          ? html`<div class="s">From ${c.fade.start_pct} % to ${c.fade.end_pct} %, warm to cool white, over the minutes before the alarm (15 min when it runs at or after the alarm).</div>`
+          ? html`<div class="s">From ${c.fade.start_pct} %, ${c.fade.start_kelvin} K to ${c.fade.end_pct} %, ${c.fade.end_kelvin} K. Over the time before
+              the alarm, or 15 min when it runs at or after the alarm.</div>`
           : html`<div class="f row0 tight"><span class="pn">Brightness</span>
               ${stepper(c.brightness_pct ?? 100, "Brightness", 1, 100, 5, (v) => set(app, { brightness_pct: v }), "%")}</div>`}`;
     case "cover": {
@@ -192,7 +197,7 @@ export function renderActionForm(app: WakeupApp): TemplateResult {
   const used = d.index === null ? 0 : (person.actions[d.index]?.used_by.length ?? 0);
   return html`<div class="ebar sh">
       <button class="lnk" @click=${() => app.closeSheet()}>Cancel</button>
-      <h2>${d.index === null ? "Add action" : "Change action"}</h2>
+      <h2>${d.index === null ? "Add action" : "Edit action"}</h2>
       <button class="lnk strong" data-action="save-action" @click=${() => void save(app)}>${d.index === null ? "Add" : "Save"}</button>
     </div>
     <div class="form-sheet">
@@ -221,11 +226,9 @@ export function renderActionForm(app: WakeupApp): TemplateResult {
         ? html`<div class="s">Also: ${[...c.entities.slice(1).map((x) => entityName(app.hass, x)), ...c.areas.map((a) => app.hass?.areas?.[a]?.name ?? a)].join(", ")}</div>`
         : nothing}
       ${entity ? html`<span class="lbl">Do</span>${doChips(app, d)}` : nothing}
-      <div class="s">Each alarm that picks it sets its time (before or after the alarm) and when it runs.</div>
+      <div class="s">When it runs, only while asleep or always, and its conditions are set in each alarm.</div>
       ${d.index !== null
-        ? html`<div class="exp-btns">
-              <button class="btn" data-action="test-action" @click=${() => void test(app)}>Test now</button>
-            </div>
+        ? html`<button class="btn wide" data-action="test-action" @click=${() => void test(app)}>${icon("play")} Test now</button>
             <button class="danger" @click=${() => void save(app, true)}>${icon("trash")} Delete action</button>
             ${used ? html`<div class="hint c">Deleting it removes it from ${used} alarm${used === 1 ? "" : "s"}.</div>` : nothing}`
         : nothing}
@@ -245,17 +248,14 @@ export function renderPickAction(app: WakeupApp): TemplateResult {
         (a) =>
           html`<button
             class="row rowbtn"
-            @click=${() => {
-              if (app.draft) app.draft = { ...app.draft, actions: [...app.draft.actions, { action: a.config.id, offset: 0, when: null, conditions: null }] };
-              app.closeSheet();
-            }}
+            @click=${() => openEntry(app, { action: a.config.id, offset: 0, when: null, conditions: null }, true)}
           >
             <span class="dk">${icon(actionIcon(a.config))}</span>
-            <span class="rl"><span class="pn">${a.config.name}</span><span class="s">${a.summary}</span></span>
+            <span class="rl"><span class="pn">${a.config.name}</span><span class="s">${whatOnly(a)}</span></span>
             ${icon("plus")}
           </button>`,
       )}
       ${free.length ? nothing : html`<div class="row s">Every action is in this alarm already.</div>`}
     </div>
-    ${app.admin ? html`<div class="hint">New actions are made in the Actions tab.</div>` : nothing}`;
+    <div class="hint">New actions are made in the Actions tab. Each one comes in at the alarm; set its time next.</div>`;
 }
