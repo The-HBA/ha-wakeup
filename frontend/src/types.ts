@@ -64,7 +64,8 @@ export interface Device {
 /** `wakeup/targets` (any user): phones, players, sirens, scripts, TTS engines; other entities come
  * from the searchable picker (RULES.md 12). */
 export interface Targets {
-  people: { entity: string; name: string; picture: string | null; added: boolean }[];
+  /** Home Assistant's people; `user_id` the user linked to each, `phones` its Companion phones (device ids, by tracker). */
+  people: { entity: string; name: string; picture: string | null; added: boolean; user_id: string | null; phones: string[] }[];
   phones: { device_id: string; name: string; os: "ios" | "android" | null }[];
   media_players: { entity: string; name: string; alexa: boolean; announce: boolean; volume: boolean }[];
   sirens: { entity: string; name: string; tones: string[] }[];

@@ -1613,4 +1613,177 @@ export const styles = css`
     opacity: 0.45;
     cursor: default;
   }
+
+  /* ----- the setup flow (DESIGN.md v0.4 18 to 23) ----- */
+  .setup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s2);
+    min-height: var(--wk-full-h);
+    padding-top: var(--wk-s4);
+    padding-bottom: 0;
+    max-width: var(--wk-form-max);
+    margin: 0 auto;
+    /* .app clips (overflow hidden), which would pin the sticky Back and Next to the page's end. */
+    overflow: visible;
+  }
+  :host(:not([panel])) .setup {
+    min-height: 0;
+  }
+  .su-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--wk-s2);
+  }
+  .su-bars {
+    display: flex;
+    gap: var(--wk-s1);
+  }
+  .su-bars i {
+    flex: 1;
+    height: var(--wk-su-bar-h);
+    border-radius: var(--wk-pill);
+    background: var(--wk-off);
+  }
+  .su-bars i.on {
+    background: var(--wk-accent);
+  }
+  .su-t {
+    font-size: var(--wk-fs-setup);
+    font-weight: 500;
+    margin-top: var(--wk-s3);
+  }
+  .su-sub:empty {
+    display: none;
+  }
+  .su-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s3);
+  }
+  .su-opts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s2);
+  }
+  .su-opt {
+    display: flex;
+    align-items: center;
+    gap: var(--wk-s3);
+    padding: var(--wk-s3);
+    border-radius: var(--wk-radius);
+    background: var(--wk-surface);
+    box-shadow: var(--wk-shadow);
+    border: var(--wk-line) solid transparent;
+    min-height: var(--wk-touch);
+  }
+  .su-opt.on {
+    border-color: var(--wk-accent);
+  }
+  .su-opt .rl,
+  .su-dev .rl {
+    min-width: 0;
+    flex: 1;
+  }
+  .su-opt .pn {
+    font-weight: 500;
+  }
+  .su-opt > .ic {
+    color: var(--wk-accent);
+  }
+  .su-note {
+    padding: 0 var(--wk-s1);
+  }
+  .su-form {
+    padding-bottom: 0;
+  }
+  .su-foot {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--wk-s3);
+    margin: 0 calc(var(--wk-s4) * -1);
+    padding: var(--wk-s3) var(--wk-s4);
+    background: var(--wk-bg);
+  }
+  .setup .btn:disabled,
+  .setup .lnk:disabled {
+    opacity: 0.45;
+  }
+  .su-foot .btn {
+    min-width: calc(var(--wk-touch) * 2);
+  }
+  .su-check {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: var(--wk-chip-h);
+    height: var(--wk-chip-h);
+    border-radius: var(--wk-radius-s);
+    border: var(--wk-line) solid var(--wk-off);
+    color: var(--wk-accent-text);
+  }
+  .su-check::after {
+    content: "";
+    position: absolute;
+    inset: calc((var(--wk-touch) - var(--wk-chip-h)) / -2);
+  }
+  .su-check.on {
+    background: var(--wk-accent);
+    border-color: var(--wk-accent);
+  }
+  .su-val {
+    text-align: right;
+    min-width: 0;
+  }
+  .su-over {
+    position: relative;
+    min-height: var(--wk-full-h);
+  }
+  :host(:not([panel])) .su-over {
+    min-height: calc(var(--wk-su-card-top) * 2);
+  }
+  .su-dim {
+    opacity: var(--wk-su-dim);
+    pointer-events: none;
+  }
+  .su-card {
+    position: absolute;
+    top: var(--wk-su-card-top);
+    left: var(--wk-s3);
+    right: var(--wk-s3);
+    max-width: var(--wk-form-max);
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s2);
+    padding: var(--wk-s4);
+    border-radius: var(--wk-radius);
+    background: var(--wk-surface);
+    border: var(--wk-line) solid var(--wk-accent);
+  }
+  .su-card .pn {
+    font-size: var(--wk-fs-name);
+    font-weight: 600;
+  }
+  .su-card p {
+    line-height: 1.4;
+  }
+  .su-cfoot {
+    display: flex;
+    align-items: center;
+    gap: var(--wk-s3);
+    margin-top: var(--wk-s2);
+  }
+  .su-see {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s2);
+    padding: var(--wk-s3) var(--wk-s4);
+  }
 `;

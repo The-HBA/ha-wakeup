@@ -774,16 +774,20 @@ async def test_ring_test_one_device_snooze_and_stop(hass, make_hub, hass_ws_clie
 
 
 async def test_targets(hass, make_hub, hass_ws_client, hass_read_only_access_token) -> None:
-    phone, _tracker, _calls = add_phone(hass, "Bedside Tab", "iOS")
+    phone, tracker, _calls = add_phone(hass, "Bedside Tab", "iOS")
+    hass.states.async_set("person.blake", "home", {"friendly_name": "Blake", "user_id": "u_blake", "device_trackers": [tracker]})
     hass.states.async_set("media_player.bedside", "idle", {"friendly_name": "Bedside speaker", "supported_features": 4})
     hass.states.async_set("siren.hall", "off", {"friendly_name": "Hall siren", "available_tones": ["bell", "horn"]})
-    hass.states.async_set("person.blake", "home", {"friendly_name": "Blake"})
     entry = make_hub()
     client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
     assert set(await ok(reader, type="wakeup/targets")) == TARGETS  # v0.4: any user (the setup flow)
     targets = await ok(client, type="wakeup/targets")
     assert set(targets) == TARGETS
     assert {p["entity"]: p["added"] for p in targets["people"]} == {PERSON: True, "person.blake": False}
+    # The setup flow: the user linked to each person and the person's Companion phones (by tracker).
+    blake = next(p for p in targets["people"] if p["entity"] == "person.blake")
+    assert (blake["user_id"], blake["phones"]) == ("u_blake", [phone.id])
+    assert next(p for p in targets["people"] if p["entity"] == PERSON)["phones"] == []
     assert targets["phones"] == [{"device_id": phone.id, "name": "Bedside Tab", "os": "ios"}]
     assert targets["media_players"] == [
         {"entity": "media_player.bedside", "name": "Bedside speaker", "alexa": False, "announce": False, "volume": True}

@@ -95,13 +95,18 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
 
 // ----- the time: two boxes, no neighbour numbers (#42) -----
 
-function clockBoxes(app: WakeupApp, draft: Draft): TemplateResult {
+/** The clock boxes; `change` writes the draft (the editor's by default, the setup flow's own). */
+export function clockBoxes(
+  app: WakeupApp,
+  draft: Pick<Draft, "hour" | "minute">,
+  change: (changes: Partial<Draft>) => void = (c) => set(app, c),
+): TemplateResult {
   return html`<div class="tboxes" role="group" aria-label="Time">
-      ${numBox(draft.hour, 24, "Hour", (v) => set(app, { hour: v }))}<span class="tsep num" aria-hidden="true">:</span>${numBox(
+      ${numBox(draft.hour, 24, "Hour", (v) => change({ hour: v }))}<span class="tsep num" aria-hidden="true">:</span>${numBox(
         draft.minute,
         60,
         "Minute",
-        (v) => set(app, { minute: v }),
+        (v) => change({ minute: v }),
       )}
     </div>
     <div class="s c">Swipe up or down, or use the arrow keys, to change it.</div>`;
@@ -227,7 +232,12 @@ function fromDays(days: Weekday[]): { repeat: Repeat; days: Weekday[] } {
   return preset ? { repeat: preset.repeat, days: [] } : { repeat: "custom", days };
 }
 
-function repeat(app: WakeupApp, draft: Draft): TemplateResult {
+/** Repeat chips and weekdays; `change` as clockBoxes. */
+export function repeat(
+  app: WakeupApp,
+  draft: Pick<Draft, "repeat" | "days">,
+  change: (changes: Partial<Draft>) => void = (c) => set(app, c),
+): TemplateResult {
   const days = new Set(daysOf(draft.repeat, draft.days));
   return html`<div class="chips" role="radiogroup" aria-label="Repeat">
       ${[...REPEATS, { repeat: "custom" as Repeat, label: "Custom", days: [] }].map(
@@ -237,7 +247,7 @@ function repeat(app: WakeupApp, draft: Draft): TemplateResult {
             role="radio"
             aria-checked=${draft.repeat === r.repeat ? "true" : "false"}
             @click=${() =>
-              set(app, r.repeat === "custom" ? { repeat: "custom", days: daysOf(draft.repeat, draft.days) } : { repeat: r.repeat, days: [] })}
+              change(r.repeat === "custom" ? { repeat: "custom", days: daysOf(draft.repeat, draft.days) } : { repeat: r.repeat, days: [] })}
           >
             ${r.label}
           </button>`,
@@ -254,7 +264,7 @@ function repeat(app: WakeupApp, draft: Draft): TemplateResult {
               const next = new Set(days);
               if (next.has(w.day)) next.delete(w.day);
               else next.add(w.day);
-              set(app, fromDays(WEEK.map((x) => x.day).filter((d) => next.has(d))));
+              change(fromDays(WEEK.map((x) => x.day).filter((d) => next.has(d))));
             }}
           >
             <span>${w.letter}</span>

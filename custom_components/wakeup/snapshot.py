@@ -646,6 +646,17 @@ def build_targets(hass: HomeAssistant, hub: WakeupHub) -> dict[str, Any]:
                 "volume": bool(features & target_lookup.MEDIA_VOLUME_SET),
             }
         )
+    phone_ids = {p["device_id"] for p in phones}
+
+    def own_phones(state: Any) -> list[str]:
+        """The Companion phones of a person: the devices of their device trackers (the setup flow)."""
+        found = []
+        for tracker in state.attributes.get("device_trackers") or []:
+            reg = entities.async_get(tracker)
+            if reg and reg.device_id in phone_ids and reg.device_id not in found:
+                found.append(reg.device_id)
+        return found
+
     return {
         "people": [
             {
@@ -653,6 +664,8 @@ def build_targets(hass: HomeAssistant, hub: WakeupHub) -> dict[str, Any]:
                 "name": s.name or s.entity_id,
                 "picture": s.attributes.get("entity_picture"),
                 "added": s.entity_id in added,
+                "user_id": s.attributes.get("user_id"),
+                "phones": own_phones(s),
             }
             for s in _states(hass, "person")
         ],

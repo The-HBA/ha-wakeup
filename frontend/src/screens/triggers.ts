@@ -16,7 +16,7 @@ const PREVIEW_PAUSE_MS = 500;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^\d{2}:\d{2}(:\d{2})?$/;
 
 /** Entities that hold a time: timestamp sensors, sun, input_datetime, time (DESIGN.md v0.3 10). */
-const TIME_ENTITY: EntityFilter = (id, attrs) => {
+export const TIME_ENTITY: EntityFilter = (id, attrs) => {
   const domain = id.split(".")[0];
   if (domain === "sun" || domain === "input_datetime" || domain === "time") return true;
   return domain === "sensor" && attrs.device_class === "timestamp";

@@ -42,6 +42,7 @@ import { refreshSetCheck, renderSetForm } from "./screens/sets";
 import { renderConditionForm } from "./screens/conditions";
 import { renderSettings, renderLook } from "./screens/settings";
 import { renderPicker, renderRestore } from "./screens/people";
+import { openSetup, renderSetup, wantsSetup, type SetupFlow } from "./screens/setup";
 
 /** The parts of Home Assistant's `hass` object the view uses. */
 export interface HassConnection {
@@ -242,6 +243,8 @@ export class WakeupApp extends LitElement {
     entDraft: { state: true },
     setDraft: { state: true },
     config: { state: true },
+    flow: { state: true },
+    users: { state: true },
   };
 
   hass?: Hass;
@@ -274,6 +277,12 @@ export class WakeupApp extends LitElement {
   placeDraft: PlaceDraft | null = null;
   entDraft: EntryDraft | null = null;
   setDraft: SetDraft | null = null;
+  /** The setup flow while it is open (RULES.md 17). */
+  flow: SetupFlow | null = null;
+  /** Finished or skipped in this session: it does not open by itself again before the snapshot says so. */
+  flowClosed = false;
+  /** Home Assistant's users (admins only, `config/auth/list`), for "These users see everyone". */
+  users: { id: string; name: string }[] | null = null;
 
   private unsubscribe?: Promise<() => Promise<void>>;
   private connection?: HassConnection;
@@ -385,6 +394,7 @@ export class WakeupApp extends LitElement {
     this.snapshot = snapshot;
     this.pending = {};
     if (first) this.tabFromUrl();
+    if (!this.flow && !this.flowClosed && wantsSetup(this)) openSetup(this);
   }
 
   // ----- commands -----
@@ -419,12 +429,24 @@ export class WakeupApp extends LitElement {
     this.ui = { ...this.ui, [key]: value };
   }
 
+  /** `wakeup/targets` (any user since v0.4: the setup flow and own devices need it). */
   async loadTargets(force = false): Promise<Targets | null> {
-    if (!this.snapshot?.admin) return null;
+    if (!this.snapshot) return null;
     if (this.targets && !force) return this.targets;
     const answer = await this.call("wakeup/targets", {});
     if (answer) this.targets = answer as unknown as Targets;
     return this.targets;
+  }
+
+  /** The home's people users (not system users), for admins. */
+  async loadUsers(): Promise<void> {
+    if (!this.admin || !this.hass || this.users) return;
+    try {
+      const list = await this.hass.callWS<{ id: string; name: string; system_generated: boolean; is_active: boolean }[]>({ type: "config/auth/list" });
+      this.users = list.filter((u) => !u.system_generated && u.is_active).map((u) => ({ id: u.id, name: u.name || u.id }));
+    } catch (err) {
+      this.toast(`Cannot read the users: ${errorText(err)}`);
+    }
   }
 
   async loadSounds(): Promise<void> {
@@ -549,6 +571,7 @@ export class WakeupApp extends LitElement {
     const sounds = tab === "sounds";
     this.tab = sounds ? "devices" : tab;
     this.ui = {};
+    if (this.tab === "settings") void this.loadUsers();
     if (this.tab === "devices") {
       void this.loadSounds();
       if (this.admin) void this.loadTargets();
@@ -611,15 +634,19 @@ export class WakeupApp extends LitElement {
     const ringing = this.ringing;
     if (ringing) return html`${renderRinging(this, ringing)}${this.renderSnack()}`;
     if (onlyRinging) return nothing;
+    if (this.flow) return html`${renderSetup(this)}${this.renderSheet()}${this.renderSnack()}`;
     const person = this.person;
     if (!person) {
       return html`<div class="app">
           ${this.renderAppBar()}
           <div class="empty">
-            No person has alarms yet.
+            ${this.admin ? "No person has alarms yet." : "You have no alarms yet."}
+            <button class="btn" data-action="run-setup" @click=${() => openSetup(this)}>
+              ${icon("alarm")} ${this.admin ? "Set up Wake-up" : "Set up my alarms"}
+            </button>
             ${this.admin
-              ? html`<button class="btn" @click=${() => this.openPicker()}>${icon("plus")} Add a person</button>`
-              : html`<span>An admin can add people.</span>`}
+              ? html`<button class="btn ghost" @click=${() => this.openPicker()}>${icon("plus")} Add a person</button>`
+              : nothing}
           </div>
         </div>
         ${this.renderSheet()} ${this.renderSnack()}`;

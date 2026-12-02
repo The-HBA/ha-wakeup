@@ -14,7 +14,7 @@ import { openEntry } from "./entries";
 
 /** Domains an action can change (ARCHITECTURE.md "Actions"): the kinds' own and those with turn_on/turn_off. */
 const ACTION_DOMAINS = new Set(["light", "cover", "climate", "button", "input_button", "script", "scene", "switch", "fan", "input_boolean", "media_player", "humidifier", "siren", "valve", "water_heater", "vacuum"]);
-const ACTIONABLE = (id: string): boolean => ACTION_DOMAINS.has(id.split(".")[0]);
+export const ACTIONABLE = (id: string): boolean => ACTION_DOMAINS.has(id.split(".")[0]);
 const FADE = { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 };
 
 export function renderActions(app: WakeupApp, person: Person): TemplateResult {
@@ -80,7 +80,7 @@ function set(app: WakeupApp, changes: Partial<WithoutId<ActionConfig>>): void {
 }
 
 /** The kind fields for a kind and a choice of "Do" (cleared fields of other kinds). */
-function kindFields(kind: ActionKind, entity: string, app: WakeupApp): Partial<ActionConfig> {
+export function kindFields(kind: ActionKind, entity: string, app: WakeupApp): Partial<ActionConfig> {
   const clear = {
     brightness_pct: undefined,
     color_temp_kelvin: undefined,
@@ -102,7 +102,7 @@ function kindFields(kind: ActionKind, entity: string, app: WakeupApp): Partial<A
 }
 
 /** "Do" chips by kind (DESIGN.md v0.3 11). */
-function doChips(app: WakeupApp, d: ActDraft): TemplateResult {
+export function doChips(app: WakeupApp, d: ActDraft): TemplateResult {
   const c = d.config;
   const entity = c.entities[0] ?? "";
   const chip = (label: string, on: boolean, pick: () => void): TemplateResult =>

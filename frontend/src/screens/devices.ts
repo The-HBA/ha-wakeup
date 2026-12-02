@@ -209,7 +209,7 @@ function expanded(app: WakeupApp, person: Person, d: Device): TemplateResult {
       : nothing}
     <div class="exp-btns">
       <button class="btn" data-action="test-device" @click=${() => void app.testRing(d.id)}>Test this device</button>
-      ${admin ? html`<button class="btn ghost" @click=${() => void remove(app, person, d)}>Remove</button>` : nothing}
+      ${app.mayChange(person) ? html`<button class="btn ghost" @click=${() => void remove(app, person, d)}>Remove</button>` : nothing}
     </div>
   </div>`;
 }
@@ -227,7 +227,7 @@ function deviceRow(app: WakeupApp, person: Person, d: Device): TemplateResult {
         aria-controls="dev-${d.id}"
         @click=${() => {
           app.setUi("device", open ? null : d.id);
-          if (!open && app.admin) void app.loadTargets();
+          if (!open && app.mayChange(person)) void app.loadTargets();
         }}
       >
         <span class="dk">${icon(WAY_ICON[d.config.way])}</span>
@@ -251,13 +251,13 @@ export function renderDevices(app: WakeupApp, person: Person): TemplateResult {
   return html`
     ${section(
       `Ring devices for ${person.name}`,
-      app.admin ? html`<button class="lnk" data-action="add-device" @click=${add}>+ Add a device</button>` : nothing,
+      app.mayChange(person) ? html`<button class="lnk" data-action="add-device" @click=${add}>+ Add a device</button>` : nothing,
     )}
     ${person.devices.length
       ? html`<div class="card">${person.devices.map((d) => deviceRow(app, person, d))}</div>`
       : html`<div class="card pad s">
           No ring device chosen: Wake-up rings ${possessive(person.name)} Companion phones.
-          ${app.admin ? html`<button class="lnk inl" @click=${add}>Add a phone, speaker, TTS, siren, Alexa or script.</button>` : nothing}
+          ${app.mayChange(person) ? html`<button class="lnk inl" @click=${add}>Add a phone, speaker, TTS, siren, Alexa or script.</button>` : nothing}
         </div>`}
     <div class="hint">These are the devices an alarm can ring. Each alarm picks which ones, and a sound for each.
       If nothing can ring, Wake-up shows a notification in Home Assistant.</div>

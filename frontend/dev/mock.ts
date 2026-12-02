@@ -13,7 +13,10 @@
  * trigger=<index>|new, trigkind=entity_time|event, action=<index>|new,
  * ring=ringing|snoozed|none, theme=light|dark (Home Assistant's dark mode), mode=auto|light|dark,
  * accent=theme|<hex without #>, admin=1|0, now=<ISO time>, person=<subentry id> (read by the view),
- * notriggers=1 (a home without triggers).
+ * notriggers=1 (a home without triggers), firstrun=1 (a first-run home: no people, places or triggers;
+ * the setup flow opens by itself), nolink=1 (no Home Assistant person linked to the user),
+ * setup=<page 1-6> (drives the setup flow there through its own Next), setupsub=changing,
+ * setupkind=clock|trigger, see=<user ids> (the hub's see_everyone list), skipsetup=1 (the user skipped it).
  */
 import "../src/index";
 import type { WakeupApp, Tab } from "../src/app";
@@ -43,6 +46,7 @@ import { openPlace, openTrigger } from "../src/screens/triggers";
 import { openAction } from "../src/screens/actions";
 import { openEntry } from "../src/screens/entries";
 import { openSet } from "../src/screens/sets";
+import { openSetup, setupNext } from "../src/screens/setup";
 
 const params = new URLSearchParams(window.location.search);
 
@@ -55,6 +59,7 @@ const startFake = Date.parse(
 Date.now = () => startFake + (realDateNow() - startReal);
 
 const admin = params.get("admin") !== "0";
+const firstRun = !!params.get("firstrun");
 
 // ----- the home's entities (made up) -----
 
@@ -125,7 +130,7 @@ for (let i = 0; states && Object.keys(states).length < 412; i++) {
 
 // ----- places and triggers -----
 
-const hubPlaces: PlaceView[] = params.get("notriggers")
+const hubPlaces: PlaceView[] = params.get("notriggers") || firstRun
   ? []
   : [
       { id: "p_a", name: "City A", triggers: 0, people: [], missing: [] },
@@ -146,7 +151,7 @@ function trig(config: TriggerConfig, next: string | null, extra: Partial<Trigger
   };
 }
 
-const hubTriggers: TriggerView[] = params.get("notriggers")
+const hubTriggers: TriggerView[] = params.get("notriggers") || firstRun
   ? []
   : [
       trig({ id: "t_fajra", label: "Fajr", place: "p_a", kind: "entity_time", entity: "sensor.city_a_fajr_prayer", attribute: null }, "2026-12-02T04:32:00+03:00"),
@@ -475,7 +480,7 @@ const snapshot: Snapshot = {
   loaded: true,
   version: "0.4.0",
   admin,
-  me: { person: "sub_alex", setup: "done", see_everyone: admin },
+  me: firstRun ? { person: null, setup: params.get("skipsetup") ? "skipped" : null, see_everyone: admin } : { person: "sub_alex", setup: "done", see_everyone: admin },
   hub: {
     sounds: ["Morning birds.wav", "Soft bells.mp3", "Soft bells iPhone.wav", "default"],
     typed: ["default"],
@@ -486,7 +491,7 @@ const snapshot: Snapshot = {
     time_zone: "Europe/Istanbul",
     triggers: hubTriggers,
     places: hubPlaces,
-    see_everyone: [],
+    see_everyone: (params.get("see") ?? "").split(",").filter(Boolean),
   },
   appearance: {
     home: { accent: "theme", mode: "auto" },
@@ -494,7 +499,7 @@ const snapshot: Snapshot = {
       ? { accent: params.get("accent") && params.get("accent") !== "theme" ? `#${params.get("accent")}` : "theme", mode: (params.get("mode") as "auto" | "light" | "dark") ?? "auto" }
       : null,
   },
-  people: [alex, sam],
+  people: firstRun ? [] : [alex, sam],
 };
 snapshot.people.forEach(refreshNext);
 refreshPlaces();
@@ -567,9 +572,9 @@ function soundsList(): SoundsList {
 
 const targets: Targets = {
   people: [
-    { entity: "person.alex", name: "Alex", picture: null, added: true },
-    { entity: "person.sam", name: "Sam", picture: null, added: true },
-    { entity: "person.riley", name: "Riley", picture: null, added: false },
+    { entity: "person.alex", name: "Alex", picture: null, added: !firstRun, user_id: params.get("nolink") ? null : "u1", phones: ["dev_alex_iphone"] },
+    { entity: "person.sam", name: "Sam", picture: null, added: !firstRun, user_id: "u2", phones: [] },
+    { entity: "person.riley", name: "Riley", picture: null, added: false, user_id: null, phones: [] },
   ],
   phones: [
     { device_id: "dev_alex_iphone", name: "Alex's phone", os: "ios" },
@@ -841,8 +846,15 @@ function answer(msg: Message): unknown {
     case "wakeup/ring/test":
       return {};
     case "wakeup/targets":
-      if (!admin) throw { code: "unauthorized", message: "Unauthorized" };
       return targets;
+    case "config/auth/list":
+      if (!admin) throw { code: "unauthorized", message: "Unauthorized" };
+      return [
+        { id: "u1", name: "Alex", system_generated: false, is_active: true },
+        { id: "u2", name: "Sam", system_generated: false, is_active: true },
+        { id: "u3", name: "Bedside tablet", system_generated: false, is_active: true },
+        { id: "u_sys", name: "Supervisor", system_generated: true, is_active: true },
+      ];
     case "wakeup/sounds/list":
       return soundsList();
     case "wakeup/sounds/rename": {
@@ -888,11 +900,35 @@ function answer(msg: Message): unknown {
       }
       return {};
     case "wakeup/person/add": {
-      const target = msg.entity ? targets.people.find((p) => p.entity === msg.entity) : targets.people.find((p) => !p.added);
-      if (!target) throw { code: "not_found", message: "Person not found" };
+      // As websocket.py: an admin adds anyone (entity required), a user only the person linked to them.
+      const linked = targets.people.find((p) => p.user_id === hass.user.id)?.entity;
+      if (!admin && msg.entity && msg.entity !== linked) throw { code: "unauthorized", message: "You can add only the person linked to your user" };
+      if (!admin && !linked) throw { code: "not_found", message: "No Home Assistant person is linked to your user: an admin has to create a Home Assistant person for you first" };
+      const entity = admin ? msg.entity : linked;
+      if (!entity) throw { code: "invalid_format", message: "Choose the person to add" };
+      const target = targets.people.find((p) => p.entity === entity);
+      if (!target) throw { code: "not_found", message: `Unknown person ${String(entity)}` };
+      if (target.added) throw { code: "invalid_format", message: `${target.entity} is already added` };
       target.added = true;
       const id = `sub_${target.name.toLowerCase()}`;
-      snapshot.people.push({ ...structuredClone(sam), id, name: target.name, person: target.entity, alarms: [] });
+      // As config_flow.new_person: no devices, alarms or actions, one empty default set.
+      snapshot.people.push({
+        ...structuredClone(sam),
+        id,
+        name: target.name,
+        person: target.entity,
+        place: null,
+        defaults: { ...alexDefaults, place: null },
+        condition_sets: setViews([{ id: "cs_new", name: "Asleep", condition: "and", conditions: [] }], "cs_new"),
+        default_set: "cs_new",
+        alarms: [],
+        devices: [],
+        actions: [],
+        trash: [],
+        sound_on: {},
+        next: null,
+      });
+      if (target.user_id === hass.user.id) snapshot.me.person = id;
       return { person: id };
     }
     case "wakeup/person/remove":
@@ -903,7 +939,7 @@ function answer(msg: Message): unknown {
   }
 }
 
-const quiet = new Set(["wakeup/targets", "wakeup/sounds/list", "wakeup/conditions/check", "wakeup/trigger/preview", "wakeup/action/test"]);
+const quiet = new Set(["config/auth/list", "wakeup/targets", "wakeup/sounds/list", "wakeup/conditions/check", "wakeup/trigger/preview", "wakeup/action/test"]);
 
 const hass = {
   connection: {
@@ -961,6 +997,48 @@ async function typeQuery(el: WakeupApp): Promise<void> {
     picker.query = query;
     picker.open = true;
     await picker.updateComplete;
+  }
+}
+
+/** setup=<page>: open the flow (first run: it is open already) and press its Next with made-up answers. */
+async function driveSetup(el: WakeupApp): Promise<void> {
+  const page = Number(params.get("setup") ?? 0);
+  if (!page) return;
+  if (!el.flow) openSetup(el);
+  await new Promise((r) => window.setTimeout(r, 300));
+  const set = (c: Partial<NonNullable<WakeupApp["flow"]>>): void => {
+    if (el.flow) el.flow = { ...el.flow, ...c };
+  };
+  const kind = params.get("setupkind");
+  if (!firstRun) {
+    // A run from Settings in the full home: show the asked page directly.
+    set({ page, sub: (params.get("setupsub") as "changing" | null) ?? "choose", kind: kind === "clock" ? "clock" : "trigger" });
+    return;
+  }
+  for (let at = 1; at < page; at++) {
+    if (at === 3) {
+      set({ kind: "trigger", sub: "changing", source: "sensor.city_a_fajr_prayer", name: "Fajr", differs: true, newPlace: "City A", offset: 20, before: true });
+    }
+    if (at === 5 && el.actDraft) {
+      el.actDraft = {
+        index: null,
+        config: { name: "Bedside lamp", kind: "light", entities: ["light.bedside_lamp"], areas: [], brightness_pct: 100, fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
+      };
+    }
+    await setupNext(el);
+    await new Promise((r) => window.setTimeout(r, 120));
+  }
+  if (page === 3) {
+    if (kind === "clock") set({ kind: "clock" });
+    else if (params.get("setupsub") === "changing") {
+      set({ kind: "trigger", sub: "changing", source: "sensor.city_a_fajr_prayer", name: "Fajr", differs: true, newPlace: "City A", offset: 20, before: true });
+    } else set({ kind: "trigger" });
+  }
+  if (page === 5 && el.actDraft) {
+    el.actDraft = {
+      index: null,
+      config: { name: "Bedside lamp", kind: "light", entities: ["light.bedside_lamp"], areas: [], brightness_pct: 100, fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
+    };
   }
 }
 
@@ -1041,6 +1119,7 @@ async function main(): Promise<void> {
   }
   const action = params.get("action");
   if (action) openAction(el, action === "new" ? null : Number(action));
+  await driveSetup(el);
   // Wait for answers, previews and fonts, then tell the screenshot script.
   await new Promise((r) => window.setTimeout(r, 700));
   await typeQuery(el);

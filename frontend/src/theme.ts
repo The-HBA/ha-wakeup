@@ -68,6 +68,7 @@ const FIXED = `
   --wk-fs-ring-btn: 26px;
   --wk-fs-ring-top: 17px;
   --wk-fs-title: 20px;
+  --wk-fs-setup: 24px;
   --wk-fs-sheet: 18px;
   --wk-fs-big: 18px;
   --wk-fs-name: 15px;
@@ -142,6 +143,9 @@ const FIXED = `
   --wk-caps: 0.04em;
   --wk-caps-wide: 0.06em;
   --wk-z-sheet: 10;
+  --wk-su-bar-h: 4px;
+  --wk-su-dim: 0.35;
+  --wk-su-card-top: 248px;
   --wk-z-ring: 20;
   --wk-z-snack: 30;
   --wk-ring-z-fixed: 9;

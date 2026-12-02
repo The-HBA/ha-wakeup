@@ -11,8 +11,10 @@ import { icon } from "../icons";
 import { section, segments, select, stepper, toggle } from "../ui";
 import { DEFAULT_HEX, HEX, SWATCHES } from "../theme";
 import { renderSetRows } from "./sets";
+import { openSetup } from "./setup";
+import type { PickItem } from "../entity-picker";
 
-const DURATIONS = [
+export const DURATIONS = [
   ...Array.from({ length: 12 }, (_, i) => String((i + 1) * 5)).map((v) => ({ value: v, label: `${v} min` })),
   { value: "indefinite", label: "Indefinite" },
 ];
@@ -29,7 +31,7 @@ function switchRow(app: WakeupApp, person: Person, key: keyof PersonSettings, la
   </div>`;
 }
 
-function stepRow(
+export function stepRow(
   app: WakeupApp,
   person: Person,
   key: "snooze_minutes" | "snooze_limit",
@@ -104,6 +106,23 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
     <div class="actions">
       <button class="btn" data-action="test-ring" @click=${() => void app.testRing()}>${icon("bell")} Test ring</button>
     </div>
+    ${section("Setup and sharing")}
+    <div class="card">
+      <button
+        class="row rowbtn"
+        data-action="run-setup"
+        @click=${async () => {
+          if (await app.call("wakeup/setup/set", { state: null })) {
+            app.flowClosed = false;
+            openSetup(app);
+          }
+        }}
+      >
+        <span class="rl"><span class="pn">Run the setup again</span><span class="s">Add a person or an alarm step by step</span></span>
+        ${icon("chev")}
+      </button>
+      ${app.admin ? seeEveryone(app) : nothing}
+    </div>
     <div class="card">
       <button class="row rowbtn" data-action="look" @click=${() => (app.sheet = "look")}>
         <span class="rl"><span class="pn">Look of the view</span></span>
@@ -132,6 +151,36 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
         </div>`
       : nothing}
   `;
+}
+
+/** "These users see everyone" (admins, RULES.md 18): users on shared screens see every person. */
+function seeEveryone(app: WakeupApp): TemplateResult {
+  const chosen = app.snapshot?.hub.see_everyone ?? [];
+  const users = app.users;
+  const name = (id: string): string => users?.find((u) => u.id === id)?.name ?? "Unknown user";
+  const save = (list: string[]): void => void app.call("wakeup/hub/update", { changes: { see_everyone: list } });
+  const items: PickItem[] = (users ?? [])
+    .filter((u) => !chosen.includes(u.id))
+    .map((u) => ({ value: u.id, name: u.name, detail: "Home Assistant user" }));
+  return html`<div class="f su-see">
+    <span class="pn">These users see everyone</span>
+    <span class="s">For shared screens such as a bedside tablet: they see every person and can stop or snooze any alarm; they still change
+      only their own.</span>
+    ${chosen.length
+      ? html`<div class="chips" role="list" aria-label="Users who see everyone">
+          ${chosen.map(
+            (id) => html`<span class="rep on" role="listitem">${name(id)}
+              <button class="x" aria-label="Remove ${name(id)}" @click=${() => save(chosen.filter((c) => c !== id))}>${icon("close")}</button></span>`,
+          )}
+        </div>`
+      : nothing}
+    ${users
+      ? items.length
+        ? html`<wk-entity-picker label="Add a user" placeholder="Search users" .items=${items} .value=${""}
+            @picked=${(e: CustomEvent<{ value: string }>) => save([...chosen, e.detail.value])}></wk-entity-picker>`
+        : html`<span class="s">Every user is in the list.</span>`
+      : html`<span class="s">Loading the users…</span>`}
+  </div>`;
 }
 
 /** "Look of the view" (DESIGN.md screen 7, #34), opened from Settings as a sheet. */
