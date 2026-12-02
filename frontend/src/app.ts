@@ -440,7 +440,7 @@ export class WakeupApp extends LitElement {
 
   /** The home's people users (not system users), for admins. */
   async loadUsers(): Promise<void> {
-    if (!this.admin || !this.hass || this.users) return;
+    if (!this.admin || !this.hass) return;
     try {
       const list = await this.hass.callWS<{ id: string; name: string; system_generated: boolean; is_active: boolean }[]>({ type: "config/auth/list" });
       this.users = list.filter((u) => !u.system_generated && u.is_active).map((u) => ({ id: u.id, name: u.name || u.id }));

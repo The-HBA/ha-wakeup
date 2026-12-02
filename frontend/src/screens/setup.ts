@@ -53,6 +53,8 @@ export interface SetupFlow {
   before: boolean;
   /** What the pages made (kept on Back, updated on the next Next). */
   trigger: string | null;
+  /** The answers the trigger was made from ("entity|name|place|"), so Next after Back reuses it. */
+  made: string;
   alarm: string | null;
   action: string | null;
   /** Page 5: when the action runs. */
@@ -95,6 +97,7 @@ export function openSetup(app: WakeupApp): void {
     offset: 0,
     before: true,
     trigger: null,
+    made: "",
     alarm: null,
     action: null,
     actWhen: "before",
@@ -185,6 +188,13 @@ async function triggerFor(app: WakeupApp, person: Person): Promise<string | null
   if (!flow) return null;
   if (flow.source.startsWith("trigger:")) return flow.source.slice("trigger:".length);
   const entity = flow.source;
+  const made = flow.trigger ? triggerById(app, flow.trigger) : undefined;
+  if (flow.trigger && flow.made === `${entity}|${flow.name.trim()}|${flow.differs ? flow.place : ""}|${flow.newPlace ?? ""}`) {
+    // Next again after Back with the same answers: the trigger this run made (it may not be in the snapshot yet).
+    if (made || !app.isConnected) return flow.trigger;
+    await waitFor(app, () => !!triggerById(app, flow.trigger));
+    return flow.trigger;
+  }
   const label = flow.name.trim() || entityName(app.hass, entity);
   let place: string | null = flow.differs ? flow.place || null : null;
   if (flow.differs && flow.newPlace !== null) {
@@ -212,9 +222,11 @@ async function triggerFor(app: WakeupApp, person: Person): Promise<string | null
       t.config.label.trim().toLowerCase() === label.toLowerCase(),
   );
   if (same) return same.config.id;
+  const key = `${entity}|${flow.name.trim()}|${flow.differs ? place ?? "" : ""}|`;
   const trigger: WithoutId<TriggerConfig> = { label, place, kind: "entity_time", entity, attribute };
   const answer = await app.call("wakeup/triggers/add", { trigger });
   const id = answer && typeof answer.trigger === "string" ? answer.trigger : null;
+  if (id) set(app, { trigger: id, made: key });
   if (id && place && !person.place) await app.call("wakeup/person/update", { person: person.id, changes: { place } });
   return id;
 }
@@ -248,8 +260,14 @@ async function saveAlarm(app: WakeupApp): Promise<boolean> {
       days: [],
     };
   }
-  if (flow.alarm && person.alarms.some((a) => a.config.id === flow.alarm)) {
-    return !!(await app.call("wakeup/alarm/update", { person: person.id, alarm: flow.alarm, changes }));
+  if (flow.alarm) {
+    // Made by this run: wait until the snapshot has it (alarm/add reloads the entry), then change it.
+    const alarm = flow.alarm;
+    if (!(await waitFor(app, () => !!flowPerson(app)?.alarms.some((a) => a.config.id === alarm)))) {
+      app.toast("Wake-up did not show the first alarm yet: try Next again");
+      return false;
+    }
+    return !!(await app.call("wakeup/alarm/update", { person: person.id, alarm, changes }));
   }
   const answer = await app.call("wakeup/alarm/add", { person: person.id, alarm: { ...changes, enabled: true } });
   const id = answer && typeof answer.alarm === "string" ? answer.alarm : null;
@@ -398,7 +416,7 @@ function pageWho(app: WakeupApp): TemplateResult {
     body = html`<div class="card pad s" data-empty="person">
       ${app.admin
         ? "Home Assistant has no person yet. Add one in Settings, People, then run this setup again."
-        : "No Home Assistant person is linked to your user: an admin has to create a Home Assistant person for you first. Skip setup for now, and run it again from the Alarms tab once that is done."}
+        : "No Home Assistant person is linked to your user: an admin has to create a Home Assistant person for you first. Skip setup for now, and press Set up my alarms once that is done."}
     </div>`;
   } else {
     body = html`<div class="su-opts" role="radiogroup" aria-label="Who is it for?">
@@ -435,7 +453,7 @@ function pageAlarms(app: WakeupApp): TemplateResult {
     <div class="su-card" role="dialog" aria-label="Your alarms">
       <div class="su-top">
         <h2 class="pn">Your alarms</h2>
-        <button class="lnk strong" data-action="skip-setup" @click=${() => void close(app, "skipped")}>Skip setup</button>
+        <button class="lnk strong" data-action="skip-setup" ?disabled=${flow.busy} @click=${() => void close(app, "skipped")}>Skip setup</button>
       </div>
       <p class="s">
         The next alarm is at the top. Each alarm has its own switch, devices and actions. Tap an alarm to change it; Restore brings
@@ -444,8 +462,8 @@ function pageAlarms(app: WakeupApp): TemplateResult {
       <div class="su-cfoot">
         <span class="s">step ${flow.page} of ${PAGES}</span>
         <span class="grow"></span>
-        <button class="lnk strong" data-action="setup-back" @click=${() => back(app)}>Back</button>
-        <button class="btn" data-action="setup-next" @click=${() => void setupNext(app)}>Next</button>
+        <button class="lnk strong" data-action="setup-back" ?disabled=${flow.busy} @click=${() => back(app)}>Back</button>
+        <button class="btn" data-action="setup-next" ?disabled=${flow.busy} @click=${() => void setupNext(app)}>Next</button>
       </div>
     </div>
   </div>`;
