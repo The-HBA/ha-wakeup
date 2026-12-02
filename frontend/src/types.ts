@@ -191,7 +191,8 @@ export interface DeviceConfig {
   tts_engine?: string;
   message?: string;
   tone?: string;
-  alexa_type?: "announce" | "tts";
+  /** "sound" (v0.3): an Alexa built-in sound ID per round (AlarmDevice.sound, else the device's sound select). */
+  alexa_type?: "announce" | "tts" | "sound";
 }
 
 export interface Device {
@@ -337,6 +338,360 @@ export interface Commands {
       prayer_entry: string | null;
       home_zone: string;
     }>;
+  }; // admin -> {}
+}
+
+// ===== v0.3 (ARCHITECTURE.md "Data shapes" and "Websocket commands") =====
+// Written first in P3.S2; websocket.py builds them from P3.S5 and tests/test_websocket.py checks
+// the keys. The view switches to these in P3.S6, when the v0.2 shapes above are removed.
+// `null` in an AlarmConfig field always means "the person's default" (Q3).
+
+export interface Duration {
+  hours?: number;
+  minutes?: number;
+  seconds?: number;
+}
+
+/** Exactly what Home Assistant's trigger schema takes; the view offers state and numeric_state only. */
+export type EventTriggerConfig =
+  | {
+      platform: "state";
+      entity_id: string | string[];
+      from?: string | string[];
+      to?: string | string[];
+      for?: Duration;
+    }
+  | {
+      platform: "numeric_state";
+      entity_id: string | string[];
+      above?: number | string;
+      below?: number | string;
+      for?: Duration;
+    };
+
+/** A time read from an entity: its state, or `attribute` (sun.sun next_rising). */
+export interface EntityTimeTrigger {
+  id: string;
+  label: string;
+  /** Shown as "label - place"; the person's place re-points alarms to the same label there. */
+  place: string | null;
+  kind: "entity_time";
+  entity: string;
+  attribute: string | null;
+}
+
+export interface EventTrigger {
+  id: string;
+  label: string;
+  place: string | null;
+  kind: "event";
+  trigger: EventTriggerConfig;
+}
+
+/** One trigger of the hub's options (`wakeup/triggers/set` sends the full list). */
+export type TriggerConfig = EntityTimeTrigger | EventTrigger;
+
+/** Any Home Assistant condition config; the view's forms write state, not, numeric_state, zone and time. */
+export interface ConditionItem {
+  condition: string;
+  [key: string]: unknown;
+}
+
+export interface ConditionSet {
+  condition: "and" | "or";
+  conditions: ConditionItem[];
+}
+
+export type ActionKind = "light" | "on" | "off" | "climate" | "cover" | "press" | "script" | "scene";
+/** null: asleep for offsets up to 0, always after the alarm. */
+export type ActionWhen = "asleep" | "always";
+
+export interface LightFade {
+  /** null: the minutes before the alarm (-offset), else 15. */
+  minutes: number | null;
+  start_pct: number;
+  end_pct: number;
+  start_kelvin: number;
+  end_kelvin: number;
+}
+
+/** One action of the person's library (the Actions tab); `wakeup/actions/set` sends the full list. */
+export interface ActionConfig {
+  id: string;
+  name: string;
+  kind: ActionKind;
+  entities: string[];
+  /** Light actions only. */
+  areas: string[];
+  /** Minutes before (negative) or after the alarm; an alarm may override it. */
+  offset: number;
+  when: ActionWhen | null;
+  /** The action's own conditions (a zone: no lights in an empty house). */
+  conditions: ConditionSet | null;
+  // light
+  brightness_pct?: number | null;
+  color_temp_kelvin?: number | null;
+  transition?: number | null;
+  fade?: LightFade | null;
+  // climate
+  hvac_mode?: string;
+  temperature?: number | null;
+  // cover
+  position?: number;
+  ramp_minutes?: number;
+  // script
+  variables?: Record<string, unknown>;
+}
+
+export type AlarmWhen = { kind: "clock"; time: string } | { kind: "trigger"; trigger: string; offset: number };
+export type RingMinutes = 5 | 10 | 15 | 20 | 25 | 30 | 35 | 40 | 45 | 50 | 55 | 60 | "indefinite";
+
+export interface AlarmDevice {
+  /** A ring device's id. */
+  device: string;
+  /** A sound name (an Alexa sound ID for alexa_type "sound"); null: the device's own. */
+  sound: string | null;
+  volume: number | null;
+}
+
+export interface SnoozeConfig {
+  enabled: boolean;
+  /** 1..30 */
+  minutes: number;
+  /** 0..10 */
+  count: number;
+}
+
+export interface AlarmAction {
+  action: string;
+  /** null: the action's own offset. */
+  offset: number | null;
+}
+
+export type DefaultField = "ring_minutes" | "snooze" | "conditions" | "devices";
+
+/** One alarm as stored in the person subentry (model.py validate_alarm). */
+export interface AlarmConfig {
+  id: string;
+  name: string;
+  when: AlarmWhen;
+  repeat: Repeat;
+  /** Weekdays for repeat "custom", Monday 0 to Sunday 6 (AlarmView.days has the names). */
+  days: number[];
+  /** Event triggers only: when a firing counts ("HH:MM", crosses midnight when after > before). */
+  window: { after: string; before: string } | null;
+  conditions: ConditionSet | null;
+  devices: AlarmDevice[] | null;
+  ring_minutes: RingMinutes | null;
+  snooze: SnoozeConfig | null;
+  actions: AlarmAction[];
+}
+
+export interface UsedBy {
+  person: string;
+  alarm: string;
+  name: string;
+}
+
+export interface TriggerView {
+  config: TriggerConfig;
+  /** "Fajr - City A". */
+  name: string;
+  /** The next trigger time (entity time), or null (unknown, or an event trigger). */
+  next: string | null;
+  estimated: boolean;
+  /** The entity's value as read, or null. */
+  value: string | null;
+  /** Why there is no time ("entity not found", "unavailable"), or null. */
+  error: string | null;
+  used_by: UsedBy[];
+}
+
+export interface AlarmEffective {
+  /** The trigger used now (after the place rule), or null for clock alarms. */
+  trigger: string | null;
+  trigger_name: string | null;
+  ring_minutes: RingMinutes;
+  snooze: SnoozeConfig;
+  devices_text: string;
+  conditions_text: string;
+  defaults: DefaultField[];
+}
+
+export interface AlarmView {
+  config: AlarmConfig;
+  // The alarm's entity-backed store values.
+  enabled: boolean;
+  /** "HH:MM", clock alarms. */
+  time: string;
+  repeat: Repeat;
+  days: Weekday[];
+  /** "random" or a sound name. */
+  sound: string;
+  trigger: string | null;
+  offset: number;
+  effective: AlarmEffective;
+  /** When it rings next; null when off, unknown, or on an event trigger. */
+  next: string | null;
+  estimated: boolean;
+  /** The alarm's own asleep result now (null: unknown). */
+  asleep: boolean | null;
+  error: string | null;
+}
+
+export interface ActionView {
+  config: ActionConfig;
+  /** The action_on value. */
+  on: boolean;
+  /** "Lamp on, fade 1 % to 100 % over 15 min". */
+  summary: string;
+  used_by: UsedBy[];
+  last: { at: string; result: string } | null;
+}
+
+export interface ConditionView {
+  config: ConditionSet;
+  /** Each item in words. */
+  text: string;
+  error: string | null;
+}
+
+/** The person's entity-backed defaults and switches (`wakeup/person/update` changes them). */
+export interface PersonSettingsV3 {
+  place: string | null;
+  /** "5".."60" or "indefinite". */
+  ring_duration: string;
+  snooze_on: boolean;
+  snooze_minutes: number;
+  snooze_limit: number;
+  ring_when_unknown: boolean;
+  /** The master switch of all the person's alarms. */
+  alarms_on: boolean;
+}
+
+export interface RingV3 {
+  ring_id: string;
+  /** The alarm's name. */
+  name: string;
+  /** The alarm's id (null for a test ring). */
+  alarm: string | null;
+  kind: "clock" | "trigger" | "test";
+  started: string;
+  deadline: string | null;
+  snooze_on: boolean;
+  snoozes: number;
+  snooze_limit: number;
+  snoozes_left: number;
+  snoozed_until: string | null;
+  snooze_minutes: number;
+  devices: string[];
+}
+
+export interface NextV3 {
+  time: string;
+  name: string;
+  kind: "clock" | "trigger";
+  alarm_id: string;
+  trigger: string | null;
+  estimated: boolean;
+  devices: string[];
+}
+
+export interface TrashedAlarmV3 {
+  config: AlarmConfig;
+  time: string;
+  repeat: Repeat;
+}
+
+export interface PersonV3 {
+  id: string;
+  name: string;
+  person: string;
+  picture: string | null;
+  state: AlarmState;
+  /** The default set's result now (null: unknown); `asleep_assumed` when every item was unknown. */
+  asleep: boolean | null;
+  asleep_assumed: boolean;
+  ring: RingV3 | null;
+  next: NextV3 | null;
+  place: string | null;
+  defaults: PersonSettingsV3;
+  conditions: ConditionView;
+  alarms: AlarmView[];
+  trash: TrashedAlarmV3[];
+  devices: Device[];
+  actions: ActionView[];
+}
+
+export interface HubV3 {
+  sounds: string[];
+  typed: string[];
+  panel: boolean;
+  tts_engine: string | null;
+  media_ok: boolean;
+  home_zone: string;
+  time_zone: string;
+  triggers: TriggerView[];
+  /** Distinct trigger places, sorted. */
+  places: string[];
+}
+
+export interface SnapshotV3 {
+  loaded: boolean;
+  version: string;
+  admin: boolean;
+  me: string | null;
+  hub: HubV3;
+  appearance: { home: Appearance; me: Appearance | null };
+  people: PersonV3[];
+}
+
+/** `wakeup/conditions/check`: the form's "Right now" line. */
+export interface ConditionCheck {
+  result: boolean;
+  assumed: boolean;
+  items: { text: string; result: boolean | null; frozen: boolean }[];
+}
+
+/** `wakeup/trigger/preview`. */
+export interface TriggerPreview {
+  ok: boolean;
+  value: string | null;
+  next: string | null;
+  error: string | null;
+}
+
+/** v0.3 commands: type -> fields (answers in comments). Kept from v0.2 with the same fields:
+ * alarm/delete, alarm/restore, person/add, person/remove, devices/set, ring/stop, ring/snooze,
+ * ring/test, targets, sounds/list, sounds/rename, appearance/set. Removed: groups/set, sensors/set. */
+export interface CommandsV3 {
+  "wakeup/alarm/add": { person: string; alarm: Partial<Omit<AlarmConfig, "id">> & { name: string; when: AlarmWhen } }; // -> { alarm: id }
+  /** null resets a field to the person's default. */
+  "wakeup/alarm/update": {
+    person: string;
+    alarm: string;
+    changes: Partial<Omit<AlarmConfig, "id">> & Partial<{ enabled: boolean; sound: string }>;
+  }; // -> {}
+  "wakeup/person/update": {
+    person: string;
+    changes: Partial<PersonSettingsV3> &
+      Partial<{
+        ring_on: Record<string, boolean>;
+        ring_sound: Record<string, string>;
+        volume: Record<string, number>;
+        sound_on: Record<string, boolean>;
+        action_on: Record<string, boolean>;
+      }>;
+  }; // -> {}
+  "wakeup/conditions/set": { person: string; conditions: ConditionSet }; // own person, else admin -> {} (invalid_format with HA's text)
+  "wakeup/conditions/check": { person: string; conditions: ConditionSet; alarm?: string }; // -> ConditionCheck
+  "wakeup/triggers/set": { triggers: TriggerConfig[] }; // admin -> {} (invalid_format names the trigger; not_allowed lists alarms still using a deleted one)
+  "wakeup/trigger/preview": { trigger: TriggerConfig }; // admin -> TriggerPreview
+  "wakeup/actions/set": { person: string; actions: ActionConfig[] }; // admin -> {} (a removed action leaves the alarms that chose it)
+  "wakeup/action/test": { person: string; action: string }; // admin -> { result }
+  "wakeup/sounds/iphone_copy": { name: string }; // admin -> { name } (not_allowed, not_found, unavailable without ffmpeg)
+  "wakeup/hub/update": {
+    changes: Partial<{ typed: string[]; panel: boolean; tts_engine: string | null; home_zone: string }>;
   }; // admin -> {}
 }
 

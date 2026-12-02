@@ -1,0 +1,587 @@
+"""Config entry migrations: version 1 to 2 (#32) and version 2 to 3 (ARCHITECTURE.md "Migration").
+
+``plan_v3`` is pure: it takes a snapshot of the entry (options, every person's subentry data
+and store values, the Islamic Prayer Times entries) and returns the version 3 shapes, so the
+migration is tested without Home Assistant. ``async_migrate_v3`` reads that snapshot and
+applies the plan. Version 2 to 3 is not called by ``async_migrate_entry`` until P3.S3, so
+main keeps running v0.2. RULES.md 8: the migration must never lose an alarm.
+"""
+
+from __future__ import annotations
+
+import copy
+from datetime import datetime
+import hashlib
+import logging
+import re
+from typing import Any
+import uuid
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import slugify
+
+from . import engine, fade, model, ways
+from .const import (
+    CONF_PANEL,
+    CONF_PERSON,
+    CONF_RING_DEVICES,
+    CONF_RING_SCRIPT,
+    CONF_WAKE_GROUPS,
+    CONF_WAKE_SCRIPT,
+    DEV_DEVICE_ID,
+    DEV_ENTITY,
+    DEV_ID,
+    DEV_SCRIPT,
+    DEV_WAY,
+    DOMAIN,
+    GRP_FADE,
+    GRP_SCRIPT,
+    GRP_WAY,
+    GRP_WAY_LIGHTS,
+    GRP_WAY_SCRIPT,
+    PRAYER_DOMAIN,
+    PRAYER_SENSOR_KEYS,
+    SUBENTRY_PERSON,
+)
+from .store import SettingsStore
+
+_LOGGER = logging.getLogger(__name__)
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Bring an entry up to the version this code reads (2 until P3.S3 wires version 3)."""
+    if entry.version > 2:
+        return False  # a newer Wake-up wrote this entry
+    if entry.version == 1:
+        migrate_v1_to_2(hass, entry)
+    return True
+
+
+# ----- version 1 to 2 (#32), moved here from __init__.py unchanged -----
+
+
+def _migrate_device(device: dict[str, Any], ring_script: str | None, platform_of: Any) -> dict[str, Any]:
+    """A v0.1 ring device in the version 2 shape: the old ringing script, else the target's default way."""
+    new = dict(device)
+    new.setdefault(DEV_ID, uuid.uuid4().hex[:8])
+    if ring_script:
+        new[DEV_WAY] = ways.WAY_SCRIPT
+        new[DEV_SCRIPT] = ring_script
+    else:
+        entity = new.get(DEV_ENTITY) or ""
+        domain = entity.split(".", 1)[0] if entity else "device"
+        new[DEV_WAY] = ways.default_way(domain, platform_of(entity) if entity else None)
+        if new[DEV_WAY] == ways.WAY_SCRIPT:
+            new[DEV_SCRIPT] = entity
+    return new
+
+
+def migrate_v1_to_2(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Version 1 to 2 (#32): devices and wake groups keep the old hub scripts, so nothing changes."""
+    options = dict(entry.options)
+    # v0.1 used these defaults when the option was missing; empty means none was chosen.
+    ring_script = options.pop(CONF_RING_SCRIPT, "script.wake_up") or None
+    wake_script = options.pop(CONF_WAKE_SCRIPT, "script.wake_lights") or None
+    options.setdefault(CONF_PANEL, True)
+    registry = er.async_get(hass)
+
+    def platform_of(entity_id: str) -> str | None:
+        reg = registry.async_get(entity_id)
+        return reg.platform if reg else None
+
+    for subentry in list(entry.subentries.values()):
+        if subentry.subentry_type != SUBENTRY_PERSON:
+            continue
+        data = dict(subentry.data)
+        devices = [dict(d) for d in data.get(CONF_RING_DEVICES) or [] if d.get(DEV_ENTITY) or d.get(DEV_DEVICE_ID)]
+        if not devices:
+            # v0.1 rang the person when no device was chosen; keep that through the script.
+            devices = [{DEV_ID: slugify(data[CONF_PERSON]) or "person", DEV_ENTITY: data[CONF_PERSON]}]
+        data[CONF_RING_DEVICES] = [_migrate_device(d, ring_script, platform_of) for d in devices]
+        groups = []
+        for group in data.get(CONF_WAKE_GROUPS) or []:
+            group = {**group, GRP_FADE: False}
+            if wake_script:
+                group[GRP_WAY] = GRP_WAY_SCRIPT
+                group[GRP_SCRIPT] = wake_script
+            else:
+                group[GRP_WAY] = GRP_WAY_LIGHTS
+            groups.append(group)
+        data[CONF_WAKE_GROUPS] = groups
+        hass.config_entries.async_update_subentry(entry, subentry, data=data)
+    hass.config_entries.async_update_entry(entry, options=options, version=2, minor_version=1)
+    _LOGGER.info("Wake-up settings moved to version 2: devices and wake groups keep their scripts")
+
+
+# ----- version 2 to 3: the pure plan -----
+
+# The store keeps the v0.2 values of people not yet migrated under this key until the entry
+# is version 3, so a retry after a stop between the store and the subentries loses nothing.
+V2_BACKUP = "v2_backup"
+
+# v0.2 store defaults (const.PERSON_DEFAULTS and ALARM_DEFAULTS of v0.2.0).
+V2_PERSON_DEFAULTS: dict[str, Any] = {
+    "city": None,
+    "offset_fajr": 0,
+    "offset_dhuhr": 0,
+    "offset_jummah": 0,
+    "lights_lead": 5,
+    "prayer_fajr": False,
+    "prayer_dhuhr": False,
+    "prayer_jummah": False,
+    "clock_alarms_on": True,
+    "prayer_alarms_on": True,
+}
+V2_ALARM_DEFAULTS: dict[str, Any] = {"enabled": False, "time": "07:00:00", "repeat": "every_day", "sound": "random"}
+V2_DATA_KEYS = ("asleep_sensors", "asleep_mode", "wake_groups")
+REMOVED_STORE_KEYS = (
+    "city",
+    "offset_fajr",
+    "offset_dhuhr",
+    "offset_jummah",
+    "lights_lead",
+    "prayer_fajr",
+    "prayer_dhuhr",
+    "prayer_jummah",
+    "use_sensor",
+    "wake_on",
+    "clock_alarms_on",
+    "prayer_alarms_on",
+    "lights_done",
+)
+# v0.2's "active" rule for a wake group's only_when entities, as a state condition.
+INACTIVE = ["off", "unavailable", "unknown", "idle", "standby", "closed", "not_home"]
+DHUHR_DAYS = [0, 1, 2, 3, 5, 6]
+JUMMAH_DAYS = [engine.FRIDAY]
+PRAYER_ALARMS = (
+    # (alarm id, name, trigger label, offset key, switch key, repeat, days)
+    ("fajr", "Fajr", "Fajr", "offset_fajr", "prayer_fajr", "every_day", []),
+    ("dhuhr", "Dhuhr", "Dhuhr", "offset_dhuhr", "prayer_dhuhr", "custom", DHUHR_DAYS),
+    ("jummah", "Jummah", "Dhuhr", "offset_jummah", "prayer_jummah", "custom", JUMMAH_DAYS),
+)
+
+
+def is_v2_person(data: dict[str, Any]) -> bool:
+    """True while a person subentry still has the version 2 shape."""
+    return any(key in data for key in V2_DATA_KEYS) or any("when" not in a for a in data.get("alarms") or [])
+
+
+def _derived_id(*parts: str) -> str:
+    """A stable 8-character hex ID, so a second run makes the same triggers and actions."""
+    return hashlib.sha1(":".join(parts).encode()).hexdigest()[:8]
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+
+
+def _resolve_city(chosen: Any, hub_entry: Any, entry_ids: list[str]) -> str | None:
+    """Exactly what v0.2's PersonController.city gave: the person's, the home's, or the only city."""
+    if chosen in entry_ids:
+        return chosen
+    if hub_entry in entry_ids:
+        return hub_entry
+    return sorted(entry_ids)[0] if len(entry_ids) == 1 else None
+
+
+def _place_names(entries: list[dict[str, Any]]) -> dict[str, str]:
+    """A place name per prayer entry: its title, numbered when two entries share one."""
+    names: dict[str, str] = {}
+    used: dict[str, int] = {}
+    for entry in sorted(entries, key=lambda e: (str(e.get("title") or ""), e["entry_id"])):
+        title = str(entry.get("title") or entry["entry_id"])
+        used[title] = used.get(title, 0) + 1
+        names[entry["entry_id"]] = title if used[title] == 1 else f"{title} ({used[title]})"
+    return names
+
+
+def _prayer_triggers(entry: dict[str, Any], place: str) -> dict[str, dict[str, Any]]:
+    """The Fajr and Dhuhr triggers of one city (the expected entity ID when a sensor is gone)."""
+    triggers = {}
+    for key in PRAYER_SENSOR_KEYS:
+        label = PRAYER_SENSOR_KEYS[key]
+        entity = entry.get(key) or f"sensor.{_slug(str(entry.get('title') or ''))}_{key}_prayer"
+        triggers[label] = {
+            "id": _derived_id(entry["entry_id"], key),
+            "label": label,
+            "place": place,
+            "kind": model.KIND_ENTITY_TIME,
+            "entity": entity,
+            "attribute": None,
+        }
+    return triggers
+
+
+def _minutes(value: Any) -> int:
+    try:
+        return round(float(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _hhmm(value: Any) -> str | None:
+    parsed = engine.parse_time(str(value) if value is not None else None)
+    return parsed.strftime("%H:%M") if parsed else None
+
+
+def _days(days: Any) -> list[int]:
+    return sorted(engine.repeat_days("custom", days or []))
+
+
+def _conditions(data: dict[str, Any], store: dict[str, Any]) -> dict[str, Any]:
+    """The person's default set from the asleep sensors in use (#6: none in use means asleep)."""
+    use = store.get("use_sensor") or {}
+    sensors = [s for s in data.get("asleep_sensors") or [] if use.get(s, True)]
+    return {
+        "condition": "and" if data.get("asleep_mode") == "all" else "or",
+        "conditions": [{"condition": "state", "entity_id": s, "state": "on"} for s in sensors],
+    }
+
+
+def _at_home(person: Any, home_zone: str) -> dict[str, Any]:
+    """v0.2's is_home as a condition: the person's state "home" for zone.home (HA's zone
+    condition needs GPS, which a router tracker lacks), else the zone condition."""
+    if home_zone == "zone.home":
+        return {"condition": "state", "entity_id": person, "state": "home"}
+    return {"condition": "zone", "entity_id": person, "zone": home_zone}
+
+
+def _actions(
+    sid: str, data: dict[str, Any], store: dict[str, Any], home_zone: str, lead: int, log: list[str]
+) -> tuple[list[dict[str, Any]], dict[str, bool]]:
+    """Wake groups as actions, and their action_on values (from wake_on)."""
+    wake_on = store.get("wake_on") or {}
+    actions: list[dict[str, Any]] = []
+    action_on: dict[str, bool] = {}
+    for group in data.get("wake_groups") or []:
+        group_id = str(group.get("id") or _derived_id(sid, str(group.get("name") or "")))
+        name = str(group.get("name") or group_id)
+        items: list[dict[str, Any]] = [_at_home(data.get("person"), home_zone)]
+        items += [
+            {"condition": "not", "conditions": [{"condition": "state", "entity_id": e, "state": list(INACTIVE)}]}
+            for e in group.get("only_when") or []
+        ]
+        base = {"offset": -lead, "when": model.ACTION_ASLEEP, "conditions": {"condition": "and", "conditions": items}}
+        made: list[dict[str, Any]] = []
+        if (group.get("way") or GRP_WAY_LIGHTS) == GRP_WAY_SCRIPT:
+            if not group.get("script"):
+                log.append(f"{sid}: wake group {name} has no script; it is left out")
+                continue
+            variables: dict[str, Any] = {
+                "name": name,
+                "lights": list(group.get("lights") or []),
+                "light_areas": list(group.get("light_areas") or []),
+                "turn_off": list(group.get("turn_off") or []),
+            }
+            for key in ("brightness_pct", "color_temp_kelvin", "transition"):
+                if group.get(key) is not None:
+                    variables[key] = group[key]
+            made.append(
+                {"id": group_id, "name": name, "kind": "script", "entities": [group["script"]], "areas": [], **base, "variables": variables}
+            )
+        else:
+            lights = list(group.get("lights") or [])
+            areas = list(group.get("light_areas") or [])
+            if lights or areas:
+                light: dict[str, Any] = {"id": group_id, "name": name, "kind": "light", "entities": lights, "areas": areas, **base}
+                if group.get("fade"):
+                    light["fade"] = {
+                        "minutes": _minutes(fade.fade_minutes(group, lead)),
+                        **{key: group.get(f"fade_{key}") or default for key, default in model.FADE_DEFAULTS.items()},
+                    }
+                else:
+                    if group.get("brightness_pct") is not None:
+                        light["brightness_pct"] = group["brightness_pct"]
+                    for key in ("color_temp_kelvin", "transition"):
+                        if group.get(key):
+                            light[key] = group[key]
+                made.append(light)
+            if turn_off := list(group.get("turn_off") or []):
+                made.append(
+                    {"id": _derived_id(group_id, "off"), "name": f"{name} off", "kind": "off", "entities": turn_off, "areas": [], **copy.deepcopy(base)}
+                )
+            if not made:
+                log.append(f"{sid}: wake group {name} has no lights and nothing to turn off; it is left out")
+        for action in made:
+            action["conditions"] = copy.deepcopy(action["conditions"])
+            actions.append(action)
+            action_on[action["id"]] = bool(wake_on.get(group_id, True))
+    return actions, action_on
+
+
+def _clock_alarm(
+    alarm: dict[str, Any], values: dict[str, Any], clock_on: bool, chosen: list[dict[str, Any]]
+) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    """A v0.2 clock alarm and its store values as version 3; True when only its master kept it off."""
+    values = {**V2_ALARM_DEFAULTS, **values}
+    time = _hhmm(values.get("time")) or "07:00"
+    new = model.new_alarm(str(alarm.get("name") or ""), {"kind": model.WHEN_CLOCK, "time": time}, alarm_id=str(alarm["id"]))
+    new["repeat"] = values.get("repeat") or "every_day"
+    new["days"] = _days(alarm.get("days"))
+    new["actions"] = copy.deepcopy(chosen)
+    enabled = bool(values.get("enabled"))
+    new_values = {**model.ALARM_STORE_DEFAULTS, **values, "enabled": enabled and clock_on, "trigger": None, "offset": 0}
+    return new, new_values, enabled and not clock_on
+
+
+def _v3_values(values: Any) -> dict[str, Any]:
+    return {**model.ALARM_STORE_DEFAULTS, **V2_ALARM_DEFAULTS, **(values if isinstance(values, dict) else {})}
+
+
+def _weekday(iso: Any) -> int | None:
+    try:
+        return datetime.fromisoformat(str(iso)).weekday()
+    except ValueError:
+        return None
+
+
+def _move_keys(mapping: Any, has_prayers: bool) -> dict[str, Any]:
+    """planned / last_fired: prayer sources become the prayer alarms' keys."""
+    moved: dict[str, Any] = {}
+    for key, iso in (mapping if isinstance(mapping, dict) else {}).items():
+        if key == "prayer:fajr":
+            if has_prayers:
+                moved["alarm:fajr"] = iso
+        elif key == "prayer:dhuhr":
+            if has_prayers:
+                moved["alarm:jummah" if _weekday(iso) == engine.FRIDAY else "alarm:dhuhr"] = iso
+        else:
+            moved[key] = iso
+    return moved
+
+
+def _plan_v2_person(
+    sid: str,
+    data: dict[str, Any],
+    store: dict[str, Any],
+    options: dict[str, Any],
+    city_triggers: dict[str, dict[str, dict[str, Any]]],
+    place_of: dict[str, str],
+    city_ids: list[str],
+    log: list[str],
+) -> tuple[dict[str, Any], dict[str, Any], list[tuple[str, str]]]:
+    values = {**V2_PERSON_DEFAULTS, **store}
+    city = _resolve_city(values["city"], options.get("prayer_entry"), city_ids)
+    place = place_of.get(city) if city else None
+    lead = max(_minutes(values["lights_lead"]), 0)
+    actions, action_on = _actions(sid, data, store, options.get("home_zone") or "zone.home", lead, log)
+    chosen = [{"action": a["id"], "offset": None} for a in actions]
+    clock_on = bool(values["clock_alarms_on"])
+    prayer_on = bool(values["prayer_alarms_on"])
+
+    alarms: list[dict[str, Any]] = []
+    alarm_values: dict[str, dict[str, Any]] = {}
+    old_values = store.get("alarms") if isinstance(store.get("alarms"), dict) else {}
+    for alarm in data.get("alarms") or []:
+        if "when" in alarm:  # already version 3
+            alarms.append(copy.deepcopy(alarm))
+            alarm_values[alarm["id"]] = _v3_values(old_values.get(alarm["id"]))
+            continue
+        new, new_values, master_off = _clock_alarm(alarm, old_values.get(alarm["id"]) or {}, clock_on, chosen)
+        alarms.append(new)
+        alarm_values[new["id"]] = new_values
+        if master_off:
+            log.append(f"{sid}: alarm {new['id']} ({new['name'] or new['when']['time']}) was on but the clock alarms master switch was off; it is switched off")
+
+    moves: list[tuple[str, str]] = []
+    if place and city:
+        triggers = city_triggers[city]
+        for alarm_id, name, label, offset_key, switch_key, repeat, days in PRAYER_ALARMS:
+            trigger_id = triggers[label]["id"]
+            offset = -_minutes(values[offset_key])
+            new = model.new_alarm(name, {"kind": model.WHEN_TRIGGER, "trigger": trigger_id, "offset": offset}, alarm_id=alarm_id)
+            new["repeat"], new["days"], new["actions"] = repeat, list(days), copy.deepcopy(chosen)
+            alarms.append(new)
+            switched_on = bool(values[switch_key])
+            alarm_values[alarm_id] = {
+                **model.ALARM_STORE_DEFAULTS,
+                "enabled": switched_on and prayer_on,
+                "repeat": repeat,
+                "trigger": trigger_id,
+                "offset": offset,
+            }
+            if switched_on and not prayer_on:
+                log.append(f"{sid}: {name} was on but the prayer alarms master switch was off; it is switched off")
+            moves.append((f"{sid}-{alarm_id}", f"{sid}-alarm_{alarm_id}"))
+    else:
+        log.append(f"{sid}: no Islamic Prayer Times entry to follow, so no prayer alarms (v0.2 could not ring them either)")
+    for alarm_id, kept in old_values.items():
+        if alarm_id not in alarm_values:  # values without an alarm: kept, in the new shape
+            alarm_values[alarm_id] = _v3_values(kept)
+
+    trash = []
+    for item in store.get("deleted_alarms") or []:
+        old = item.get("alarm") or {}
+        if "when" in old or "id" not in old:
+            trash.append(copy.deepcopy(item))
+            continue
+        new, new_values, _ = _clock_alarm(old, item.get("values") or {}, clock_on, chosen)
+        trash.append({"alarm": new, "values": new_values})
+
+    new_store = {k: copy.deepcopy(v) for k, v in store.items() if k not in REMOVED_STORE_KEYS}
+    new_store.update(place=place, alarms_on=True, action_on=action_on, alarms=alarm_values)
+    new_store.setdefault("snooze_on", True)
+    if "deleted_alarms" in store:
+        new_store["deleted_alarms"] = trash
+    has_prayers = bool(moves)
+    for key in ("planned", "last_fired"):
+        if key in store:
+            new_store[key] = _move_keys(store[key], has_prayers)
+    if isinstance(store.get("fade"), dict):
+        fires = {
+            iso: key.split(":", 1)[1]
+            for key, iso in [*new_store.get("last_fired", {}).items(), *new_store.get("planned", {}).items()]
+            if key.startswith("alarm:")
+        }
+        action_ids = {a["id"] for a in actions}
+        fades = {}
+        for key, record in store["fade"].items():
+            if key.startswith("action:"):
+                fades[key] = copy.deepcopy(record)
+            elif isinstance(record, dict) and record.get("fire") in fires and key in action_ids:
+                fades[f"action:{fires[record['fire']]}:{key}"] = copy.deepcopy(record)
+        new_store["fade"] = fades
+    ring = new_store.get("ring")
+    if isinstance(ring, dict) and not ring.get("alarm"):
+        if ring.get("kind") == "prayer" and has_prayers and ring.get("prayer") in ("fajr", "dhuhr", "jummah"):
+            ring["alarm"] = ring["prayer"]
+        elif ring.get("kind") == "clock":
+            named = [a["id"] for a in alarms if a["when"]["kind"] == model.WHEN_CLOCK and a["name"] and a["name"] == ring.get("name")]
+            if len(named) == 1:
+                ring["alarm"] = named[0]
+
+    new_data = {k: copy.deepcopy(v) for k, v in data.items() if k not in V2_DATA_KEYS}
+    new_data.update(conditions=_conditions(data, store), actions=actions, alarms=alarms)
+    return new_data, new_store, moves
+
+
+def plan_v3(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """The version 3 entry from a version 2 snapshot; running it on its own result changes nothing.
+
+    ``snapshot``: ``{options, people: {subentry id: {data, store}}, prayer_entries: [{entry_id,
+    title, fajr, dhuhr}]}`` (the enabled Islamic Prayer Times entries with their sensors' entity
+    IDs, None when not found). Returns ``{options, people, unique_id_moves: [(old, new)], log}``.
+    """
+    snapshot = copy.deepcopy(snapshot)
+    options: dict[str, Any] = snapshot.get("options") or {}
+    entries: list[dict[str, Any]] = snapshot.get("prayer_entries") or []
+    city_ids = [e["entry_id"] for e in entries]
+    place_of = _place_names(entries)
+    city_triggers = {e["entry_id"]: _prayer_triggers(e, place_of[e["entry_id"]]) for e in entries}
+    log: list[str] = []
+    people: dict[str, dict[str, Any]] = {}
+    moves: list[tuple[str, str]] = []
+    used_cities: set[str] = set()
+    for sid, person in (snapshot.get("people") or {}).items():
+        data, store = person.get("data") or {}, person.get("store") or {}
+        if not is_v2_person(data):
+            people[sid] = {"data": data, "store": {k: v for k, v in store.items() if k not in REMOVED_STORE_KEYS}}
+            continue
+        values = {**V2_PERSON_DEFAULTS, **store}
+        city = _resolve_city(values["city"], options.get("prayer_entry"), city_ids)
+        if city:
+            used_cities.add(city)
+        new_data, new_store, person_moves = _plan_v2_person(sid, data, store, options, city_triggers, place_of, city_ids, log)
+        people[sid] = {"data": new_data, "store": new_store}
+        moves += person_moves
+
+    triggers = list(options.get("triggers") or [])
+    known = {t.get("id") for t in triggers}
+    for entry in entries:
+        if entry["entry_id"] not in used_cities:
+            continue
+        for trigger in city_triggers[entry["entry_id"]].values():
+            if trigger["id"] not in known:
+                triggers.append(trigger)
+                known.add(trigger["id"])
+    new_options = {k: v for k, v in options.items() if k != "prayer_entry"}
+    new_options["triggers"] = triggers
+    return {"options": new_options, "people": people, "unique_id_moves": moves, "log": log}
+
+
+# ----- version 2 to 3: applying the plan in Home Assistant -----
+
+
+def _prayer_entries(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """The enabled Islamic Prayer Times entries with their Fajr and Dhuhr sensors (as hub.prayer_entity_id)."""
+    registry = er.async_get(hass)
+    found = []
+    for entry in sorted(hass.config_entries.async_entries(PRAYER_DOMAIN), key=lambda e: (e.title, e.entry_id)):
+        if entry.disabled_by is not None:
+            continue
+        sensors = {
+            key: registry.async_get_entity_id("sensor", PRAYER_DOMAIN, f"{entry.entry_id}-{name}")
+            for key, name in PRAYER_SENSOR_KEYS.items()
+        }
+        found.append({"entry_id": entry.entry_id, "title": entry.title, **sensors})
+    return found
+
+
+async def async_migrate_v3(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Apply ``plan_v3`` to the entry: options, store (before the subentries, L8), registry, subentries, version.
+
+    Safe to run again after a stop at any point: the v0.2 store values stay in the store
+    (``V2_BACKUP``) and ``prayer_entry`` in the options until the entry is version 3, and
+    trigger and action IDs are stable.
+    """
+    store = SettingsStore(hass, entry.entry_id)
+    await store.async_load()
+    backup = store.data.get(V2_BACKUP)
+    backup = backup if isinstance(backup, dict) else {}
+    people: dict[str, dict[str, Any]] = {}
+    for sid, subentry in entry.subentries.items():
+        if subentry.subentry_type != SUBENTRY_PERSON:
+            continue
+        data = copy.deepcopy(dict(subentry.data))  # L4: never edit the live subentry
+        stored = store.data["people"].get(sid) or {}
+        if is_v2_person(data) and sid in backup:
+            stored = backup[sid]
+        people[sid] = {"data": data, "store": copy.deepcopy(stored)}
+    old_options = copy.deepcopy(dict(entry.options))
+    plan = plan_v3({"options": old_options, "people": people, "prayer_entries": _prayer_entries(hass)})
+    for line in plan["log"]:
+        _LOGGER.info("Wake-up upgrade: %s", line)
+
+    # 1. The triggers first; prayer_entry stays until the end, so a retry resolves cities the same way.
+    staged = copy.deepcopy(plan["options"])
+    if "prayer_entry" in old_options:
+        staged["prayer_entry"] = old_options["prayer_entry"]
+    if staged != old_options:
+        hass.config_entries.async_update_entry(entry, options=staged)
+
+    # 2. The store, keeping the v0.2 values of people still in the version 2 shape.
+    for sid, person in people.items():
+        if is_v2_person(person["data"]):
+            backup[sid] = person["store"]
+    if backup:
+        store.data[V2_BACKUP] = backup
+    for sid, person in plan["people"].items():
+        store.data["people"][sid] = person["store"]
+    await store.async_flush()
+
+    # 3. The prayer switches become the prayer alarms' switches (their entity IDs stay).
+    registry = er.async_get(hass)
+    for old, new in plan["unique_id_moves"]:
+        entity_id = registry.async_get_entity_id("switch", DOMAIN, old)
+        if entity_id is None:
+            continue
+        if registry.async_get_entity_id("switch", DOMAIN, new):
+            _LOGGER.warning("Wake-up upgrade: %s not moved, %s already exists", entity_id, new)
+            continue
+        registry.async_update_entity(entity_id, new_unique_id=new)
+
+    # 4. The people.
+    for sid, person in plan["people"].items():
+        subentry = entry.subentries[sid]
+        if dict(subentry.data) != person["data"]:
+            hass.config_entries.async_update_subentry(entry, subentry, data=person["data"])
+
+    # 5. The entry, then the backup is no longer needed.
+    hass.config_entries.async_update_entry(entry, options=plan["options"], version=3, minor_version=1)
+    if V2_BACKUP in store.data:
+        store.data.pop(V2_BACKUP)
+        await store.async_flush()
+    _LOGGER.info("Wake-up settings moved to version 3: triggers, actions and per-alarm settings")
+    return True

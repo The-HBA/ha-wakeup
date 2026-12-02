@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from typing import Any
 
 FRIDAY = 4
 RANDOM = "random"
@@ -116,6 +117,111 @@ def dhuhr_offset_rule(
         return dhuhr_offset if dhuhr_on else None
 
     return offset_for
+
+
+@dataclass(frozen=True)
+class EntityFire:
+    """A planned fire of an alarm on an entity-time trigger (v0.3)."""
+
+    fire: datetime
+    value: datetime
+    days_ahead: int
+
+    @property
+    def estimated(self) -> bool:
+        """True when the fire uses an earlier day's value at the same clock time."""
+        return self.days_ahead > 0
+
+
+# Later candidates than this after a rollover keep the planned fire (ARCHITECTURE.md, rollover rule).
+ROLLOVER_HOURS = 12
+_NO_TIME = frozenset({"", "unknown", "unavailable", "none"})
+
+
+def parse_entity_time(state: Any, attribute: str | None, now: datetime) -> datetime | None:
+    """Read an entity-time trigger's value in now's zone; None when it has no time.
+
+    ``state`` is a Home Assistant State (anything with ``state`` and ``attributes``), or None
+    when the entity is missing. The value is the state, or ``attribute`` when set: an ISO
+    datetime with a zone (timestamp sensors, sun attributes), a local "YYYY-MM-DD HH:MM[:SS]"
+    (``input_datetime`` with a date), or a daily "HH:MM[:SS]" (``input_datetime`` without a
+    date, ``time`` entities), which counts as today's date.
+    """
+    if state is None:
+        return None
+    if attribute:
+        attributes = getattr(state, "attributes", None) or {}
+        if attribute not in attributes:
+            return None
+        raw = attributes[attribute]
+    else:
+        raw = getattr(state, "state", None)
+    if isinstance(raw, datetime):
+        value = raw
+    elif isinstance(raw, time):
+        return datetime.combine(now.date(), raw.replace(tzinfo=None), tzinfo=now.tzinfo)
+    else:
+        text = str(raw or "").strip()
+        if text.lower() in _NO_TIME:
+            return None
+        try:
+            value = datetime.fromisoformat(text)
+        except ValueError:
+            daily = parse_time(text)
+            if daily is None:
+                return None
+            return datetime.combine(now.date(), daily.replace(tzinfo=None), tzinfo=now.tzinfo)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=now.tzinfo)
+    return value.astimezone(now.tzinfo)
+
+
+def next_entity_time_fire(
+    now: datetime, value: datetime, offset: float, days: Iterable[int]
+) -> EntityFire | None:
+    """Return the next fire after ``now`` of an alarm at ``value`` + ``offset`` minutes.
+
+    Candidates are value + k days + offset, for the smallest k >= 0 that is later than now,
+    then up to 7 more days; the first whose fire time falls on one of ``days`` (weekdays,
+    Monday 0) wins. Days after the value's are estimated at the same clock time (k > 0).
+    For prayer sensors this equals v0.2's ``next_prayer_fire`` with ``dhuhr_offset_rule``.
+    """
+    wanted = frozenset(days)
+    if not wanted:
+        return None
+    if now.tzinfo is not None and value.tzinfo is not None and value.tzinfo != now.tzinfo:
+        value = value.astimezone(now.tzinfo)
+    delta = timedelta(minutes=float(offset))
+
+    def candidate(ahead: int) -> datetime:
+        return (value + timedelta(days=ahead)) + delta
+
+    first = max((now.date() - candidate(0).date()).days - 1, 0)
+    while candidate(first) <= now:
+        first += 1
+    while first > 0 and candidate(first - 1) > now:
+        first -= 1
+    for ahead in range(first, first + 8):
+        fire = candidate(ahead)
+        if fire.weekday() in wanted:
+            return EntityFire(fire=fire, value=value + timedelta(days=ahead), days_ahead=ahead)
+    return None
+
+
+def keep_planned(
+    now: datetime, planned: datetime | None, old_value: datetime | None, new_fire: datetime | None
+) -> bool:
+    """The rollover rule: keep a planned fire when the trigger's entity changed at ``now``.
+
+    True when the planned fire is still to come, the entity's old value (the trigger time
+    before the offset) had already passed, and the new candidate is none (the entity has no
+    time now) or at least 12 hours later: the entity rolled over to the next day's value
+    (prayer sensors after Islamic midnight, ``sun.sun`` ``next_rising`` at sunrise). Any other
+    change re-plans.
+    """
+    if planned is None or planned <= now or old_value is None or old_value > now:
+        return False
+    return new_fire is None or new_fire - planned >= timedelta(hours=ROLLOVER_HOURS)
 
 
 def duration_minutes(value: str | int | None) -> int:
