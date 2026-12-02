@@ -24,6 +24,7 @@ from .const import (
     DEV_ID,
     DEV_MESSAGE,
     DEV_OPEN_VIEW,
+    DEV_SOUNDS,
     DEV_TONE,
     DEV_TTS_ENGINE,
     DEV_VIEW_PATH,
@@ -261,6 +262,18 @@ async def async_resolve(
                     "tones_ok": bool(features & SIREN_TONES),
                     "volume_ok": bool(features & SIREN_VOLUME_SET),
                 },
+            )
+        ]
+    if way == ways.WAY_ALEXA and device.get(DEV_ALEXA_TYPE) == ways.ALEXA_SOUND:
+        # An Alexa sound ID (no file extension), chosen per alarm and device; else the default.
+        _require_state(hass, entity)
+        ids = [s for s in [*sounds, *(device.get(DEV_SOUNDS) or [])] if s and "." not in s]
+        return [
+            ways.Target(
+                **base,
+                entity=entity,
+                sound=ids[0] if ids else ways.ALEXA_DEFAULT_SOUND,
+                options={"alexa_type": ways.ALEXA_SOUND},
             )
         ]
     if way == ways.WAY_ALEXA:

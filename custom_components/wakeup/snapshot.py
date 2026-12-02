@@ -11,7 +11,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.auth.models import User
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -30,28 +29,16 @@ from .const import (
     APPEARANCE_DEFAULT,
     CONF_HOME_ZONE,
     CONF_PANEL,
-    CONF_PRAYER_ENTRY,
     CONF_SOUNDS,
+    CONF_TRIGGERS,
     CONF_TTS_ENGINE,
     DEFAULT_HOME_ZONE,
     DEFAULT_PANEL,
     DOMAIN,
-    GRP_ID,
     PERSON_DEFAULTS,
-    PRAYER_DOMAIN,
     S_DELETED,
-    S_FADE,
-    S_OFFSET_DHUHR,
-    S_OFFSET_FAJR,
-    S_OFFSET_JUMMAH,
-    S_PRAYER_DHUHR,
-    S_PRAYER_FAJR,
-    S_PRAYER_JUMMAH,
-    S_PRAYER_ON,
     S_RING_ON,
     S_RING_SOUND,
-    S_USE_SENSOR,
-    S_WAKE_ON,
     SOUND_RANDOM,
     WEEKDAYS,
 )
@@ -62,7 +49,7 @@ if TYPE_CHECKING:
     from .hub import WakeupHub
 
 DATA_VERSION: HassKey[str] = HassKey(f"{DOMAIN}_version")
-SETTINGS_MAPS = ("use_sensor", "ring_on", "ring_sound", "volume", "sound_on", "wake_on")
+SETTINGS_MAPS = ("ring_on", "ring_sound", "volume", "sound_on", "action_on")
 # Device.target from the target's domain ("device": a phone picked by device).
 TARGETS = {"device": "phone", "person": "person", "media_player": "media_player", "siren": "siren"}
 TARGETS |= {"script": "script", "notify": "notify"}
@@ -102,11 +89,6 @@ def _name(hass: HomeAssistant, entity_id: str) -> str:
 # ----- the hub ----------------------------------------------------------------------------
 
 
-def _cities(hass: HomeAssistant) -> list[ConfigEntry]:
-    entries = [e for e in hass.config_entries.async_entries(PRAYER_DOMAIN) if e.disabled_by is None]
-    return sorted(entries, key=lambda e: (e.title, e.entry_id))
-
-
 def build_hub(hass: HomeAssistant, hub: WakeupHub | None) -> dict[str, Any]:
     """The hub part; from the entry's options while the hub is not loaded."""
     entries = hass.config_entries.async_entries(DOMAIN)
@@ -118,67 +100,15 @@ def build_hub(hass: HomeAssistant, hub: WakeupHub | None) -> dict[str, Any]:
         "panel": bool(options.get(CONF_PANEL, DEFAULT_PANEL)),
         "tts_engine": options.get(CONF_TTS_ENGINE) or None,
         "media_ok": hub is not None and hub.media_reason is None,
-        "prayer_entry": options.get(CONF_PRAYER_ENTRY) or None,
         "home_zone": options.get(CONF_HOME_ZONE) or DEFAULT_HOME_ZONE,
-        "cities": [{"id": e.entry_id, "title": e.title} for e in _cities(hass)],
+        # Transitional until P3.S5 builds TriggerView: the stored triggers and the places.
+        "triggers": copy.deepcopy(hub.triggers.triggers) if hub else list(options.get(CONF_TRIGGERS) or []),
+        "places": hub.triggers.places if hub else [],
         "time_zone": hass.config.time_zone,
     }
 
 
 # ----- one person -------------------------------------------------------------------------
-
-
-def _prayer_rows(c: PersonController, now: datetime) -> list[dict[str, Any]]:
-    """Fajr, Dhuhr and Jummah: the next prayer time and when its alarm would ring."""
-    city = c.city
-    prayer_on = bool(c.setting(S_PRAYER_ON))
-    rows = []
-    for prayer, switch, offset_key, source in (
-        ("fajr", S_PRAYER_FAJR, S_OFFSET_FAJR, "fajr"),
-        ("dhuhr", S_PRAYER_DHUHR, S_OFFSET_DHUHR, "dhuhr"),
-        ("jummah", S_PRAYER_JUMMAH, S_OFFSET_JUMMAH, "dhuhr"),
-    ):
-        enabled = bool(c.setting(switch))
-        offset = float(c.setting(offset_key) or 0)
-
-        def rule(minutes: float, prayer: str = prayer) -> Any:
-            # Jummah is Friday's Dhuhr; Dhuhr is every other day's.
-            if prayer == "fajr":
-                return lambda _day: minutes
-            friday = prayer == "jummah"
-            return lambda day: minutes if (day.weekday() == engine.FRIDAY) == friday else None
-
-        prayer_time = c.hub.prayer_time(city, source) if city else None
-        nxt = engine.next_prayer_fire(now, prayer_time, rule(0)) if prayer_time else None
-        alarm = (
-            engine.next_prayer_fire(now, prayer_time, rule(offset))
-            if prayer_time and enabled and prayer_on
-            else None
-        )
-        estimated = alarm.estimated if alarm else bool(nxt and nxt.estimated)
-        rows.append(
-            {
-                "prayer": prayer,
-                "enabled": enabled,
-                "offset": int(offset) if offset == int(offset) else offset,
-                "prayer_time": _iso(nxt.prayer_time) if nxt else None,
-                "alarm_time": _iso(alarm.fire) if alarm else None,
-                "estimated": estimated,
-            }
-        )
-    return rows
-
-
-def _prayer_info(c: PersonController, now: datetime) -> dict[str, Any]:
-    city = c.city
-    home = c.hub.home_prayer_entry
-    titles = {e.entry_id: e.title for e in c.hub.prayer_entries()}
-    return {
-        "city": city if city and city != home else None,
-        "city_name": titles.get(city) if city else None,
-        "home_city": c.in_home_city(),
-        "rows": _prayer_rows(c, now),
-    }
 
 
 def _settings(c: PersonController) -> dict[str, Any]:
@@ -194,16 +124,22 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
     for alarm in c.alarms:
         alarm_id = alarm[ALARM_ID]
         planned = c.planned.get(f"alarm:{alarm_id}")
+        when = c.alarm_when(alarm)
         alarms.append(
             {
                 "id": alarm_id,
                 "name": c.alarm_name(alarm),
-                "time": hhmm(c.alarm_setting(alarm_id, A_TIME)),
+                "time": hhmm(when["time"]) if when.get("kind") == "clock" else None,
                 "repeat": c.alarm_setting(alarm_id, A_REPEAT),
                 "days": day_names(alarm.get(ALARM_DAYS)),
                 "sound": c.alarm_setting(alarm_id, A_SOUND),
                 "enabled": bool(c.alarm_setting(alarm_id, A_ENABLED)),
                 "next": _iso(planned.fire) if planned else None,
+                # Transitional until P3.S5 builds AlarmView.
+                "config": copy.deepcopy(alarm),
+                "trigger": when.get("trigger"),
+                "offset": when.get("offset"),
+                "error": c.errors.get(alarm_id) or (c.alarm_sets[alarm_id].error if alarm_id in c.alarm_sets else None),
             }
         )
     return alarms
@@ -213,7 +149,9 @@ def _trash(c: PersonController) -> list[dict[str, Any]]:
     trash = []
     for item in c.setting(S_DELETED) or []:
         alarm = item.get("alarm") or {}
-        values = {**ALARM_DEFAULTS, **(item.get("values") or {})}
+        values = {**ALARM_DEFAULTS, A_TIME: None, **(item.get("values") or {})}
+        if not values.get(A_TIME):
+            values[A_TIME] = (alarm.get("when") or {}).get("time") or "07:00"
         trash.append(
             {
                 "id": alarm.get(ALARM_ID),
@@ -267,35 +205,6 @@ def _devices(c: PersonController) -> list[dict[str, Any]]:
     return devices
 
 
-def _groups(c: PersonController) -> list[dict[str, Any]]:
-    fades = c.setting(S_FADE)
-    fading = set(fades) if isinstance(fades, dict) else set()
-    return [
-        {
-            "id": group[GRP_ID],
-            "config": copy.deepcopy(group),
-            "on": bool(c.map_value(S_WAKE_ON, group[GRP_ID], True)),
-            "fading": group[GRP_ID] in fading,
-        }
-        for group in c.wake_groups
-    ]
-
-
-def _sensors(c: PersonController) -> dict[str, Any]:
-    rows = []
-    for sensor in c.asleep_sensors:
-        state = c.hass.states.get(sensor)
-        rows.append(
-            {
-                "entity": sensor,
-                "name": _name(c.hass, sensor),
-                "state": state.state if state else None,
-                "use": bool(c.map_value(S_USE_SENSOR, sensor, True)),
-            }
-        )
-    return {"asleep_mode": c.asleep_mode, "sensors": rows}
-
-
 def _ring(c: PersonController) -> dict[str, Any] | None:
     ring = c.ring
     if ring is None:
@@ -321,7 +230,7 @@ def _next(c: PersonController) -> dict[str, Any] | None:
         "time": _iso(planned.fire),
         "name": planned.name,
         "kind": planned.kind,
-        "prayer": planned.prayer,
+        "trigger": planned.trigger,
         "alarm_id": planned.alarm_id,
         "estimated": planned.estimated,
         "devices": _device_labels(c),
@@ -336,17 +245,18 @@ def build_person(c: PersonController, now: datetime) -> dict[str, Any]:
         "person": c.person,
         "picture": _picture(c.hass, c.person),
         "state": c.alarm_state,
-        "asleep": c.asleep if c.asleep_sensors else None,
+        "asleep": c.asleep,
         "asleep_assumed": c.asleep_assumed,
         "ring": _ring(c),
         "next": _next(c),
-        "prayer": _prayer_info(c, now),
+        "place": c.setting("place"),
         "settings": _settings(c),
         "alarms": _alarms(c),
         "trash": _trash(c),
         "devices": _devices(c),
-        "groups": _groups(c),
-        "sensors": _sensors(c),
+        # Transitional until P3.S5 builds ConditionView and ActionView.
+        "conditions": {"config": copy.deepcopy(c.conditions), "text": c.default_set.describe(c.hass), "error": c.default_set.error},
+        "actions": copy.deepcopy(c.actions),
     }
 
 
@@ -384,17 +294,14 @@ def build_snapshot(hass: HomeAssistant, hub: WakeupHub | None, user: User | None
 
 
 def watched_entities(hass: HomeAssistant, hub: WakeupHub | None) -> set[str]:
-    """Entities whose state the snapshot shows: persons, asleep sensors, prayer sensors."""
+    """Entities whose state the snapshot shows: persons, the default set's entities, trigger entities."""
     if hub is None:
         return set()
     watched: set[str] = set()
     for c in hub.controllers.values():
         watched.add(c.person)
-        watched.update(c.asleep_sensors)
-    for entry in hub.prayer_entries():
-        for prayer in ("fajr", "dhuhr"):
-            if entity_id := hub.prayer_entity_id(entry.entry_id, prayer):
-                watched.add(entity_id)
+        watched.update(c.default_set.entities)
+        watched.update(c.trigger_entities())
     return watched
 
 

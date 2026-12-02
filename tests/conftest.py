@@ -149,3 +149,51 @@ def entity_id(hass: HomeAssistant, entry: MockConfigEntry, key: str) -> str:
         if found := registry.async_get_entity_id(domain, DOMAIN, f"{subentry_id}-{key}"):
             return found
     raise KeyError(key)
+
+
+# ----- version 3 entries (v0.3 shapes) -----
+
+SCRIPT_DEVICE = {"id": "ringscript", "entity": PERSON, "way": "script", "script": "script.wake_up"}
+
+
+def v3_person(**overrides: Any) -> dict[str, Any]:
+    """Version 3 subentry data for Alex: a script ring device, the focus sensor as the asleep set."""
+    data: dict[str, Any] = {
+        "person": PERSON,
+        "ring_devices": [dict(SCRIPT_DEVICE)],
+        "ringing_flag": None,
+        "snooze_timer": None,
+        "conditions": {"condition": "or", "conditions": [{"condition": "state", "entity_id": FOCUS, "state": "on"}]},
+        "actions": [],
+        "alarms": [],
+    }
+    data.update(overrides)
+    return data
+
+
+async def make_v3_entry(
+    hass: HomeAssistant,
+    *,
+    triggers: list[dict[str, Any]] | None = None,
+    store: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
+    **person: Any,
+) -> MockConfigEntry:
+    """A version 3 hub entry with Alex (not set up); ``store`` is Alex's store values, written first."""
+    from custom_components.wakeup.store import SettingsStore
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Wake-up",
+        data={},
+        version=3,
+        minor_version=1,
+        options={"sounds": list(SOUNDS), "home_zone": "zone.home", "panel": False, "tts_engine": None, "triggers": list(triggers or []), **(options or {})},
+        subentries_data=[ConfigSubentryData(data=v3_person(**person), subentry_type=SUBENTRY_PERSON, title="Alex", unique_id=PERSON)],
+    )
+    entry.add_to_hass(hass)
+    if store is not None:
+        settings = SettingsStore(hass, entry.entry_id)
+        settings.data = {"people": {next(iter(entry.subentries)): store}}
+        await settings.async_flush()
+    return entry

@@ -37,10 +37,8 @@ import voluptuous as vol
 
 from . import sounds as sound_files, ways
 from .config_flow import (
-    SECTION_FADE,
     WAY_KEYS,
     _apply_way_fields,
-    _clean_group,
     _clean_hub,
     new_person,
 )
@@ -53,18 +51,12 @@ from .const import (
     ALARM_DAYS,
     ALARM_ID,
     ALARM_NAME,
-    ASLEEP_ALL,
-    ASLEEP_ANY,
     CONF_ALARMS,
-    CONF_ASLEEP_MODE,
-    CONF_ASLEEP_SENSORS,
     CONF_HOME_ZONE,
     CONF_PANEL,
-    CONF_PRAYER_ENTRY,
     CONF_RING_DEVICES,
     CONF_SOUNDS,
     CONF_TTS_ENGINE,
-    CONF_WAKE_GROUPS,
     DEV_DEVICE_ID,
     DEV_ENTITY,
     DEV_ID,
@@ -75,28 +67,12 @@ from .const import (
     DEV_WAY,
     DOMAIN,
     DURATION_OPTIONS,
-    FADE_DEFAULTS,
-    GRP_FADE,
-    GRP_FADE_END_KELVIN,
-    GRP_FADE_END_PCT,
-    GRP_FADE_MINUTES,
-    GRP_FADE_START_KELVIN,
-    GRP_FADE_START_PCT,
-    GRP_ID,
-    GRP_SCRIPT,
-    GRP_WAY,
-    GRP_WAY_LIGHTS,
-    GRP_WAY_SCRIPT,
     KIND_TEST,
     MODES,
-    PRAYER_DOMAIN,
     REPEAT_OPTIONS,
-    S_CITY,
     S_RING_SOUND,
     S_SOUND_ON,
-    S_USE_SENSOR,
     S_VOLUME,
-    S_WAKE_ON,
     SIGNAL_CHANGED,
     SOUND_RANDOM,
     SUBENTRY_PERSON,
@@ -118,7 +94,7 @@ DEBOUNCE_SECONDS = 0.2
 RELOAD_WAIT_SECONDS = 15
 RELOADING = (ConfigEntryState.SETUP_IN_PROGRESS, ConfigEntryState.UNLOAD_IN_PROGRESS, ConfigEntryState.NOT_LOADED)
 TARGET_DOMAINS = ("person", "media_player", "siren", "script", "notify")
-SETTINGS_MAPS = ("use_sensor", "ring_on", "ring_sound", "volume", "sound_on", "wake_on")
+SETTINGS_MAPS = ("ring_on", "ring_sound", "volume", "sound_on", "action_on")
 
 type Handler = Callable[[HomeAssistant, websocket_api.ActiveConnection, dict[str, Any]], Awaitable[None]]
 
@@ -136,8 +112,6 @@ def async_register(hass: HomeAssistant) -> None:
         ws_person_add,
         ws_person_remove,
         ws_devices_set,
-        ws_groups_set,
-        ws_sensors_set,
         ws_ring_stop,
         ws_ring_snooze,
         ws_ring_test,
@@ -285,26 +259,18 @@ ALARM_FIELDS = {
 
 PERSON_CHANGES = vol.Schema(
     {
-        vol.Optional("city"): vol.Any(None, str),
-        vol.Optional("offset_fajr"): _whole(0, 240),
-        vol.Optional("offset_dhuhr"): _whole(0, 240),
-        vol.Optional("offset_jummah"): _whole(0, 240),
-        vol.Optional("lights_lead"): _whole(0, 120),
-        vol.Optional("prayer_fajr"): bool,
-        vol.Optional("prayer_dhuhr"): bool,
-        vol.Optional("prayer_jummah"): bool,
+        vol.Optional("place"): vol.Any(None, str),
         vol.Optional("ring_duration"): vol.In(DURATION_OPTIONS),
+        vol.Optional("snooze_on"): bool,
         vol.Optional("snooze_minutes"): _whole(0, 30),
         vol.Optional("snooze_limit"): _whole(0, 10),
         vol.Optional("ring_when_unknown"): bool,
-        vol.Optional("clock_alarms_on"): bool,
-        vol.Optional("prayer_alarms_on"): bool,
-        vol.Optional("use_sensor"): {str: bool},
+        vol.Optional("alarms_on"): bool,
         vol.Optional("ring_on"): {str: bool},
         vol.Optional("ring_sound"): {str: str},
         vol.Optional("volume"): {str: vol.Any(None, _number(0, 1))},
         vol.Optional("sound_on"): {str: bool},
-        vol.Optional("wake_on"): {str: bool},
+        vol.Optional("action_on"): {str: bool},
     }
 )
 
@@ -326,32 +292,7 @@ DEVICE_CONFIG = vol.Schema(
         vol.Optional("tts_engine"): vol.Any(None, "", cv.entity_domain("tts")),
         vol.Optional("message"): OPTIONAL_TEXT,
         vol.Optional("tone"): OPTIONAL_TEXT,
-        vol.Optional("alexa_type"): vol.Any(None, vol.In([ways.ALEXA_ANNOUNCE, ways.ALEXA_TTS])),
-    }
-)
-
-PERCENT = vol.Any(None, _whole(1, 100))
-KELVIN = vol.Any(None, _whole(2000, 6500))
-
-GROUP_CONFIG = vol.Schema(
-    {
-        vol.Optional("id"): vol.Any(None, str),
-        vol.Required("name"): str,
-        vol.Required("way"): vol.In([GRP_WAY_LIGHTS, GRP_WAY_SCRIPT]),
-        vol.Optional("lights"): vol.Any(None, [cv.entity_domain("light")]),
-        vol.Optional("light_areas"): vol.Any(None, [str]),
-        vol.Optional("turn_off"): vol.Any(None, [cv.entity_id]),
-        vol.Optional("only_when"): vol.Any(None, [cv.entity_id]),
-        vol.Optional("script"): vol.Any(None, "", cv.entity_domain("script")),
-        vol.Optional("brightness_pct"): PERCENT,
-        vol.Optional("color_temp_kelvin"): KELVIN,
-        vol.Optional("transition"): vol.Any(None, _number(0, 600)),
-        vol.Optional("fade"): vol.Any(None, bool),
-        vol.Optional("fade_start_pct"): PERCENT,
-        vol.Optional("fade_end_pct"): PERCENT,
-        vol.Optional("fade_start_kelvin"): KELVIN,
-        vol.Optional("fade_end_kelvin"): KELVIN,
-        vol.Optional("fade_minutes"): vol.Any(None, _number(0, 120)),
+        vol.Optional("alexa_type"): vol.Any(None, vol.In([ways.ALEXA_ANNOUNCE, ways.ALEXA_TTS, ways.ALEXA_SOUND])),
     }
 )
 
@@ -360,7 +301,6 @@ HUB_CHANGES = vol.Schema(
         vol.Optional("typed"): [str],
         vol.Optional("panel"): bool,
         vol.Optional("tts_engine"): vol.Any(None, cv.entity_domain("tts")),
-        vol.Optional("prayer_entry"): vol.Any(None, str),
         vol.Optional("home_zone"): cv.entity_domain("zone"),
     }
 )
@@ -396,7 +336,7 @@ class _Subscription:
 
     @callback
     def _entry_changed(self, _change: ConfigEntryChange, entry: ConfigEntry) -> None:
-        if entry.domain in (DOMAIN, PRAYER_DOMAIN):
+        if entry.domain == DOMAIN:
             self.async_schedule()
 
     @callback
@@ -574,16 +514,15 @@ async def ws_alarm_restore(hass: HomeAssistant, connection: websocket_api.Active
 
 
 def _check_person_changes(hub: WakeupHub, controller: PersonController, changes: dict[str, Any]) -> None:
-    """Values the schema cannot know: cities, sounds and the map items of this person."""
-    if (city := changes.get(S_CITY)) is not None and city not in {e.entry_id for e in hub.prayer_entries()}:
-        raise _invalid(f"Unknown city {city}")
+    """Values the schema cannot know: places, sounds and the map items of this person."""
+    if (place := changes.get("place")) is not None and place not in hub.triggers.places:
+        raise _invalid(f"Unknown place {place}")
     known = {
-        S_USE_SENSOR: set(controller.asleep_sensors),
         "ring_on": {device_ref(d) for d in controller.ring_devices},
         S_RING_SOUND: {device_ref(d) for d in controller.ring_devices},
         S_VOLUME: {device_ref(d) for d in controller.ring_devices},
         S_SOUND_ON: set(hub.sounds),
-        S_WAKE_ON: {g[GRP_ID] for g in controller.wake_groups},
+        "action_on": {a["id"] for a in controller.actions},
     }
     for key, items in known.items():
         for item in changes.get(key) or {}:
@@ -715,66 +654,6 @@ async def ws_devices_set(hass: HomeAssistant, connection: websocket_api.ActiveCo
     connection.send_result(msg["id"], {})
 
 
-def _group_input(config: dict[str, Any]) -> dict[str, Any]:
-    """A group from the view in the shape of the Reconfigure form, for its cleaning."""
-    fade = {
-        GRP_FADE: config[GRP_FADE] if config.get(GRP_FADE) is not None else True,
-        **{
-            k: config[k] if config.get(k) is not None else FADE_DEFAULTS[k]
-            for k in (GRP_FADE_START_PCT, GRP_FADE_END_PCT, GRP_FADE_START_KELVIN, GRP_FADE_END_KELVIN)
-        },
-        GRP_FADE_MINUTES: config.get(GRP_FADE_MINUTES),
-    }
-    return {**config, SECTION_FADE: fade}
-
-
-@websocket_api.websocket_command(
-    {
-        vol.Required("type"): "wakeup/groups/set",
-        vol.Required("person"): str,
-        vol.Required("groups"): [GROUP_CONFIG],
-    }
-)
-@websocket_api.require_admin
-@websocket_api.async_response
-@_refusals
-async def ws_groups_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The person's whole wake group list; ids are kept or given."""
-    hub, controller = await _person(hass, msg)
-    groups = []
-    for config in msg["groups"]:
-        if config[GRP_WAY] == GRP_WAY_SCRIPT and not config.get(GRP_SCRIPT):
-            raise _invalid(f"The script way of {config['name']} needs a script")
-        groups.append(_clean_group(config.get("id") or uuid.uuid4().hex[:8], _group_input(config)))
-    if len({g[GRP_ID] for g in groups}) != len(groups):
-        raise _invalid("Two wake groups have the same id")
-    subentry, data = _subentry(hub, controller)
-    data[CONF_WAKE_GROUPS] = groups
-    hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
-    connection.send_result(msg["id"], {})
-
-
-@websocket_api.websocket_command(
-    {
-        vol.Required("type"): "wakeup/sensors/set",
-        vol.Required("person"): str,
-        vol.Required("asleep_sensors"): [cv.entity_domain("binary_sensor")],
-        vol.Required("asleep_mode"): vol.In([ASLEEP_ANY, ASLEEP_ALL]),
-    }
-)
-@websocket_api.require_admin
-@websocket_api.async_response
-@_refusals
-async def ws_sensors_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The person's asleep sensors and how they combine."""
-    hub, controller = await _person(hass, msg)
-    subentry, data = _subentry(hub, controller)
-    data[CONF_ASLEEP_SENSORS] = list(dict.fromkeys(msg["asleep_sensors"]))
-    data[CONF_ASLEEP_MODE] = msg["asleep_mode"]
-    hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
-    connection.send_result(msg["id"], {})
-
-
 # ----- ringing ------------------------------------------------------------------------------
 
 
@@ -791,8 +670,11 @@ async def ws_ring_stop(hass: HomeAssistant, connection: websocket_api.ActiveConn
 @websocket_api.async_response
 @_refusals
 async def ws_ring_snooze(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """Snooze the ring; done is false when nothing rang or no snoozes are left (#33)."""
+    """Snooze the ring; done is false when nothing rang or no snoozes are left (#33); refused
+    (``not_allowed``) when this alarm's snooze is off, and the ring goes on."""
     _, controller = await _person(hass, msg)
+    if controller.ring is not None and not controller.ring.snooze_on:
+        raise Refused(ERR_NOT_ALLOWED, "Snooze is off for this alarm")
     connection.send_result(msg["id"], {"done": controller.async_snooze()})
 
 
@@ -869,15 +751,11 @@ async def ws_hub_update(hass: HomeAssistant, connection: websocket_api.ActiveCon
     """The hub options (as Configure); a change reloads the entry."""
     hub = await _loaded_hub(hass)
     changes = msg["changes"]
-    entry_id = changes.get("prayer_entry")
-    if entry_id is not None and entry_id not in {e.entry_id for e in hub.prayer_entries()}:
-        raise _invalid(f"Unknown city {entry_id}")
     options = dict(hub.entry.options)
     form = {
         CONF_SOUNDS: changes.get("typed", options.get(CONF_SOUNDS)),
         CONF_PANEL: changes.get("panel", hub.panel),
         CONF_TTS_ENGINE: changes.get("tts_engine", options.get(CONF_TTS_ENGINE)),
-        CONF_PRAYER_ENTRY: changes.get("prayer_entry", options.get(CONF_PRAYER_ENTRY)),
         CONF_HOME_ZONE: changes.get("home_zone", hub.home_zone),
     }
     hass.config_entries.async_update_entry(hub.entry, options={**options, **_clean_hub(form)})

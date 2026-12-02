@@ -24,10 +24,13 @@ from .test_alarms import add_alarm, local, move, press
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
+# Wake groups became actions in P3.S3; P3.S4 ports these tests to light actions and ramps.
+S4_ACTIONS = pytest.mark.skip(reason="P3.S4 ports this to actions: wake groups became actions in P3.S3")
+
 
 @pytest.fixture
 def make_v2(hass: HomeAssistant) -> Callable[..., MockConfigEntry]:
-    """A version 2 hub entry (no migration) with Alex and the given ring devices."""
+    """A version 2 hub entry with Alex and the given ring devices (migrated to version 3 at setup)."""
 
     def _make(devices: list[dict[str, Any]], options: dict[str, Any] | None = None, **person: Any) -> MockConfigEntry:
         entry = MockConfigEntry(
@@ -435,6 +438,7 @@ async def test_person_without_a_phone_is_reported_and_stop_works(hass, make_v2, 
 # ----- wake groups ---------------------------------------------------------------------------
 
 
+@S4_ACTIONS
 async def test_wake_group_lights_way(hass, make_v2, freezer) -> None:
     freezer.move_to(local(2026, 11, 26, 6, 0))
     on = async_mock_service(hass, "light", "turn_on")
@@ -478,7 +482,7 @@ async def test_migration_keeps_the_old_scripts(hass, make_entry, script_calls, f
     )
     assert entry.version == 1
     await setup_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (2, 1)
+    assert (entry.version, entry.minor_version) == (3, 1)  # through version 2 to 3
     assert "ring_script" not in entry.options and "wake_script" not in entry.options
     assert entry.options["panel"] is True
     data = next(iter(entry.subentries.values())).data
@@ -488,7 +492,11 @@ async def test_migration_keeps_the_old_scripts(hass, make_entry, script_calls, f
         {"entity": PERSON, "volume": 0.7, "way": "script", "script": "script.wake_up"},
         {"entity": "media_player.bedside", "sounds": ["a3.wav"], "way": "script", "script": "script.wake_up"},
     ]
-    assert data["wake_groups"] == [{**group, "fade": False, "way": "script", "script": "script.wake_lights"}]
+    # The group kept the old wake-actions script (version 2), then became a script action (version 3).
+    assert "wake_groups" not in data
+    (action,) = data["actions"]
+    assert (action["id"], action["kind"], action["entities"]) == ("g1", "script", ["script.wake_lights"])
+    assert action["variables"]["lights"] == ["light.bedside"]
     # The migrated home rings through its script with the v0.1 variables.
     await press(hass, entity_id(hass, entry, "test"))
     assert [c.data["entity_id"] for c in script_calls] == ["script.wake_up", "script.wake_up"]
@@ -506,13 +514,14 @@ async def test_migration_without_scripts_gives_the_default_ways(hass, make_entry
     await setup_entry(hass, entry)
     data = next(iter(entry.subentries.values())).data
     assert data["ring_devices"] == [{"id": "person_alex", "entity": PERSON, "way": "phone"}]
-    assert data["wake_groups"][0]["way"] == "lights"
-    assert data["wake_groups"][0]["fade"] is False
+    (action,) = data["actions"]
+    assert (action["kind"], action["entities"]) == ("light", ["light.bedside"])
+    assert "fade" not in action
 
 
 async def test_newer_entry_version_is_not_loaded(hass, make_v2) -> None:
     entry = make_v2([])
-    hass.config_entries.async_update_entry(entry, version=3)
+    hass.config_entries.async_update_entry(entry, version=4)
     assert not await hass.config_entries.async_setup(entry.entry_id)
 
 

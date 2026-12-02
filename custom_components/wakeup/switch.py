@@ -1,4 +1,4 @@
-"""Switches: prayers, asleep sensors, ring devices, wake groups, sounds, clock alarms."""
+"""Switches: ring when unknown, ring devices, sounds, alarms (v0.3 adds more in P3.S5)."""
 
 from __future__ import annotations
 
@@ -8,22 +8,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    A_ENABLED,
-    ALARM_ID,
-    GRP_ID,
-    GRP_NAME,
-    S_CLOCK_ON,
-    S_PRAYER_DHUHR,
-    S_PRAYER_FAJR,
-    S_PRAYER_JUMMAH,
-    S_PRAYER_ON,
-    S_RING_ON,
-    S_RING_UNKNOWN,
-    S_SOUND_ON,
-    S_USE_SENSOR,
-    S_WAKE_ON,
-)
+from .const import A_ENABLED, ALARM_ID, S_RING_ON, S_RING_UNKNOWN, S_SOUND_ON
 from .controller import PersonController, device_ref, item_slug
 from .entity import WakeupEntity, friendly
 from .hub import WakeupConfigEntry
@@ -34,21 +19,10 @@ async def async_setup_entry(
     entry: WakeupConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the switches of every person and clock alarm."""
+    """Add the switches of every person and alarm."""
     hub = entry.runtime_data
     for subentry_id, c in hub.controllers.items():
-        entities: list[SwitchEntity] = [
-            SettingSwitch(c, "fajr", S_PRAYER_FAJR),
-            SettingSwitch(c, "dhuhr", S_PRAYER_DHUHR),
-            SettingSwitch(c, "jummah", S_PRAYER_JUMMAH),
-            SettingSwitch(c, "ring_when_unknown", S_RING_UNKNOWN),
-            SettingSwitch(c, "clock_alarms", S_CLOCK_ON),
-            SettingSwitch(c, "prayer_alarms", S_PRAYER_ON),
-        ]
-        entities.extend(
-            MapSwitch(c, f"use_{item_slug(s)}", S_USE_SENSOR, s, "use_sensor", {"sensor": friendly(c, s)})
-            for s in c.asleep_sensors
-        )
+        entities: list[SwitchEntity] = [SettingSwitch(c, "ring_when_unknown", S_RING_UNKNOWN)]
         entities.extend(
             MapSwitch(
                 c,
@@ -59,10 +33,6 @@ async def async_setup_entry(
                 {"device": friendly(c, device_ref(d))},
             )
             for d in c.ring_devices
-        )
-        entities.extend(
-            MapSwitch(c, f"wake_{g[GRP_ID]}", S_WAKE_ON, g[GRP_ID], "wake_group", {"group": g.get(GRP_NAME) or g[GRP_ID]})
-            for g in c.wake_groups
         )
         entities.extend(
             MapSwitch(c, f"sound_{item_slug(s)}", S_SOUND_ON, s, "sound", {"sound": s})
@@ -96,7 +66,7 @@ class SettingSwitch(WakeupEntity, SwitchEntity):
 
 
 class MapSwitch(WakeupEntity, SwitchEntity):
-    """One item of a map setting (a sensor, device, group or sound), on by default."""
+    """One item of a map setting (a device or sound), on by default."""
 
     def __init__(
         self,
@@ -127,14 +97,14 @@ class MapSwitch(WakeupEntity, SwitchEntity):
 
 
 class AlarmSwitch(WakeupEntity, SwitchEntity):
-    """A clock alarm on or off; named after the alarm (renamable in the UI)."""
+    """An alarm on or off; named after the alarm (renamable in the UI)."""
 
     _attr_icon = "mdi:alarm"
 
     def __init__(self, controller: PersonController, alarm: dict[str, Any]) -> None:
         """Create the switch."""
         self._alarm_id = alarm[ALARM_ID]
-        super().__init__(controller, f"alarm_{self._alarm_id}", name=alarm.get("name") or "Alarm")
+        super().__init__(controller, f"alarm_{self._alarm_id}", name=controller.alarm_name(alarm))
 
     @property
     def is_on(self) -> bool:

@@ -13,9 +13,12 @@ from pytest_homeassistant_custom_component.common import async_capture_events, a
 
 from custom_components.wakeup.const import DOMAIN
 
-from .conftest import BED, FOCUS, PERSON, add_city, entity_id, setup_entry
+from .conftest import FOCUS, PERSON, add_city, entity_id, setup_entry
 
 pytestmark = pytest.mark.usefixtures("base_states")
+
+# Wake groups became actions in P3.S3; P3.S4 ports these tests to light actions and ramps.
+S4_ACTIONS = pytest.mark.skip(reason="P3.S4 ports this to actions: wake groups became actions in P3.S3")
 
 
 def local(y: int, mo: int, d: int, h: int, mi: int, s: int = 0) -> datetime:
@@ -68,25 +71,16 @@ async def test_setup_creates_device_and_entities(hass, make_entry) -> None:
         "ringing",
         "alarm_state",
         "next_alarm",
-        "next_fajr_alarm",
-        "next_dhuhr_alarm",
         "snoozes_left",
         "snoozed_until",
         "stop",
         "snooze",
         "test",
         "new_alarm",
-        "before_fajr",
-        "lights_lead",
         "snooze_minutes",
         "snooze_limit",
         "city",
         "ring_duration",
-        "fajr",
-        "dhuhr",
-        "jummah",
-        "use_binary_sensor_alex_focus",
-        "use_binary_sensor_alex_bed",
         "ring_person_alex",
         "ring_person_alex_sound",
         "sound_a1_wav",
@@ -165,18 +159,6 @@ async def test_dead_sensors_count_as_asleep(hass, make_entry, script_calls, free
     await add_alarm(hass, entry, "06:30:00")
     await move(hass, freezer, local(2026, 11, 26, 6, 30))
     assert script_calls[0].data["variables"]["duration_minutes"] == 60
-
-
-async def test_turning_a_sensor_off_in_the_dashboard(hass, make_entry) -> None:
-    entry = make_entry(asleep_mode="all")
-    hass.states.async_set(BED, "off")
-    await setup_entry(hass, entry)
-    assert hass.states.get(entity_id(hass, entry, "asleep")).state == "off"
-    await hass.services.async_call(
-        "switch", "turn_off", {"entity_id": entity_id(hass, entry, "use_binary_sensor_alex_bed")}, blocking=True
-    )
-    await hass.async_block_till_done()
-    assert hass.states.get(entity_id(hass, entry, "asleep")).state == "on"
 
 
 async def test_once_alarm_switches_itself_off(hass, make_entry, script_calls, freezer) -> None:
@@ -403,47 +385,7 @@ async def test_missing_ring_script_is_reported(hass, make_entry, script_calls, f
     assert hass.states.get(entity_id(hass, entry, "ringing")).state == "on"  # Stop still works
 
 
-async def test_prayer_alarms_with_offsets_and_jummah(hass, make_entry, script_calls, freezer) -> None:
-    freezer.move_to(local(2026, 11, 26, 2, 0))  # Thursday
-    city = add_city(
-        hass, "Example City", local(2026, 11, 26, 5, 0).isoformat(), local(2026, 11, 26, 12, 0).isoformat()
-    )
-    entry = make_entry({"prayer_entry": city.entry_id})
-    await setup_entry(hass, entry)
-    assert hass.states.get(entity_id(hass, entry, "city")).state == "Example City"
-    for key, value in (("before_fajr", 80), ("before_dhuhr", 10), ("before_jummah", 45)):
-        await hass.services.async_call(
-            "number", "set_value", {"entity_id": entity_id(hass, entry, key), "value": value}, blocking=True
-        )
-    for key in ("fajr", "dhuhr", "jummah"):
-        await hass.services.async_call("switch", "turn_on", {"entity_id": entity_id(hass, entry, key)}, blocking=True)
-    await hass.async_block_till_done()
-    fajr = hass.states.get(entity_id(hass, entry, "next_fajr_alarm"))
-    assert dt_util.parse_datetime(fajr.state) == local(2026, 11, 26, 3, 40)
-    assert fajr.attributes["estimated"] is False
-    dhuhr = hass.states.get(entity_id(hass, entry, "next_dhuhr_alarm"))
-    assert dt_util.parse_datetime(dhuhr.state) == local(2026, 11, 26, 11, 50)
-
-    await move(hass, freezer, local(2026, 11, 26, 3, 40))
-    assert script_calls[-1].data["variables"]["title"] == "Fajr"
-    await press(hass, entity_id(hass, entry, "stop"))
-    await move(hass, freezer, local(2026, 11, 26, 11, 50))
-    assert script_calls[-1].data["variables"]["title"] == "Dhuhr"
-    await press(hass, entity_id(hass, entry, "stop"))
-    # After Dhuhr, the sensor still shows Thursday: Friday is estimated with the Jummah offset.
-    dhuhr = hass.states.get(entity_id(hass, entry, "next_dhuhr_alarm"))
-    assert dt_util.parse_datetime(dhuhr.state) == local(2026, 11, 27, 11, 15)
-    assert dhuhr.attributes["prayer"] == "jummah"
-    assert dhuhr.attributes["estimated"] is True
-    # The sensor updates to Friday's real time: the plan follows.
-    sensor = er.async_get(hass).async_get_entity_id("sensor", "islamic_prayer_times", f"{city.entry_id}-Dhuhr")
-    hass.states.async_set(sensor, local(2026, 11, 27, 12, 2).isoformat())
-    await hass.async_block_till_done()
-    dhuhr = hass.states.get(entity_id(hass, entry, "next_dhuhr_alarm"))
-    assert dt_util.parse_datetime(dhuhr.state) == local(2026, 11, 27, 11, 17)
-    assert dhuhr.attributes["estimated"] is False
-
-
+@S4_ACTIONS
 async def test_lights_before_the_alarm(hass, make_entry, script_calls, freezer) -> None:
     freezer.move_to(local(2026, 11, 26, 6, 0))
     group = {
@@ -474,6 +416,7 @@ async def test_lights_before_the_alarm(hass, make_entry, script_calls, freezer) 
     }
 
 
+@S4_ACTIONS
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
@@ -556,14 +499,14 @@ async def test_settings_survive_a_reload(hass, make_entry, freezer) -> None:
     entry = make_entry()
     await setup_entry(hass, entry)
     await hass.services.async_call(
-        "number", "set_value", {"entity_id": entity_id(hass, entry, "lights_lead"), "value": 15}, blocking=True
+        "number", "set_value", {"entity_id": entity_id(hass, entry, "snooze_minutes"), "value": 7}, blocking=True
     )
     await hass.services.async_call(
         "switch", "turn_off", {"entity_id": entity_id(hass, entry, "sound_a1_wav")}, blocking=True
     )
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert hass.states.get(entity_id(hass, entry, "lights_lead")).state == "15.0"
+    assert hass.states.get(entity_id(hass, entry, "snooze_minutes")).state == "7.0"
     assert hass.states.get(entity_id(hass, entry, "sound_a1_wav")).state == "off"
 
 

@@ -12,7 +12,7 @@ from .const import ALARM_DEFAULTS, APPEARANCE_DEFAULT, DOMAIN, PERSON_DEFAULTS, 
 
 STORAGE_VERSION = 1
 # Person values kept per entity ID (a rename moves them).
-ENTITY_KEYED = ("use_sensor", "ring_on", "ring_sound", "volume")
+ENTITY_KEYED = ("ring_on", "ring_sound", "volume")
 SAVE_DELAY = 1
 
 
@@ -43,25 +43,31 @@ class SettingsStore:
         values = people.setdefault(subentry_id, {})
         for key, default in PERSON_DEFAULTS.items():
             values.setdefault(key, copy.deepcopy(default))
-        for key in ("use_sensor", "ring_on", "ring_sound", "wake_on", "sound_on", "volume"):
+        for key in ("ring_on", "ring_sound", "action_on", "sound_on", "volume"):
             values.setdefault(key, {})
         values.setdefault(S_ALARMS, {})
         values.setdefault(S_DELETED, [])
-        values.setdefault("planned", {})
-        values.setdefault("last_fired", {})
-        values.setdefault("fade", {})  # sunrise fades going on {group id: {start, end, fire, lights, left}}
+        # Running state (ARCHITECTURE.md "Store per subentry").
+        for key in ("planned", "planned_value", "last_fired", "fade", "ramps", "occurrence", "pending"):
+            values.setdefault(key, {})
         return values
 
     def alarm(self, subentry_id: str, alarm_id: str) -> dict[str, Any]:
-        """Return one clock alarm's dashboard values, filled with defaults."""
+        """Return one alarm's dashboard values, filled with defaults."""
         alarms = self.person(subentry_id)[S_ALARMS]
         values = alarms.setdefault(alarm_id, {})
         for key, default in ALARM_DEFAULTS.items():
-            values.setdefault(key, default)
+            if key not in ("time", "trigger", "offset"):  # left out: the subentry's ``when`` gives them
+                values.setdefault(key, default)
         return values
 
+    def alarm_stored(self, subentry_id: str, alarm_id: str) -> dict[str, Any]:
+        """One alarm's stored values only (no defaults), so the subentry's ``when`` can fill gaps."""
+        stored = self.person(subentry_id)[S_ALARMS].get(alarm_id)
+        return stored if isinstance(stored, dict) else {}
+
     def alarm_values(self, subentry_id: str, alarm_id: str) -> dict[str, Any]:
-        """One clock alarm's values with defaults, without creating an entry for it."""
+        """One alarm's values with defaults, without creating an entry for it."""
         stored = self.person(subentry_id)[S_ALARMS].get(alarm_id) or {}
         return {**ALARM_DEFAULTS, **stored}
 

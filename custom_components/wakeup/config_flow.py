@@ -16,10 +16,10 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import callback
-from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 import voluptuous as vol
 
+from . import model
 from .const import (
     A_ENABLED,
     A_REPEAT,
@@ -28,21 +28,18 @@ from .const import (
     ALARM_DAYS,
     ALARM_ID,
     ALARM_NAME,
-    ASLEEP_ALL,
-    ASLEEP_ANY,
+    CONF_ACTIONS,
     CONF_ALARMS,
-    CONF_ASLEEP_MODE,
-    CONF_ASLEEP_SENSORS,
+    CONF_CONDITIONS,
     CONF_HOME_ZONE,
     CONF_PANEL,
     CONF_PERSON,
-    CONF_PRAYER_ENTRY,
     CONF_RING_DEVICES,
     CONF_RINGING_FLAG,
     CONF_SNOOZE_TIMER,
     CONF_SOUNDS,
+    CONF_TRIGGERS,
     CONF_TTS_ENGINE,
-    CONF_WAKE_GROUPS,
     DEFAULT_HOME_ZONE,
     DEV_ALARM_MAX,
     DEV_ALEXA_TYPE,
@@ -60,28 +57,7 @@ from .const import (
     DEV_VOLUME,
     DEV_WAY,
     DOMAIN,
-    FADE_DEFAULTS,
-    GRP_BRIGHTNESS,
-    GRP_FADE,
-    GRP_FADE_END_KELVIN,
-    GRP_FADE_END_PCT,
-    GRP_FADE_MINUTES,
-    GRP_FADE_START_KELVIN,
-    GRP_FADE_START_PCT,
-    GRP_ID,
-    GRP_KELVIN,
-    GRP_LIGHT_AREAS,
-    GRP_LIGHTS,
-    GRP_NAME,
-    GRP_ONLY_WHEN,
-    GRP_SCRIPT,
-    GRP_TRANSITION,
-    GRP_TURN_OFF,
-    GRP_WAY,
-    GRP_WAY_LIGHTS,
-    GRP_WAY_SCRIPT,
     NAME,
-    PRAYER_DOMAIN,
     REPEAT_OPTIONS,
     S_VOLUME,
     SOUND_RANDOM,
@@ -89,7 +65,7 @@ from .const import (
     WEEKDAYS,
 )
 from .targets import default_way_for, device_label, target_domain
-from .ways import ALEXA_ANNOUNCE, ALEXA_TTS, OPEN_SOUND, OPEN_SOUND_VIEW, ways_for
+from .ways import ALEXA_ANNOUNCE, ALEXA_SOUND, ALEXA_TTS, OPEN_SOUND, OPEN_SOUND_VIEW, ways_for
 
 CHOICE = "choice"
 DELETE = "delete"
@@ -97,15 +73,11 @@ SECTION_FADE = "sunrise"
 
 
 def _hub_schema(options: dict[str, Any]) -> vol.Schema:
-    prayer = options.get(CONF_PRAYER_ENTRY)
     return vol.Schema(
         {
             vol.Optional(CONF_SOUNDS, default=list(options.get(CONF_SOUNDS) or [])): selector.TextSelector(
                 selector.TextSelectorConfig(multiple=True)
             ),
-            vol.Optional(
-                CONF_PRAYER_ENTRY, description={"suggested_value": prayer} if prayer else None
-            ): selector.ConfigEntrySelector(selector.ConfigEntrySelectorConfig(integration=PRAYER_DOMAIN)),
             vol.Required(
                 CONF_HOME_ZONE, default=options.get(CONF_HOME_ZONE, DEFAULT_HOME_ZONE)
             ): selector.EntitySelector(selector.EntitySelectorConfig(domain="zone")),
@@ -121,7 +93,6 @@ def _clean_hub(user_input: dict[str, Any]) -> dict[str, Any]:
     sounds = [s.strip() for s in user_input.get(CONF_SOUNDS) or [] if s and s.strip()]
     return {
         CONF_SOUNDS: list(dict.fromkeys(sounds)),
-        CONF_PRAYER_ENTRY: user_input.get(CONF_PRAYER_ENTRY) or None,
         CONF_HOME_ZONE: user_input[CONF_HOME_ZONE],
         CONF_TTS_ENGINE: user_input.get(CONF_TTS_ENGINE) or None,
         CONF_PANEL: bool(user_input.get(CONF_PANEL, True)),
@@ -131,13 +102,13 @@ def _clean_hub(user_input: dict[str, Any]) -> dict[str, Any]:
 class WakeupConfigFlow(ConfigFlow, domain=DOMAIN):
     """The home's Wake-up entry."""
 
-    VERSION = 2
+    VERSION = 3
     MINOR_VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Choose the sounds, the home's city and zone, the TTS engine and the panel."""
+        """Choose the sounds, the home zone, the TTS engine and the panel (triggers are made in the view)."""
         if user_input is not None:
-            return self.async_create_entry(title=NAME, data={}, options=_clean_hub(user_input))
+            return self.async_create_entry(title=NAME, data={}, options={**_clean_hub(user_input), CONF_TRIGGERS: []})
         return self.async_show_form(step_id="user", data_schema=_hub_schema({}))
 
     @staticmethod
@@ -161,7 +132,8 @@ class WakeupOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Same fields as the first setup."""
         if user_input is not None:
-            return self.async_create_entry(data=_clean_hub(user_input))
+            # The triggers (and anything else the view keeps in the options) stay.
+            return self.async_create_entry(data={**self.config_entry.options, **_clean_hub(user_input)})
         return self.async_show_form(
             step_id="init", data_schema=_hub_schema(dict(self.config_entry.options))
         )
@@ -176,14 +148,6 @@ def _person_schema(data: dict[str, Any], *, with_person: bool) -> vol.Schema:
     devices = [d[DEV_ENTITY] for d in data.get(CONF_RING_DEVICES) or [] if d.get(DEV_ENTITY)]
     fields.update(
         {
-            vol.Optional(CONF_ASLEEP_SENSORS, default=list(data.get(CONF_ASLEEP_SENSORS) or [])): selector.EntitySelector(
-                selector.EntitySelectorConfig(domain="binary_sensor", multiple=True)
-            ),
-            vol.Required(CONF_ASLEEP_MODE, default=data.get(CONF_ASLEEP_MODE, ASLEEP_ANY)): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=[ASLEEP_ANY, ASLEEP_ALL], translation_key=CONF_ASLEEP_MODE
-                )
-            ),
             vol.Optional(CONF_RING_DEVICES, default=devices): selector.EntitySelector(
                 selector.EntitySelectorConfig(
                     multiple=True,
@@ -265,7 +229,7 @@ def _way_fields(device: dict[str, Any]) -> dict[Any, Any]:
         fields[vol.Optional(DEV_MESSAGE, description=suggested(DEV_MESSAGE))] = selector.TextSelector()
         fields[vol.Required(DEV_ALEXA_TYPE, default=device.get(DEV_ALEXA_TYPE) or ALEXA_ANNOUNCE)] = (
             selector.SelectSelector(
-                selector.SelectSelectorConfig(options=[ALEXA_ANNOUNCE, ALEXA_TTS], translation_key="alexa_type")
+                selector.SelectSelectorConfig(options=[ALEXA_ANNOUNCE, ALEXA_TTS, ALEXA_SOUND], translation_key="alexa_type")
             )
         )
     if domain == "siren":
@@ -300,139 +264,20 @@ def _apply_way_fields(device: dict[str, Any], user_input: dict[str, Any]) -> Non
             device[key] = value
 
 
-def _group_schema(group: dict[str, Any], *, with_delete: bool) -> vol.Schema:
-    def suggested(key: str) -> dict[str, Any]:
-        return {"suggested_value": group.get(key)} if group.get(key) not in (None, []) else {}
-
-    fields: dict[Any, Any] = {
-        vol.Required(GRP_NAME, default=group.get(GRP_NAME, "")): selector.TextSelector(),
-        vol.Required(GRP_WAY, default=group.get(GRP_WAY) or GRP_WAY_LIGHTS): selector.SelectSelector(
-            selector.SelectSelectorConfig(options=[GRP_WAY_LIGHTS, GRP_WAY_SCRIPT], translation_key="group_way")
-        ),
-        vol.Optional(GRP_SCRIPT, description=suggested(GRP_SCRIPT)): selector.EntitySelector(
-            selector.EntitySelectorConfig(domain="script")
-        ),
-        vol.Optional(GRP_LIGHTS, description=suggested(GRP_LIGHTS)): selector.EntitySelector(
-            selector.EntitySelectorConfig(domain="light", multiple=True)
-        ),
-        vol.Optional(GRP_LIGHT_AREAS, description=suggested(GRP_LIGHT_AREAS)): selector.AreaSelector(
-            selector.AreaSelectorConfig(multiple=True)
-        ),
-        vol.Optional(GRP_BRIGHTNESS, default=group.get(GRP_BRIGHTNESS, 100)): selector.NumberSelector(
-            selector.NumberSelectorConfig(min=1, max=100, step=1, unit_of_measurement="%", mode=selector.NumberSelectorMode.SLIDER)
-        ),
-        vol.Optional(GRP_KELVIN, description=suggested(GRP_KELVIN)): selector.ColorTempSelector(
-            selector.ColorTempSelectorConfig(unit=selector.ColorTempSelectorUnit.KELVIN, min=2000, max=6500)
-        ),
-        vol.Optional(GRP_TRANSITION, default=group.get(GRP_TRANSITION, 0)): selector.NumberSelector(
-            selector.NumberSelectorConfig(min=0, max=600, step=5, unit_of_measurement="s", mode=selector.NumberSelectorMode.BOX)
-        ),
-        vol.Optional(GRP_TURN_OFF, description=suggested(GRP_TURN_OFF)): selector.EntitySelector(
-            selector.EntitySelectorConfig(multiple=True)
-        ),
-        vol.Optional(GRP_ONLY_WHEN, description=suggested(GRP_ONLY_WHEN)): selector.EntitySelector(
-            selector.EntitySelectorConfig(multiple=True)
-        ),
-    }
-    # Optional with an empty default: a form sent without the section takes the group's own values.
-    fields[vol.Optional(SECTION_FADE, default={})] = section(_fade_schema(group), {"collapsed": not group.get(GRP_FADE, True)})
-    if with_delete:
-        fields[vol.Optional(DELETE, default=False)] = selector.BooleanSelector()
-    return vol.Schema(fields)
-
-
-def _fade_schema(group: dict[str, Any]) -> vol.Schema:
-    """The sunrise fade (#26); a new group fades, a v0.1 group keeps its single values."""
-
-    def kept(key: str) -> Any:
-        value = group.get(key)
-        return FADE_DEFAULTS[key] if value in (None, "") else value
-
-    def percent() -> selector.NumberSelector:
-        return selector.NumberSelector(
-            selector.NumberSelectorConfig(min=1, max=100, step=1, unit_of_measurement="%", mode=selector.NumberSelectorMode.SLIDER)
-        )
-
-    def kelvin() -> selector.ColorTempSelector:
-        return selector.ColorTempSelector(
-            selector.ColorTempSelectorConfig(unit=selector.ColorTempSelectorUnit.KELVIN, min=2000, max=6500)
-        )
-
-    minutes = group.get(GRP_FADE_MINUTES)
-    return vol.Schema(
-        {
-            vol.Required(GRP_FADE, default=bool(group.get(GRP_FADE, True))): selector.BooleanSelector(),
-            vol.Required(GRP_FADE_START_PCT, default=kept(GRP_FADE_START_PCT)): percent(),
-            vol.Required(GRP_FADE_END_PCT, default=kept(GRP_FADE_END_PCT)): percent(),
-            vol.Required(GRP_FADE_START_KELVIN, default=kept(GRP_FADE_START_KELVIN)): kelvin(),
-            vol.Required(GRP_FADE_END_KELVIN, default=kept(GRP_FADE_END_KELVIN)): kelvin(),
-            vol.Optional(
-                GRP_FADE_MINUTES,
-                description={"suggested_value": minutes} if minutes not in (None, "") else {},
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(min=0, max=120, step=1, unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX)
-            ),
-        }
-    )
-
-
-def _clean_fade(user_input: dict[str, Any]) -> dict[str, Any]:
-    """The fade fields from the form's section (filled with the group's values by the schema)."""
-    values = user_input.get(SECTION_FADE) or {}
-
-    def number(key: str) -> int:
-        value = values.get(key)
-        return int(value) if value not in (None, "") else FADE_DEFAULTS[key]
-
-    minutes = values.get(GRP_FADE_MINUTES)
-    return {
-        GRP_FADE: bool(values.get(GRP_FADE)),
-        GRP_FADE_START_PCT: number(GRP_FADE_START_PCT),
-        GRP_FADE_END_PCT: number(GRP_FADE_END_PCT),
-        GRP_FADE_START_KELVIN: number(GRP_FADE_START_KELVIN),
-        GRP_FADE_END_KELVIN: number(GRP_FADE_END_KELVIN),
-        GRP_FADE_MINUTES: float(minutes) if minutes not in (None, "") else None,
-    }
-
-
-def _clean_group(group_id: str, user_input: dict[str, Any], old: dict[str, Any] | None = None) -> dict[str, Any]:
-    kelvin = user_input.get(GRP_KELVIN)
-    script = user_input.get(GRP_SCRIPT) or None
-    way = user_input.get(GRP_WAY) or GRP_WAY_LIGHTS
-    if way == GRP_WAY_SCRIPT and not script:
-        way = GRP_WAY_LIGHTS  # a script way needs a script
-    return {
-        **(old or {}),
-        **_clean_fade(user_input),
-        GRP_ID: group_id,
-        GRP_WAY: way,
-        GRP_SCRIPT: script,
-        GRP_NAME: (user_input.get(GRP_NAME) or "").strip() or "Wake group",
-        GRP_LIGHTS: list(user_input.get(GRP_LIGHTS) or []),
-        GRP_LIGHT_AREAS: list(user_input.get(GRP_LIGHT_AREAS) or []),
-        GRP_BRIGHTNESS: int(user_input.get(GRP_BRIGHTNESS) or 100),
-        GRP_KELVIN: int(kelvin) if kelvin else None,
-        GRP_TRANSITION: float(user_input.get(GRP_TRANSITION) or 0),
-        GRP_TURN_OFF: list(user_input.get(GRP_TURN_OFF) or []),
-        GRP_ONLY_WHEN: list(user_input.get(GRP_ONLY_WHEN) or []),
-    }
-
-
 def new_person(hass: Any, person: str, user_input: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """The title and data of a new person subentry (the flow's Add person, and the view's)."""
     state = hass.states.get(person)
     title = state.name if state and state.name else person.split(".", 1)[-1]
     data = _clean_person_data(hass, user_input, {})
     data[CONF_PERSON] = person
-    data[CONF_WAKE_GROUPS] = []
+    data[CONF_CONDITIONS] = {"condition": "and", "conditions": []}
+    data[CONF_ACTIONS] = []
     data[CONF_ALARMS] = []
     return title, data
 
 
 def _clean_person_data(hass: Any, user_input: dict[str, Any], old: dict[str, Any]) -> dict[str, Any]:
     data = dict(old)
-    data[CONF_ASLEEP_SENSORS] = list(user_input.get(CONF_ASLEEP_SENSORS) or [])
-    data[CONF_ASLEEP_MODE] = user_input.get(CONF_ASLEEP_MODE, ASLEEP_ANY)
     data[CONF_RING_DEVICES] = _merge_devices(
         hass, old.get(CONF_RING_DEVICES) or [], list(user_input.get(CONF_RING_DEVICES) or [])
     )
@@ -473,7 +318,7 @@ class PersonSubentryFlow(ConfigSubentryFlow):
     # ----- add ----------------------------------------------------------------
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Choose the person, the asleep sensors and the ring devices."""
+        """Choose the person and the ring devices (asleep conditions are set in the view)."""
         errors: dict[str, str] = {}
         if user_input is not None:
             person = user_input[CONF_PERSON]
@@ -499,9 +344,6 @@ class PersonSubentryFlow(ConfigSubentryFlow):
         options = ["person", "devices", "add_alarm"]
         if self._data.get(CONF_ALARMS):
             options.append("pick_alarm")
-        options.append("add_group")
-        if self._data.get(CONF_WAKE_GROUPS):
-            options.append("pick_group")
         return self.async_show_menu(step_id="reconfigure", menu_options=options)
 
     @callback
@@ -516,7 +358,7 @@ class PersonSubentryFlow(ConfigSubentryFlow):
         )
 
     async def async_step_person(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Asleep sensors, ring devices and the optional helpers."""
+        """Ring devices and the optional helpers."""
         if user_input is not None:
             self._data = self._clean_person(user_input, self._data)
             return self._save()
@@ -592,9 +434,11 @@ class PersonSubentryFlow(ConfigSubentryFlow):
             alarm_id = uuid.uuid4().hex[:8]
             days = sorted({WEEKDAYS.index(d) for d in user_input.get(ALARM_DAYS) or [] if d in WEEKDAYS})
             name = (user_input.get(ALARM_NAME) or "").strip() or _free_alarm_name(alarms)
-            alarms.append({ALARM_ID: alarm_id, ALARM_NAME: name, ALARM_DAYS: days})
             values = hub.store.alarm(self._get_reconfigure_subentry().subentry_id, alarm_id)
-            values[A_TIME] = user_input.get(A_TIME) or values[A_TIME]
+            values[A_TIME] = user_input.get(A_TIME) or values.get(A_TIME) or "07:00:00"
+            alarm = model.new_alarm(name, {"kind": model.WHEN_CLOCK, "time": str(values[A_TIME])[:5]}, alarm_id=alarm_id)
+            alarm[ALARM_DAYS] = days
+            alarms.append(alarm)
             values[A_REPEAT] = user_input.get(A_REPEAT) or values[A_REPEAT]
             values[A_SOUND] = user_input.get(A_SOUND) or SOUND_RANDOM
             values[A_ENABLED] = bool(user_input.get(A_ENABLED, True))
@@ -619,61 +463,8 @@ class PersonSubentryFlow(ConfigSubentryFlow):
         )
         return self.async_show_form(step_id="add_alarm", data_schema=schema)
 
-    async def async_step_add_group(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """A new wake-action group."""
-        if user_input is not None:
-            groups = list(self._data.get(CONF_WAKE_GROUPS) or [])
-            groups.append(_clean_group(uuid.uuid4().hex[:8], user_input))
-            self._data[CONF_WAKE_GROUPS] = groups
-            return self._save()
-        return self.async_show_form(step_id="add_group", data_schema=_group_schema({}, with_delete=False))
-
-    async def async_step_pick_group(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Which wake group to change."""
-        groups = self._data.get(CONF_WAKE_GROUPS) or []
-        if user_input is not None:
-            self._edit_id = user_input[CHOICE]
-            return await self.async_step_edit_group()
-        return self.async_show_form(
-            step_id="pick_group",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CHOICE): selector.SelectSelector(
-                        selector.SelectSelectorConfig(
-                            options=[
-                                selector.SelectOptionDict(value=g[GRP_ID], label=g.get(GRP_NAME) or g[GRP_ID])
-                                for g in groups
-                            ]
-                        )
-                    )
-                }
-            ),
-        )
-
-    async def async_step_edit_group(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Change or delete one wake group."""
-        groups = list(self._data.get(CONF_WAKE_GROUPS) or [])
-        group = next((g for g in groups if g[GRP_ID] == self._edit_id), None)
-        if group is None:
-            return self.async_abort(reason="unknown_item")
-        if user_input is not None:
-            if user_input.get(DELETE):
-                groups = [g for g in groups if g[GRP_ID] != self._edit_id]
-            else:
-                groups = [
-                    _clean_group(g[GRP_ID], user_input, g) if g[GRP_ID] == self._edit_id else g
-                    for g in groups
-                ]
-            self._data[CONF_WAKE_GROUPS] = groups
-            return self._save()
-        return self.async_show_form(
-            step_id="edit_group",
-            data_schema=_group_schema(group, with_delete=True),
-            description_placeholders={"group": group.get(GRP_NAME) or ""},
-        )
-
     async def async_step_pick_alarm(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Which clock alarm to change."""
+        """Which alarm to change."""
         alarms = self._data.get(CONF_ALARMS) or []
         if user_input is not None:
             self._edit_id = user_input[CHOICE]
@@ -695,7 +486,7 @@ class PersonSubentryFlow(ConfigSubentryFlow):
         )
 
     async def async_step_edit_alarm(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
-        """Rename a clock alarm, set its custom days, or delete it."""
+        """Rename an alarm, set its custom days, or delete it."""
         alarms = list(self._data.get(CONF_ALARMS) or [])
         alarm = next((a for a in alarms if a[ALARM_ID] == self._edit_id), None)
         if alarm is None:

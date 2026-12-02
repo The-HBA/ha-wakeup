@@ -24,7 +24,7 @@ async def async_setup_entry(
     """Add the time entity of every clock alarm."""
     for subentry_id, controller in entry.runtime_data.controllers.items():
         async_add_entities(
-            [AlarmTime(controller, alarm) for alarm in controller.alarms],
+            [AlarmTime(controller, alarm) for alarm in controller.alarms if (alarm.get("when") or {}).get("kind") == "clock"],
             config_subentry_id=subentry_id,
         )
     entry.runtime_data.platforms_done.add("time")
@@ -46,7 +46,8 @@ class AlarmTime(WakeupEntity, TimeEntity):
     @property
     def native_value(self) -> time | None:
         """The alarm time."""
-        return engine.parse_time(self.controller.alarm_setting(self._alarm_id, A_TIME))
+        alarm = self.controller.alarm(self._alarm_id)
+        return engine.parse_time(self.controller.alarm_when(alarm)["time"]) if alarm else None
 
     async def async_set_value(self, value: time) -> None:
         """Store it and replan."""

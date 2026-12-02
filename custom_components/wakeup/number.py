@@ -1,4 +1,4 @@
-"""Numbers: prayer offsets, lights lead, snooze minutes and limit, volume per ring device."""
+"""Numbers: snooze minutes and limit, volume per ring device (v0.3 adds more in P3.S5)."""
 
 from __future__ import annotations
 
@@ -7,24 +7,13 @@ from homeassistant.const import PERCENTAGE, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    S_LIGHTS_LEAD,
-    S_OFFSET_DHUHR,
-    S_OFFSET_FAJR,
-    S_OFFSET_JUMMAH,
-    S_SNOOZE_LIMIT,
-    S_SNOOZE_MINUTES,
-)
+from .const import S_SNOOZE_LIMIT, S_SNOOZE_MINUTES
 from .controller import PersonController, device_ref, item_slug
 from .entity import WakeupEntity, friendly
 from .hub import WakeupConfigEntry
 
 # key, store key, max, unit, mode
 NUMBERS: list[tuple[str, str, int, str | None, NumberMode]] = [
-    ("before_fajr", S_OFFSET_FAJR, 240, UnitOfTime.MINUTES, NumberMode.BOX),
-    ("before_dhuhr", S_OFFSET_DHUHR, 240, UnitOfTime.MINUTES, NumberMode.BOX),
-    ("before_jummah", S_OFFSET_JUMMAH, 240, UnitOfTime.MINUTES, NumberMode.BOX),
-    ("lights_lead", S_LIGHTS_LEAD, 120, UnitOfTime.MINUTES, NumberMode.BOX),
     ("snooze_minutes", S_SNOOZE_MINUTES, 30, UnitOfTime.MINUTES, NumberMode.SLIDER),
     ("snooze_limit", S_SNOOZE_LIMIT, 10, None, NumberMode.SLIDER),
 ]

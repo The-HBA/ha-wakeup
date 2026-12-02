@@ -3,28 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
 import logging
 from typing import Any
 import uuid
 
-from homeassistant.config_entries import (
-    SIGNAL_CONFIG_ENTRY_CHANGED,
-    ConfigEntry,
-    ConfigEntryChange,
-    ConfigEntryState,
-    ConfigSubentry,
-)
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigSubentry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
-from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
-from homeassistant.helpers.event import async_track_state_change_event
-from homeassistant.util import dt as dt_util
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util.hass_dict import HassKey
 
-from . import sounds as sound_files
+from . import migrate, model, sounds as sound_files
 from .const import (
     A_SOUND,
     ACTION_SNOOZE,
@@ -32,18 +23,18 @@ from .const import (
     ALARM_DAYS,
     ALARM_ID,
     ALARM_NAME,
+    CONF_ACTIONS,
     CONF_ALARMS,
-    CONF_ASLEEP_SENSORS,
+    CONF_CONDITIONS,
     CONF_HOME_ZONE,
     CONF_PANEL,
     CONF_PERSON,
-    CONF_PRAYER_ENTRY,
     CONF_RING_DEVICES,
     CONF_RINGING_FLAG,
     CONF_SNOOZE_TIMER,
     CONF_SOUNDS,
+    CONF_TRIGGERS,
     CONF_TTS_ENGINE,
-    CONF_WAKE_GROUPS,
     DEFAULT_HOME_ZONE,
     DEFAULT_PANEL,
     DELETED_KEEP,
@@ -56,12 +47,6 @@ from .const import (
     EVENT_SNOOZE,
     EVENT_SOURCE,
     EVENT_STOP,
-    GRP_LIGHTS,
-    GRP_ONLY_WHEN,
-    GRP_SCRIPT,
-    GRP_TURN_OFF,
-    PRAYER_DOMAIN,
-    PRAYER_SENSOR_KEYS,
     S_ALARMS,
     S_DELETED,
     S_PLANNED,
@@ -73,6 +58,7 @@ from .const import (
 )
 from .controller import PersonController
 from .store import SettingsStore
+from .triggers import TriggerManager
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -119,8 +105,13 @@ def _follow_rename(hass: HomeAssistant, entry: ConfigEntry, old: str, new: str) 
     def swap(value: Any) -> Any:
         return new if value == old else value
 
-    def swap_list(values: Any) -> list[Any]:
-        return [swap(v) for v in values or []]
+    def swap_deep(value: Any) -> Any:
+        """Every string equal to the old ID, at any depth (conditions, actions, alarms, triggers)."""
+        if isinstance(value, dict):
+            return {k: swap_deep(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [swap_deep(v) for v in value]
+        return swap(value)
 
     updates: list[tuple[ConfigSubentry, dict[str, Any], str | None]] = []
     for subentry in list(entry.subentries.values()):
@@ -129,21 +120,15 @@ def _follow_rename(hass: HomeAssistant, entry: ConfigEntry, old: str, new: str) 
         sub = dict(subentry.data)
         changed: dict[str, Any] = {
             CONF_PERSON: swap(sub.get(CONF_PERSON)),
-            CONF_ASLEEP_SENSORS: swap_list(sub.get(CONF_ASLEEP_SENSORS)),
             CONF_RING_DEVICES: [
                 {**d, **{k: swap(d[k]) for k in (DEV_ENTITY, DEV_SCRIPT, DEV_TTS_ENGINE) if k in d}}
                 for d in sub.get(CONF_RING_DEVICES) or []
             ],
             CONF_RINGING_FLAG: swap(sub.get(CONF_RINGING_FLAG)),
             CONF_SNOOZE_TIMER: swap(sub.get(CONF_SNOOZE_TIMER)),
-            CONF_WAKE_GROUPS: [
-                {
-                    **g,
-                    **{k: swap_list(g.get(k)) for k in (GRP_LIGHTS, GRP_TURN_OFF, GRP_ONLY_WHEN)},
-                    **({GRP_SCRIPT: swap(g[GRP_SCRIPT])} if GRP_SCRIPT in g else {}),
-                }
-                for g in sub.get(CONF_WAKE_GROUPS) or []
-            ],
+            CONF_CONDITIONS: swap_deep(sub.get(CONF_CONDITIONS)),
+            CONF_ACTIONS: swap_deep(sub.get(CONF_ACTIONS)),
+            CONF_ALARMS: swap_deep(sub.get(CONF_ALARMS)),
         }
         if all(changed[k] == sub[k] for k in changed if k in sub):
             continue
@@ -161,10 +146,13 @@ def _follow_rename(hass: HomeAssistant, entry: ConfigEntry, old: str, new: str) 
     for subentry, data, unique_id in updates:
         hass.config_entries.async_update_subentry(entry, subentry, data=data, unique_id=unique_id)
     options = dict(entry.options)
-    if old in (options.get(CONF_TTS_ENGINE), options.get(CONF_HOME_ZONE)):
+    triggers = swap_deep(options.get(CONF_TRIGGERS))
+    if old in (options.get(CONF_TTS_ENGINE), options.get(CONF_HOME_ZONE)) or triggers != options.get(CONF_TRIGGERS):
         for key in (CONF_TTS_ENGINE, CONF_HOME_ZONE):
             if key in options:
                 options[key] = swap(options[key])
+        if CONF_TRIGGERS in options:
+            options[CONF_TRIGGERS] = triggers
         hass.config_entries.async_update_entry(entry, options=options)
         changed_any = True
     if changed_any and entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
@@ -186,7 +174,7 @@ class WakeupHub:
         # Platforms whose setup finished; stale entities are removed only when all did.
         self.platforms_done: set[str] = set()
         self._unsubs: list[CALLBACK_TYPE] = []
-        self._prayer_unsub: CALLBACK_TYPE | None = None
+        self.triggers = TriggerManager(hass, self, entry.options.get(CONF_TRIGGERS))
         # The sounds folder (#27): its files, why it cannot be used (None: it can), and the
         # sound list the entities were made from (a change reloads the entry).
         self.folder_files: list[str] = []
@@ -206,11 +194,6 @@ class WakeupHub:
         return list(dict.fromkeys([*self.folder_files, *self.typed_sounds]))
 
     @property
-    def home_prayer_entry(self) -> str | None:
-        """The Islamic Prayer Times entry of the home's city."""
-        return self.entry.options.get(CONF_PRAYER_ENTRY) or None
-
-    @property
     def home_zone(self) -> str:
         """The home zone."""
         return self.entry.options.get(CONF_HOME_ZONE) or DEFAULT_HOME_ZONE
@@ -225,59 +208,13 @@ class WakeupHub:
         """The default TTS engine for devices of the way tts."""
         return self.entry.options.get(CONF_TTS_ENGINE) or None
 
-    # ----- prayer times ------------------------------------------------------
-
-    def prayer_entries(self) -> list[ConfigEntry]:
-        """Islamic Prayer Times entries (the cities), sorted by title."""
-        entries = [
-            e
-            for e in self.hass.config_entries.async_entries(PRAYER_DOMAIN)
-            if e.disabled_by is None
-        ]
-        return sorted(entries, key=lambda e: (e.title, e.entry_id))
-
-    def prayer_entity_id(self, entry_id: str, prayer: str) -> str | None:
-        """The sensor of one prayer of one city."""
-        key = PRAYER_SENSOR_KEYS[prayer]
-        return er.async_get(self.hass).async_get_entity_id(
-            "sensor", PRAYER_DOMAIN, f"{entry_id}-{key}"
-        )
-
-    def prayer_time(self, entry_id: str, prayer: str) -> datetime | None:
-        """The prayer's time from the sensor, in local time."""
-        entity_id = self.prayer_entity_id(entry_id, prayer)
-        state = self.hass.states.get(entity_id) if entity_id else None
-        if state is None:
-            return None
-        parsed = dt_util.parse_datetime(state.state)
-        return dt_util.as_local(parsed) if parsed else None
-
-    @callback
-    def _track_prayer_sensors(self) -> None:
-        if self._prayer_unsub:
-            self._prayer_unsub()
-            self._prayer_unsub = None
-        entity_ids = [
-            entity_id
-            for entry in self.prayer_entries()
-            for prayer in PRAYER_SENSOR_KEYS
-            if (entity_id := self.prayer_entity_id(entry.entry_id, prayer))
-        ]
-        if entity_ids:
-            self._prayer_unsub = async_track_state_change_event(
-                self.hass, entity_ids, self._prayer_changed
-            )
-
-    @callback
-    def _prayer_changed(self, event: Event[EventStateChangedData]) -> None:
-        for controller in self.controllers.values():
-            controller.async_reschedule()
-
     # ----- lifecycle ---------------------------------------------------------
 
     async def async_setup(self) -> None:
         """Load the store, create the sounds folder and the controllers, start listening."""
         await self.store.async_load()
+        # A power cut can save the version 3 entry before the registry moves or the store's last write.
+        await migrate.async_finish_v3(self.hass, self.entry, self.store)
         renames = self.hass.data.setdefault(DATA_RENAMES, Renames())
         for old, new in renames.pending.pop(self.entry.entry_id, []):
             self.store.move_entity(old, new)
@@ -295,46 +232,32 @@ class WakeupHub:
         previous: dict[str, dict[str, str]] = {}
         for sid, subentry in persons.items():
             previous[sid] = dict(self.store.person(sid).get(S_PLANNED) or {})
-            # Clock alarms deleted another way (Reconfigure): keep them for Restore.
+            # Alarms deleted another way (Reconfigure): keep them for Restore.
             alarm_ids = {a[ALARM_ID] for a in subentry.data.get(CONF_ALARMS) or []}
             alarms = self.store.person(sid)[S_ALARMS]
             for alarm_id in list(alarms):
                 if alarm_id not in alarm_ids:
-                    self.trash_alarm(sid, {ALARM_ID: alarm_id, ALARM_NAME: "Alarm", ALARM_DAYS: []})
-            self.controllers[sid] = PersonController(self.hass, self, subentry)
+                    self.trash_alarm(sid, model.new_alarm("Alarm", {"kind": model.WHEN_CLOCK, "time": "07:00"}, alarm_id=alarm_id))
+            controller = PersonController(self.hass, self, subentry)
+            await controller.async_prepare()
+            self.controllers[sid] = controller
             self.controllers[sid].async_add_listener(self.async_view_changed)
         self._previous_planned = previous
 
         self._unsubs.append(self.hass.bus.async_listen(EVENT_PHONE_ACTION, self._phone_action))
         self._unsubs.append(self.hass.bus.async_listen(EVENT_STOP, self._stop_event))
         self._unsubs.append(self.hass.bus.async_listen(EVENT_SNOOZE, self._snooze_event))
-        self._unsubs.append(
-            async_dispatcher_connect(
-                self.hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._config_entry_changed
-            )
-        )
-
-    @callback
-    def _config_entry_changed(self, _change: ConfigEntryChange, entry: ConfigEntry) -> None:
-        """A city was added, removed or reloaded: follow its sensors."""
-        if entry.domain != PRAYER_DOMAIN or not self.controllers:
-            return
-        self._track_prayer_sensors()
-        for controller in self.controllers.values():
-            controller.async_reschedule()
 
     @callback
     def async_start(self) -> None:
         """Start the controllers (after the entities exist) and the catch-up."""
         for controller in self.controllers.values():
             controller.async_start()
-        self._track_prayer_sensors()
 
         async def _one(sid: str, controller: PersonController) -> None:
             # Each step on its own: a failure must not cost this person's or anyone's alarms.
             for step in (
                 controller.async_resume_ring,
-                controller.async_resume_fades,
                 controller.async_reschedule,
                 lambda: controller.async_catch_up(self._previous_planned.get(sid, {})),
             ):
@@ -346,8 +269,6 @@ class WakeupHub:
                     _LOGGER.exception("%s: start-up step failed", controller.name)
 
         async def _catch_up(_event: Event | None = None) -> None:
-            # Prayer sensors may only now have states.
-            self._track_prayer_sensors()
             # One task per person: one person's slow device must not delay another's alarm.
             for sid, controller in self.controllers.items():
                 self.entry.async_create_task(self.hass, _one(sid, controller), f"wakeup start {sid}")
@@ -364,9 +285,7 @@ class WakeupHub:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        if self._prayer_unsub:
-            self._prayer_unsub()
-            self._prayer_unsub = None
+        self.triggers.async_stop()
         for controller in self.controllers.values():
             controller.async_stop_controller()
         renames = self.hass.data.get(DATA_RENAMES)
@@ -421,7 +340,7 @@ class WakeupHub:
         for controller in self._controllers_for(event.data.get("person")):
             controller.async_snooze(from_event=True)
 
-    # ----- clock alarms (subentry data) -------------------------------------------
+    # ----- alarms (subentry data) -------------------------------------------
 
     @callback
     def async_add_alarm(
@@ -440,8 +359,12 @@ class WakeupHub:
         while f"Alarm {number}" in names:
             number += 1
         alarm_id = uuid.uuid4().hex[:8]
-        alarms.append({ALARM_ID: alarm_id, ALARM_NAME: name or f"Alarm {number}", ALARM_DAYS: list(days or [])})
-        self.store.alarm(subentry_id, alarm_id).update(values or {})
+        stored = self.store.alarm(subentry_id, alarm_id)
+        stored.update(values or {})
+        time = str(stored.get("time") or "07:00")[:5]
+        alarm = model.new_alarm(name or f"Alarm {number}", {"kind": model.WHEN_CLOCK, "time": time}, alarm_id=alarm_id)
+        alarm[ALARM_DAYS] = sorted(set(days or []))
+        alarms.append(alarm)
         # The store first: updating the subentry can run the whole reload at once (L8).
         self.store.async_save()
         self.hass.config_entries.async_update_subentry(
@@ -451,7 +374,7 @@ class WakeupHub:
 
     @callback
     def trash_alarm(self, subentry_id: str, alarm: dict[str, Any]) -> None:
-        """Move a clock alarm and its dashboard values to the person's deleted list."""
+        """Move an alarm and its dashboard values to the person's deleted list."""
         person = self.store.person(subentry_id)
         values = person[S_ALARMS].pop(alarm[ALARM_ID], None)
         deleted = person[S_DELETED]
@@ -461,7 +384,7 @@ class WakeupHub:
 
     @callback
     def async_delete_alarm(self, subentry_id: str, alarm_id: str) -> None:
-        """Remove a clock alarm, keeping it for Restore; the entry reloads."""
+        """Remove an alarm, keeping it for Restore; the entry reloads."""
         subentry = self.entry.subentries[subentry_id]
         old = [dict(a) for a in subentry.data.get(CONF_ALARMS) or []]
         alarm = next((a for a in old if a[ALARM_ID] == alarm_id), None)
@@ -476,7 +399,7 @@ class WakeupHub:
 
     @callback
     def async_restore_alarm(self, subentry_id: str, alarm_id: str | None = None) -> str:
-        """Bring back a deleted clock alarm (the newest, or the one with this ID) with its ID
+        """Bring back a deleted alarm (the newest, or the one with this ID) with its ID
         and values; the entry reloads."""
         person = self.store.person(subentry_id)
         deleted = person[S_DELETED]

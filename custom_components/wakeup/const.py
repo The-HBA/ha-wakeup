@@ -6,6 +6,8 @@ from typing import Final
 
 from homeassistant.const import Platform
 
+from . import model
+
 DOMAIN: Final = "wakeup"
 NAME: Final = "Wake-up"
 
@@ -25,7 +27,6 @@ PRAYER_SENSOR_KEYS: Final = {"fajr": "Fajr", "dhuhr": "Dhuhr"}
 
 # Hub options
 CONF_SOUNDS: Final = "sounds"
-CONF_PRAYER_ENTRY: Final = "prayer_entry"
 CONF_HOME_ZONE: Final = "home_zone"
 CONF_PANEL: Final = "panel"
 CONF_TTS_ENGINE: Final = "tts_engine"
@@ -43,19 +44,18 @@ ACCENT_THEME: Final = "theme"
 MODES: Final = ["auto", "light", "dark"]
 APPEARANCE_DEFAULT: Final[dict] = {"accent": ACCENT_THEME, "mode": "auto"}
 
-# Person subentry
+# Person subentry (version 3: person, ring_devices, ringing_flag, snooze_timer, conditions,
+# actions, alarms; the version 2 key wake_groups is read only by the migrations)
 SUBENTRY_PERSON: Final = "person"
 CONF_PERSON: Final = "person"
-CONF_ASLEEP_SENSORS: Final = "asleep_sensors"
-CONF_ASLEEP_MODE: Final = "asleep_mode"
 CONF_RING_DEVICES: Final = "ring_devices"
 CONF_RINGING_FLAG: Final = "ringing_flag"
 CONF_SNOOZE_TIMER: Final = "snooze_timer"
 CONF_WAKE_GROUPS: Final = "wake_groups"
 CONF_ALARMS: Final = "alarms"
-
-ASLEEP_ANY: Final = "any"
-ASLEEP_ALL: Final = "all"
+CONF_CONDITIONS: Final = "conditions"
+CONF_ACTIONS: Final = "actions"
+CONF_TRIGGERS: Final = "triggers"
 
 # Ring device fields
 DEV_ID: Final = "id"
@@ -74,16 +74,7 @@ DEV_SOUNDS: Final = "sounds"
 DEV_VOLUME: Final = "volume"
 DEV_REPEAT: Final = "repeat_seconds"
 
-# Wake group fields
-GRP_ID: Final = "id"
-GRP_NAME: Final = "name"
-GRP_LIGHTS: Final = "lights"
-GRP_LIGHT_AREAS: Final = "light_areas"
-GRP_BRIGHTNESS: Final = "brightness_pct"
-GRP_KELVIN: Final = "color_temp_kelvin"
-GRP_TRANSITION: Final = "transition"
-GRP_TURN_OFF: Final = "turn_off"
-GRP_ONLY_WHEN: Final = "only_when"
+# Version 2 wake group fields (read by the migration, migrate.py)
 GRP_WAY: Final = "way"
 GRP_SCRIPT: Final = "script"
 GRP_FADE: Final = "fade"
@@ -107,41 +98,40 @@ ALARM_ID: Final = "id"
 ALARM_NAME: Final = "name"
 ALARM_DAYS: Final = "days"
 
-# Store keys (values set from the dashboard)
-S_CITY: Final = "city"
-S_OFFSET_FAJR: Final = "offset_fajr"
-S_OFFSET_DHUHR: Final = "offset_dhuhr"
-S_OFFSET_JUMMAH: Final = "offset_jummah"
-S_LIGHTS_LEAD: Final = "lights_lead"
-S_PRAYER_FAJR: Final = "prayer_fajr"
-S_PRAYER_DHUHR: Final = "prayer_dhuhr"
-S_PRAYER_JUMMAH: Final = "prayer_jummah"
+# Store keys (values set from the dashboard; version 3, ARCHITECTURE.md "Store per subentry")
+S_PLACE: Final = "place"
 S_RING_DURATION: Final = "ring_duration"
+S_SNOOZE_ON: Final = "snooze_on"
 S_SNOOZE_MINUTES: Final = "snooze_minutes"
 S_SNOOZE_LIMIT: Final = "snooze_limit"
-S_USE_SENSOR: Final = "use_sensor"
+S_ALARMS_ON: Final = "alarms_on"
 S_RING_ON: Final = "ring_on"
 S_RING_SOUND: Final = "ring_sound"
-S_WAKE_ON: Final = "wake_on"
+S_ACTION_ON: Final = "action_on"
 S_SOUND_ON: Final = "sound_on"
 S_RING_UNKNOWN: Final = "ring_when_unknown"
 S_ALARMS: Final = "alarms"
 S_PLANNED: Final = "planned"
+# The trigger value each planned entity-time alarm was planned from {alarm id: {entity, value}},
+# so the rollover rule keeps a planned fire across a reload or restart (engine.keep_planned).
+S_PLANNED_VALUE: Final = "planned_value"
 S_LAST_FIRED: Final = "last_fired"
-S_LIGHTS_DONE: Final = "lights_done"
 S_RING: Final = "ring"
 S_FADE: Final = "fade"
+S_RAMPS: Final = "ramps"
+S_OCCURRENCE: Final = "occurrence"
+S_PENDING: Final = "pending"
 S_DELETED: Final = "deleted_alarms"
 S_VOLUME: Final = "volume"
-S_CLOCK_ON: Final = "clock_alarms_on"
-S_PRAYER_ON: Final = "prayer_alarms_on"
-# Deleted clock alarms kept per person for the Restore button, newest last.
+# Deleted alarms kept per person for the Restore button, newest last.
 DELETED_KEEP: Final = 10
 
 A_ENABLED: Final = "enabled"
 A_TIME: Final = "time"
 A_REPEAT: Final = "repeat"
 A_SOUND: Final = "sound"
+A_TRIGGER: Final = "trigger"
+A_OFFSET: Final = "offset"
 
 SOUND_RANDOM: Final = "random"
 DURATION_INDEFINITE: Final = "indefinite"
@@ -158,28 +148,8 @@ REPEAT_OPTIONS: Final = [
 ]
 WEEKDAYS: Final = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
-PERSON_DEFAULTS: Final[dict] = {
-    S_CITY: None,
-    S_OFFSET_FAJR: 0,
-    S_OFFSET_DHUHR: 0,
-    S_OFFSET_JUMMAH: 0,
-    S_LIGHTS_LEAD: 5,
-    S_PRAYER_FAJR: False,
-    S_PRAYER_DHUHR: False,
-    S_PRAYER_JUMMAH: False,
-    S_RING_DURATION: "30",
-    S_SNOOZE_MINUTES: 5,
-    S_SNOOZE_LIMIT: 3,
-    S_RING_UNKNOWN: True,
-    S_CLOCK_ON: True,
-    S_PRAYER_ON: True,
-}
-ALARM_DEFAULTS: Final[dict] = {
-    A_ENABLED: False,
-    A_TIME: "07:00:00",
-    A_REPEAT: "every_day",
-    A_SOUND: SOUND_RANDOM,
-}
+PERSON_DEFAULTS: Final[dict] = model.PERSON_DEFAULTS
+ALARM_DEFAULTS: Final[dict] = model.ALARM_STORE_DEFAULTS
 
 # Ring end reasons (#33)
 END_AWAKE: Final = "awake"
@@ -192,14 +162,16 @@ STATE_IDLE: Final = "idle"
 STATE_RINGING: Final = "ringing"
 STATE_SNOOZED: Final = "snoozed"
 KIND_CLOCK: Final = "clock"
-KIND_PRAYER: Final = "prayer"
+KIND_TRIGGER: Final = "trigger"
 KIND_TEST: Final = "test"
-SOURCE_PRAYER_FAJR: Final = "prayer:fajr"
-SOURCE_PRAYER_DHUHR: Final = "prayer:dhuhr"
 TEST_DURATION_MINUTES: Final = 1
 ASSUMED_ASLEEP_MAX_MINUTES: Final = 60
 END_GRACE_SECONDS: Final = 60
 CATCH_UP_MINUTES: Final = 10
+# An entity-time alarm does not ring again within this many minutes after it rang (#46).
+DOUBLE_RING_MINUTES: Final = 60
+# During a ring the alarm's asleep set is checked this often (time windows) besides on changes.
+AWAKE_CHECK_SECONDS: Final = 60
 # A stored Indefinite ring is restored after a reload or restart for at most this long.
 RESTORE_INDEFINITE_HOURS: Final = 12
 
@@ -217,8 +189,3 @@ SOURCE_SELF: Final = "wakeup"
 SERVICE_STOP: Final = "stop"
 SERVICE_SNOOZE: Final = "snooze"
 ATTR_PERSON: Final = "person"
-
-# States that do not count as "active" for a wake group's "only when" entities.
-INACTIVE_STATES: Final = frozenset(
-    {"off", "unavailable", "unknown", "none", "", "idle", "standby", "closed", "not_home"}
-)

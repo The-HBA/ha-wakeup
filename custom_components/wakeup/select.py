@@ -1,4 +1,4 @@
-"""Selects: city, ring duration, per-device sound, per-alarm repeat and sound."""
+"""Selects: place, ring duration, per-device sound, per-alarm repeat and sound."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .const import (
     ALARM_ID,
     DURATION_OPTIONS,
     REPEAT_OPTIONS,
-    S_CITY,
+    S_PLACE,
     S_RING_DURATION,
     S_RING_SOUND,
     SOUND_RANDOM,
@@ -29,9 +29,9 @@ async def async_setup_entry(
     entry: WakeupConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Add the selects of every person and clock alarm."""
+    """Add the selects of every person and alarm."""
     for subentry_id, c in entry.runtime_data.controllers.items():
-        entities: list[SelectEntity] = [CitySelect(c, "city"), DurationSelect(c, "ring_duration")]
+        entities: list[SelectEntity] = [PlaceSelect(c, "city"), DurationSelect(c, "ring_duration")]
         entities.extend(DeviceSoundSelect(c, device_ref(d)) for d in c.ring_devices)
         for alarm in c.alarms:
             entities.append(AlarmRepeatSelect(c, alarm))
@@ -40,39 +40,23 @@ async def async_setup_entry(
     entry.runtime_data.platforms_done.add("select")
 
 
-def _city_options(controller: PersonController) -> dict[str, str]:
-    """Option label -> Islamic Prayer Times entry ID, labels made unique."""
-    options: dict[str, str] = {}
-    for entry in controller.hub.prayer_entries():
-        label = entry.title or entry.entry_id
-        number = 2
-        while label in options:
-            label = f"{entry.title} ({number})"
-            number += 1
-        options[label] = entry.entry_id
-    return options
-
-
-class CitySelect(WakeupEntity, SelectEntity):
-    """The city whose prayer times this person follows."""
+class PlaceSelect(WakeupEntity, SelectEntity):
+    """The person's place: alarms on a trigger with a place follow it (the v0.2 city select's unique ID)."""
 
     @property
     def options(self) -> list[str]:
-        """One option per Islamic Prayer Times entry."""
-        return list(_city_options(self.controller))
+        """The places of the home's triggers."""
+        return self.controller.hub.triggers.places
 
     @property
     def current_option(self) -> str | None:
-        """The chosen city."""
-        city = self.controller.city
-        for label, entry_id in _city_options(self.controller).items():
-            if entry_id == city:
-                return label
-        return None
+        """The chosen place (None: none chosen, or a place no trigger has any more)."""
+        place = self.controller.setting(S_PLACE)
+        return place if place in self.options else None
 
     async def async_select_option(self, option: str) -> None:
-        """Choose a city."""
-        self.controller.async_set(S_CITY, _city_options(self.controller)[option])
+        """Choose a place: every alarm on a trigger with a place plans again."""
+        self.controller.async_set(S_PLACE, option)
 
 
 class DurationSelect(WakeupEntity, SelectEntity):
@@ -131,7 +115,7 @@ class DeviceSoundSelect(_SoundSelect):
 
 
 class AlarmSoundSelect(_SoundSelect):
-    """The sound of one clock alarm (overrides the devices' sounds)."""
+    """The sound of one alarm (overrides the devices' sounds)."""
 
     def __init__(self, controller: PersonController, alarm: dict[str, Any]) -> None:
         """Create the select."""
@@ -152,7 +136,7 @@ class AlarmSoundSelect(_SoundSelect):
 
 
 class AlarmRepeatSelect(WakeupEntity, SelectEntity):
-    """Which days a clock alarm rings."""
+    """Which days an alarm rings."""
 
     _attr_options = REPEAT_OPTIONS
 

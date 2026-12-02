@@ -3,8 +3,8 @@
 ``plan_v3`` is pure: it takes a snapshot of the entry (options, every person's subentry data
 and store values, the Islamic Prayer Times entries) and returns the version 3 shapes, so the
 migration is tested without Home Assistant. ``async_migrate_v3`` reads that snapshot and
-applies the plan. Version 2 to 3 is not called by ``async_migrate_entry`` until P3.S3, so
-main keeps running v0.2. RULES.md 8: the migration must never lose an alarm.
+applies the plan; ``async_finish_v3`` runs at every setup and redoes what a power cut can leave
+undone. RULES.md 8: the migration must never lose an alarm.
 """
 
 from __future__ import annotations
@@ -50,12 +50,17 @@ from .store import SettingsStore
 _LOGGER = logging.getLogger(__name__)
 
 
+CURRENT_VERSION = 3
+
+
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Bring an entry up to the version this code reads (2 until P3.S3 wires version 3)."""
-    if entry.version > 2:
+    """Bring an entry up to version 3 (v0.3), one version at a time."""
+    if entry.version > CURRENT_VERSION:
         return False  # a newer Wake-up wrote this entry
     if entry.version == 1:
         migrate_v1_to_2(hass, entry)
+    if entry.version == 2:
+        await async_migrate_v3(hass, entry)
     return True
 
 
@@ -585,3 +590,31 @@ async def async_migrate_v3(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await store.async_flush()
     _LOGGER.info("Wake-up settings moved to version 3: triggers, actions and per-alarm settings")
     return True
+
+
+# Alarm IDs of the migrated prayer alarms; their v0.2 switches had these keys (``<sid>-fajr``).
+PRAYER_ALARM_IDS = tuple(alarm_id for alarm_id, *_ in PRAYER_ALARMS)
+
+
+async def async_finish_v3(hass: HomeAssistant, entry: ConfigEntry, store: SettingsStore) -> None:
+    """At setup (review 35a): redo prayer switch moves still pending and drop a leftover backup.
+
+    The entry is saved as version 3 in step 5; the registry (step 3) and the store's last write
+    are separate files, so a power cut can leave either behind. Both are safe to redo.
+    """
+    registry = er.async_get(hass)
+    for sid, subentry in entry.subentries.items():
+        if subentry.subentry_type != SUBENTRY_PERSON:
+            continue
+        alarm_ids = {a.get("id") for a in subentry.data.get("alarms") or []}
+        for alarm_id in PRAYER_ALARM_IDS:
+            if alarm_id not in alarm_ids:
+                continue
+            old = registry.async_get_entity_id("switch", DOMAIN, f"{sid}-{alarm_id}")
+            if old is None or registry.async_get_entity_id("switch", DOMAIN, f"{sid}-alarm_{alarm_id}"):
+                continue
+            _LOGGER.info("Wake-up: finishing the upgrade, %s becomes the %s alarm's switch", old, alarm_id)
+            registry.async_update_entity(old, new_unique_id=f"{sid}-alarm_{alarm_id}")
+    if V2_BACKUP in store.data:
+        store.data.pop(V2_BACKUP)
+        await store.async_flush()

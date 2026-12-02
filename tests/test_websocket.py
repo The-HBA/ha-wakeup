@@ -28,31 +28,27 @@ from .test_ringer import add_phone, messages
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
-# The contract: source-code/frontend/src/types.ts.
+# The contract: source-code/frontend/src/types.ts. Between P3.S3 and P3.S5 the snapshot is
+# transitional: the v0.2 shape without prayer, wake groups and asleep sensors, with the version 3
+# triggers, places, conditions and actions as stored; P3.S5 builds the V3 views of types.ts.
 SNAPSHOT = {"loaded", "version", "admin", "me", "hub", "appearance", "people"}
-HUB = {"sounds", "typed", "panel", "tts_engine", "media_ok", "prayer_entry", "home_zone", "cities", "time_zone"}
+HUB = {"sounds", "typed", "panel", "tts_engine", "media_ok", "home_zone", "triggers", "places", "time_zone"}
 PERSON_KEYS = {
-    "id", "name", "person", "picture", "state", "asleep", "asleep_assumed", "ring", "next", "prayer",
-    "settings", "alarms", "trash", "devices", "groups", "sensors",
+    "id", "name", "person", "picture", "state", "asleep", "asleep_assumed", "ring", "next", "place",
+    "settings", "alarms", "trash", "devices", "conditions", "actions",
 }  # fmt: skip
 RING = {
-    "ring_id", "alarm", "kind", "prayer", "started", "deadline", "snoozes", "snooze_limit", "snoozes_left",
+    "ring_id", "alarm", "alarm_id", "kind", "started", "deadline", "snoozes", "snooze_limit", "snoozes_left",
     "snoozed_until", "snooze_minutes", "devices",
 }  # fmt: skip
-NEXT = {"time", "name", "kind", "prayer", "alarm_id", "estimated", "devices"}
-PRAYER_INFO = {"city", "city_name", "home_city", "rows"}
-PRAYER_ROW = {"prayer", "enabled", "offset", "prayer_time", "alarm_time", "estimated"}
+NEXT = {"time", "name", "kind", "trigger", "alarm_id", "estimated", "devices"}
 SETTINGS = {
-    "city", "offset_fajr", "offset_dhuhr", "offset_jummah", "lights_lead", "prayer_fajr", "prayer_dhuhr",
-    "prayer_jummah", "ring_duration", "snooze_minutes", "snooze_limit", "ring_when_unknown", "clock_alarms_on",
-    "prayer_alarms_on", "use_sensor", "ring_on", "ring_sound", "volume", "sound_on", "wake_on",
+    "place", "ring_duration", "snooze_on", "snooze_minutes", "snooze_limit", "ring_when_unknown", "alarms_on",
+    "ring_on", "ring_sound", "volume", "sound_on", "action_on",
 }  # fmt: skip
-ALARM = {"id", "name", "time", "repeat", "days", "sound", "enabled", "next"}
+ALARM = {"id", "name", "time", "repeat", "days", "sound", "enabled", "next", "config", "trigger", "offset", "error"}
 TRASHED = {"id", "name", "time", "repeat", "days"}
 DEVICE = {"id", "config", "key", "label", "target", "os", "on", "sound", "volume", "result"}
-GROUP = {"id", "config", "on", "fading"}
-SENSORS = {"asleep_mode", "sensors"}
-SENSOR_ROW = {"entity", "name", "state", "use"}
 TARGETS = {
     "people", "phones", "media_players", "sirens", "scripts", "tts", "lights", "areas", "binary_sensors",
     "entities",
@@ -181,18 +177,13 @@ async def loaded(hass: HomeAssistant, entry: MockConfigEntry, read_only_token: s
 
 
 async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, hass_admin_user) -> None:
-    city = springfield(hass)
     hass.states.async_set(
         PERSON, "home", {"friendly_name": "Alex", "user_id": hass_admin_user.id, "entity_picture": "/pic/alex.png"}
     )
-    entry = make_hub(
-        [{"id": "d0", "entity": PERSON, "way": "phone"}],
-        options={"prayer_entry": city.entry_id},
-        wake_groups=[{"id": "g1", **GROUP_LIGHTS}],
-    )
+    entry = make_hub([{"id": "d0", "entity": PERSON, "way": "phone"}], wake_groups=[{"id": "g1", **GROUP_LIGHTS}])
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
-    await ok(client, type="wakeup/person/update", person=sid, changes={"prayer_fajr": True, "prayer_jummah": True})
+    await ok(client, type="wakeup/person/update", person=sid, changes={"snooze_on": True, "action_on": {"g1": False}})
     alarm = (await ok(client, type="wakeup/alarm/add", person=sid, time="07:15"))["alarm"]
     await hass.async_block_till_done()
     await ok(client, type="wakeup/alarm/add", person=sid, time="08:00", name="Gone")
@@ -207,7 +198,7 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
     assert snap["loaded"] is True and snap["admin"] is True and snap["me"] == sid
     assert snap["version"] == await version(hass)
     assert set(snap["hub"]) == HUB
-    assert snap["hub"]["cities"] == [{"id": city.entry_id, "title": "Springfield"}]
+    assert snap["hub"]["triggers"] == [] and snap["hub"]["places"] == []
     assert snap["hub"]["time_zone"] == "Europe/Istanbul" and snap["hub"]["typed"] == SOUNDS
     assert snap["appearance"] == {"home": {"accent": "theme", "mode": "auto"}, "me": None}
     (person,) = snap["people"]
@@ -217,19 +208,12 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
     assert set(person["ring"]) == RING
     assert person["ring"]["kind"] == "test" and person["ring"]["snooze_minutes"] == 5
     assert set(person["next"]) == NEXT
-    assert set(person["prayer"]) == PRAYER_INFO
-    assert person["prayer"]["city"] is None and person["prayer"]["city_name"] == "Springfield"
-    rows = {r["prayer"]: r for r in person["prayer"]["rows"]}
-    assert list(rows) == ["fajr", "dhuhr", "jummah"]
-    for row in rows.values():
-        assert set(row) == PRAYER_ROW
-    assert rows["fajr"]["enabled"] and rows["fajr"]["alarm_time"] is not None
-    assert not rows["dhuhr"]["enabled"] and rows["dhuhr"]["alarm_time"] is None and rows["dhuhr"]["prayer_time"]
-    assert rows["jummah"]["prayer_time"] is not None  # the next Friday's Dhuhr
     assert set(person["settings"]) == SETTINGS
+    assert person["settings"]["action_on"] == {"g1": False}
     (alarm_row,) = person["alarms"]
     assert set(alarm_row) == ALARM
     assert alarm_row["id"] == alarm and alarm_row["time"] == "07:15" and alarm_row["next"] is not None
+    assert alarm_row["config"]["when"] == {"kind": "clock", "time": "07:15"}
     (trashed,) = person["trash"]
     assert set(trashed) == TRASHED and trashed == {"id": gone, "name": "Gone", "time": "08:00", "repeat": "every_day", "days": []}
     (device,) = person["devices"]
@@ -237,11 +221,9 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
     assert device["config"] == {"id": "d0", "entity": PERSON, "way": "phone"}
     assert device["key"] == PERSON and device["target"] == "person" and device["label"] == "Alex"
     assert device["on"] is True and device["sound"] == "random" and device["result"] is not None
-    (group,) = person["groups"]
-    assert set(group) == GROUP and group["config"]["name"] == "Bedroom" and group["on"] and not group["fading"]
-    assert set(person["sensors"]) == SENSORS
-    assert [set(s) for s in person["sensors"]["sensors"]] == [SENSOR_ROW, SENSOR_ROW]
-    assert person["sensors"]["sensors"][0] == {"entity": FOCUS, "name": "Alex Focus", "state": "on", "use": True}
+    # The asleep sensors and the wake group, migrated (version 3).
+    assert person["conditions"]["text"] == ["Alex Focus is on", "Alex bed is on"] and person["conditions"]["error"] is None
+    assert [a["id"] for a in person["actions"]] == ["g1"] and person["actions"][0]["kind"] == "light"
     await ok(client, type="wakeup/ring/stop", person=sid)
 
 
@@ -282,7 +264,6 @@ async def test_fresh_snapshots_after_a_store_write_and_a_reload(hass, make_hub, 
     hass.states.async_set(FOCUS, "off", {"friendly_name": "Alex Focus"})  # a sensor the snapshot shows
     snap = await latest(hass, client)
     assert snap["loaded"] and snap["people"][0]["asleep"] is False
-    assert snap["people"][0]["sensors"]["sensors"][0]["state"] == "off"
 
 
 async def test_a_burst_sends_one_snapshot(hass, make_hub, hass_ws_client, monkeypatch) -> None:
@@ -340,13 +321,16 @@ async def test_alarm_add_with_every_field(hass, make_hub, hass_ws_client) -> Non
     )
     await hass.async_block_till_done()
     alarm_id = result["alarm"]
-    assert subentry_data(entry)["alarms"] == [{"id": alarm_id, "name": "Work", "days": [0, 6]}]
+    (stored,) = subentry_data(entry)["alarms"]
+    assert {k: stored[k] for k in ("id", "name", "days")} == {"id": alarm_id, "name": "Work", "days": [0, 6]}
+    assert stored["when"] == {"kind": "clock", "time": "05:40"}  # version 3 shape
     snap = await subscribe(sub)
     (alarm,) = snap["people"][0]["alarms"]
-    assert alarm == {
+    assert {k: v for k, v in alarm.items() if k not in ("config", "trigger", "offset", "error")} == {
         "id": alarm_id, "name": "Work", "time": "05:40", "repeat": "custom", "days": ["mon", "sun"],
         "sound": "a2.wav", "enabled": False, "next": None,
     }  # fmt: skip
+    assert alarm["config"] == stored and alarm["error"] is None
     assert hass.states.get(entity_id(hass, entry, f"alarm_{alarm_id}")).state == "off"
     # Defaults: on, every day, random, a free name.
     await ok(client, type="wakeup/alarm/add", person=sid, time="06:00")
@@ -378,7 +362,8 @@ async def test_alarm_update_store_and_subentry_parts(hass, make_hub, hass_ws_cli
     await ok(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes={"name": "Early", "days": ["fri"]})
     await hass.async_block_till_done()
     assert entry.runtime_data is not hub
-    assert subentry_data(entry)["alarms"] == [{"id": alarm_id, "name": "Early", "days": [4]}]
+    (stored,) = subentry_data(entry)["alarms"]
+    assert {k: stored[k] for k in ("id", "name", "days")} == {"id": alarm_id, "name": "Early", "days": [4]}
     assert er.async_get(hass).async_get(switch).name is None
     assert await error(client, type="wakeup/alarm/update", person=sid, alarm="nope", changes={}) == "not_found"
     assert await error(client, type="wakeup/alarm/update", person=sid, alarm=alarm_id, changes={"x": 1}) == "invalid_format"
@@ -418,19 +403,19 @@ async def test_person_update_merges_maps_and_checks_values(hass, make_hub, hass_
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
     controller = entry.runtime_data.controllers[sid]
-    await ok(client, type="wakeup/person/update", person=sid, changes={"use_sensor": {FOCUS: False}, "volume": {PERSON: 0.4}})
+    await ok(client, type="wakeup/person/update", person=sid, changes={"sound_on": {"a1.wav": False}, "volume": {PERSON: 0.4}})
     await ok(
         client,
         type="wakeup/person/update",
         person=sid,
-        changes={"use_sensor": {BED: False}, "ring_duration": "indefinite", "snooze_limit": 2, "ring_sound": {PERSON: "a1.wav"}},
+        changes={"sound_on": {"a2.wav": False}, "ring_duration": "indefinite", "snooze_limit": 2, "ring_sound": {PERSON: "a1.wav"}},
     )
     await hass.async_block_till_done()
-    assert controller.settings["use_sensor"] == {FOCUS: False, BED: False}  # merged item by item
+    assert controller.settings["sound_on"] == {"a1.wav": False, "a2.wav": False}  # merged item by item
     assert controller.setting("ring_duration") == "indefinite" and controller.setting("snooze_limit") == 2
     assert controller.device_volume(PERSON) == 0.4
     # The entities follow the store at once.
-    assert hass.states.get(entity_id(hass, entry, "use_binary_sensor_alex_focus")).state == "off"
+    assert hass.states.get(entity_id(hass, entry, "sound_a1_wav")).state == "off"
     assert float(hass.states.get(entity_id(hass, entry, "snooze_limit")).state) == 2
     await ok(client, type="wakeup/person/update", person=sid, changes={"volume": {PERSON: None}})
     assert controller.device_volume(PERSON) is None
@@ -438,11 +423,14 @@ async def test_person_update_merges_maps_and_checks_values(hass, make_hub, hass_
         {"ring_duration": "7"},
         {"snooze_minutes": 31},
         {"snooze_minutes": True},
-        {"offset_fajr": 2.5},
+        {"offset_fajr": 2.5},  # a v0.2 key
+        {"use_sensor": {FOCUS: False}},  # a v0.2 key
+        {"action_on": {"nope": True}},
+        {"place": "Nowhere"},
         {"unknown": 1},
         {"ring_on": {"media_player.nowhere": False}},
         {"ring_sound": {PERSON: "nope.wav"}},
-        {"city": "no-such-city"},
+        {"city": "no-such-city"},  # a v0.2 key
         {"volume": {PERSON: 1.5}},
     ]
     for changes in bad:
@@ -461,8 +449,6 @@ async def test_unknown_person_is_not_found(hass, make_hub, hass_ws_client) -> No
         {"type": "wakeup/person/update", "changes": {}},
         {"type": "wakeup/person/remove"},
         {"type": "wakeup/devices/set", "devices": []},
-        {"type": "wakeup/groups/set", "groups": []},
-        {"type": "wakeup/sensors/set", "asleep_sensors": [], "asleep_mode": "any"},
         {"type": "wakeup/ring/stop"},
         {"type": "wakeup/ring/snooze"},
         {"type": "wakeup/ring/test"},
@@ -549,47 +535,13 @@ async def test_devices_set_keeps_ids_and_validates(hass, make_hub, hass_ws_clien
     assert subentry_data(entry)["ring_devices"] == stored
 
 
-async def test_groups_set(hass, make_hub, hass_ws_client, hass_read_only_access_token) -> None:
-    entry = make_hub(wake_groups=[{"id": "g1", **GROUP_LIGHTS}])
-    client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
-    sid = sub_id(entry)
-    groups = [
-        {"id": "g1", "name": " Bedroom ", "way": "lights", "lights": ["light.bedside"], "fade": False, "brightness_pct": 40},
-        {"name": "Kitchen", "way": "script", "script": "script.wake_lights", "only_when": ["switch.bedroom_ac"]},
-    ]
-    assert await error(reader, type="wakeup/groups/set", person=sid, groups=groups) == "unauthorized"
-    assert await ok(client, type="wakeup/groups/set", person=sid, groups=groups) == {}
-    await hass.async_block_till_done()
-    stored = subentry_data(entry)["wake_groups"]
-    assert stored[0]["id"] == "g1" and stored[0]["name"] == "Bedroom" and stored[0]["fade"] is False
-    assert stored[0]["brightness_pct"] == 40 and stored[0]["fade_start_kelvin"] == 2200
-    assert len(stored[1]["id"]) == 8 and stored[1]["way"] == "script" and stored[1]["fade"] is True
-    snap = await subscribe(client)
-    assert [g["config"] for g in snap["people"][0]["groups"]] == stored
-    bad = [
-        [{"name": "No script", "way": "script"}],
-        [{"name": "A", "way": "lights", "brightness_pct": 0}],
-        [{"name": "A", "way": "lights", "lights": ["switch.x"]}],
-        [{"name": "A", "way": "candles"}],
-        [{"id": "x", "name": "A", "way": "lights"}, {"id": "x", "name": "B", "way": "lights"}],
-    ]
-    for groups in bad:
-        assert await error(client, type="wakeup/groups/set", person=sid, groups=groups) == "invalid_format", groups
-
-
-async def test_sensors_set(hass, make_hub, hass_ws_client, hass_read_only_access_token) -> None:
+async def test_removed_commands_are_gone(hass, make_hub, hass_ws_client) -> None:
+    """groups/set and sensors/set left in v0.3: wake groups are actions, asleep sensors conditions."""
     entry = make_hub()
-    client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
+    client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
-    fields = {"person": sid, "asleep_sensors": [BED], "asleep_mode": "all"}
-    assert await error(reader, type="wakeup/sensors/set", **fields) == "unauthorized"
-    assert await ok(client, type="wakeup/sensors/set", **fields) == {}
-    await hass.async_block_till_done()
-    data = subentry_data(entry)
-    assert data["asleep_sensors"] == [BED] and data["asleep_mode"] == "all"
-    assert entry.runtime_data.controllers[sid].asleep_sensors == [BED]
-    assert await error(client, type="wakeup/sensors/set", **{**fields, "asleep_sensors": ["switch.x"]}) == "invalid_format"
-    assert await error(client, type="wakeup/sensors/set", **{**fields, "asleep_mode": "most"}) == "invalid_format"
+    assert await error(client, type="wakeup/groups/set", person=sid, groups=[]) == "unknown_command"
+    assert await error(client, type="wakeup/sensors/set", person=sid, asleep_sensors=[], asleep_mode="any") == "unknown_command"
 
 
 # ----- ringing ------------------------------------------------------------------------------
@@ -705,7 +657,6 @@ async def test_appearance_home_and_per_user(
 
 
 async def test_hub_update_and_the_panel(hass, make_hub, hass_ws_client, hass_read_only_access_token) -> None:
-    city = springfield(hass)
     entry = make_hub()
     client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
     panel = hass.data[DATA_PANELS]["wakeup"]
@@ -713,18 +664,18 @@ async def test_hub_update_and_the_panel(hass, make_hub, hass_ws_client, hass_rea
     assert panel.config["_panel_custom"]["name"] == "wakeup-panel"
     assert panel.config["_panel_custom"]["module_url"] == f"/wakeup_static/wakeup.js?v={await version(hass)}"
     assert await error(reader, type="wakeup/hub/update", changes={"panel": False}) == "unauthorized"
-    changes = {"panel": False, "typed": [" chime ", "default", "chime"], "prayer_entry": city.entry_id}
+    changes = {"panel": False, "typed": [" chime ", "default", "chime"]}
     assert await ok(client, type="wakeup/hub/update", changes=changes) == {}
     await hass.async_block_till_done()
     assert "wakeup" not in hass.data[DATA_PANELS]
-    assert entry.options["sounds"] == ["chime", "default"] and entry.options["prayer_entry"] == city.entry_id
+    assert entry.options["sounds"] == ["chime", "default"] and entry.options["triggers"] == []
     assert entry.options["home_zone"] == "zone.home" and entry.options["panel"] is False
     snap = await subscribe(client)
     assert snap["hub"]["typed"] == ["chime", "default"] and snap["hub"]["panel"] is False
     await ok(client, type="wakeup/hub/update", changes={"panel": True})
     await hass.async_block_till_done()
     assert "wakeup" in hass.data[DATA_PANELS]
-    assert await error(client, type="wakeup/hub/update", changes={"prayer_entry": "nowhere"}) == "invalid_format"
+    assert await error(client, type="wakeup/hub/update", changes={"prayer_entry": "nowhere"}) == "invalid_format"  # gone
     assert await error(client, type="wakeup/hub/update", changes={"home_zone": "light.x"}) == "invalid_format"
     await hass.config_entries.async_unload(entry.entry_id)
     assert "wakeup" not in hass.data[DATA_PANELS]

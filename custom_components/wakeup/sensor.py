@@ -14,8 +14,6 @@ from .const import (
     S_DELETED,
     S_SNOOZE_LIMIT,
     S_SNOOZE_MINUTES,
-    SOURCE_PRAYER_DHUHR,
-    SOURCE_PRAYER_FAJR,
     STATE_IDLE,
     STATE_RINGING,
     STATE_SNOOZED,
@@ -36,8 +34,6 @@ async def async_setup_entry(
             [
                 AlarmStateSensor(controller, "alarm_state"),
                 NextAlarmSensor(controller, "next_alarm", None),
-                NextAlarmSensor(controller, "next_fajr_alarm", (SOURCE_PRAYER_FAJR,)),
-                NextAlarmSensor(controller, "next_dhuhr_alarm", (SOURCE_PRAYER_DHUHR,)),
                 SnoozesLeftSensor(controller, "snoozes_left"),
                 SnoozedUntilSensor(controller, "snoozed_until"),
                 DeletedAlarmsSensor(controller, "deleted_alarms"),
@@ -86,8 +82,9 @@ class NextAlarmSensor(WakeupEntity, SensorEntity):
             return {}
         return {
             "alarm": item.name,
+            "alarm_id": item.alarm_id,
             "kind": item.kind,
-            "prayer": item.prayer,
+            "trigger": item.trigger,
             "estimated": item.estimated,
         }
 
@@ -101,7 +98,7 @@ class SnoozesLeftSensor(WakeupEntity, SensorEntity):
         ring = self.controller.ring
         if ring is not None:
             return ring.snoozes_left
-        if int(self.controller.setting(S_SNOOZE_MINUTES) or 0) <= 0:
+        if self.controller.setting("snooze_on") is False or int(self.controller.setting(S_SNOOZE_MINUTES) or 0) <= 0:
             return 0
         return int(self.controller.setting(S_SNOOZE_LIMIT) or 0)
 
@@ -119,7 +116,7 @@ class SnoozedUntilSensor(WakeupEntity, SensorEntity):
 
 
 class DeletedAlarmsSensor(WakeupEntity, SensorEntity):
-    """How many deleted clock alarms the Restore button can bring back (newest last)."""
+    """How many deleted alarms the Restore button can bring back (newest last)."""
 
     @property
     def native_value(self) -> int:

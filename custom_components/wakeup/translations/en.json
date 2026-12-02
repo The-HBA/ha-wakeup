@@ -299,7 +299,8 @@
     "alexa_type": {
       "options": {
         "announce": "Announcement",
-        "tts": "Spoken text"
+        "tts": "Spoken text",
+        "sound": "Alexa sound (Amazon's built-in sounds, not uploads)"
       }
     },
     "group_way": {

@@ -24,6 +24,9 @@ OPEN_SOUND = "sound"
 OPEN_SOUND_VIEW = "sound_view"
 ALEXA_ANNOUNCE = "announce"
 ALEXA_TTS = "tts"
+# An Alexa sound (Amazon's built-in sounds, not uploads) played with media_player.play_media (v0.3).
+ALEXA_SOUND = "sound"
+ALEXA_DEFAULT_SOUND = "amzn_sfx_church_bell_1x_02"
 
 # Why a round is sent: the ring starts (or starts again after a reload or restart), a snooze
 # ended, or the way's repeat came round.
@@ -244,6 +247,18 @@ def ring_calls(target: Target, ring: Ring, kind: str = ROUND_START) -> list[Call
         return [("siren", "turn_on", data)]
     if way == WAY_ALEXA:
         kind_ = target.options.get("alexa_type") or ALEXA_ANNOUNCE
+        if kind_ == ALEXA_SOUND:
+            return [
+                (
+                    "media_player",
+                    "play_media",
+                    {
+                        "entity_id": target.entity,
+                        "media_content_type": "sound",
+                        "media_content_id": target.sound or ALEXA_DEFAULT_SOUND,
+                    },
+                )
+            ]
         alexa_data: dict[str, Any] = {"type": kind_}
         if kind_ == ALEXA_ANNOUNCE:
             alexa_data["method"] = "all"

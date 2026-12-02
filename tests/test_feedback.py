@@ -8,7 +8,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 import pytest
 
-from .conftest import FOCUS, PERSON, add_city, entity_id, setup_entry, strip_ids
+from .conftest import FOCUS, PERSON, entity_id, setup_entry, strip_ids
 from .test_alarms import add_alarm, local, move, press
 
 pytestmark = pytest.mark.usefixtures("base_states")
@@ -132,31 +132,23 @@ async def test_add_alarm_in_reconfigure(hass, make_entry, script_calls, freezer)
 # ----- master switches ----------------------------------------------------------------------
 
 
-async def test_master_switches(hass, make_entry, script_calls, freezer) -> None:
+async def test_master_switch(hass, make_entry, script_calls, freezer) -> None:
+    """v0.3 has one master (alarms_on, #46); its switch entity comes in P3.S5."""
     freezer.move_to(local(2026, 11, 26, 4, 0))
-    city = add_city(
-        hass, "Example City", local(2026, 11, 26, 5, 0).isoformat(), local(2026, 11, 26, 12, 0).isoformat()
-    )
-    entry = make_entry({"prayer_entry": city.entry_id})
+    entry = make_entry()
     await setup_entry(hass, entry)
-    await call(hass, "switch", "turn_on", entity_id(hass, entry, "fajr"))
-    await add_alarm(hass, entry, "06:30:00")
-    clock, prayer = entity_id(hass, entry, "clock_alarms"), entity_id(hass, entry, "prayer_alarms")
-    assert hass.states.get(clock).state == "on"
-    assert hass.states.get(prayer).state == "on"
-    assert hass.states.get(entity_id(hass, entry, "next_fajr_alarm")).state != "unknown"
-
-    await call(hass, "switch", "turn_off", prayer)
-    assert hass.states.get(entity_id(hass, entry, "next_fajr_alarm")).state == "unknown"
-    await call(hass, "switch", "turn_off", clock)
+    alarm_id = await add_alarm(hass, entry, "06:30:00")
+    controller = next(iter(entry.runtime_data.controllers.values()))
+    assert hass.states.get(entity_id(hass, entry, "next_alarm")).state != "unknown"
+    controller.async_set("alarms_on", False)
+    await hass.async_block_till_done()
     assert hass.states.get(entity_id(hass, entry, "next_alarm")).state == "unknown"
-    await move(hass, freezer, local(2026, 11, 26, 6, 31))  # past Fajr (05:00) and the clock alarm
+    await move(hass, freezer, local(2026, 11, 26, 6, 31))
     assert script_calls == []
-
-    # The single switches kept their own state.
-    await call(hass, "switch", "turn_on", clock)
-    await call(hass, "switch", "turn_on", prayer)
-    assert hass.states.get(entity_id(hass, entry, "fajr")).state == "on"
+    # The alarm's own switch kept its state.
+    controller.async_set("alarms_on", True)
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id(hass, entry, f"alarm_{alarm_id}")).state == "on"
     assert hass.states.get(entity_id(hass, entry, "next_alarm")).state != "unknown"
 
 
@@ -208,7 +200,8 @@ async def test_renamed_entities_are_followed(hass, make_entry) -> None:
     await hass.async_block_till_done()
 
     data = next(iter(entry.subentries.values())).data
-    assert data["asleep_sensors"] == ["binary_sensor.alex_wrist", FOCUS]
+    # The asleep sensors became the person's conditions (version 3); renames follow them there.
+    assert [c["entity_id"] for c in data["conditions"]["conditions"]] == ["binary_sensor.alex_wrist", FOCUS]
     assert strip_ids(data["ring_devices"])[1] == {
         "entity": "media_player.bedroom",
         "repeat_seconds": 60,

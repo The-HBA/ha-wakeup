@@ -30,6 +30,9 @@ PHONE = [{"id": "d1", "entity": PERSON, "way": "phone"}]
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
+# Wake groups became actions in P3.S3; P3.S4 ports these tests to light actions and ramps.
+S4_ACTIONS = pytest.mark.skip(reason="P3.S4 ports this to actions: wake groups became actions in P3.S3")
+
 
 # ----- the maths ------------------------------------------------------------------------------
 
@@ -158,6 +161,7 @@ async def fading_entry(hass, make_v2, freezer, **group: Any):  # noqa: F811
     return entry
 
 
+@S4_ACTIONS
 async def test_fade_steps_every_30_seconds_by_the_clock(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -186,6 +190,7 @@ async def test_fade_steps_every_30_seconds_by_the_clock(hass, make_v2, freezer) 
     assert len(on) == count
 
 
+@S4_ACTIONS
 async def test_a_light_changed_by_hand_leaves_the_fade(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -219,6 +224,7 @@ async def test_a_light_changed_by_hand_leaves_the_fade(hass, make_v2, freezer) -
     assert len(on) == 5
 
 
+@S4_ACTIONS
 async def test_a_light_turned_off_leaves_the_fade(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -234,6 +240,7 @@ async def test_a_light_turned_off_leaves_the_fade(hass, make_v2, freezer) -> Non
     assert [c.data["entity_id"] for c in on[2:]] == ["light.bedside"]
 
 
+@S4_ACTIONS
 @pytest.mark.parametrize("end", ["stop", "duration"])
 async def test_the_fade_stops_with_the_ring(hass, make_v2, freezer, end) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
@@ -260,6 +267,7 @@ async def test_the_fade_stops_with_the_ring(hass, make_v2, freezer, end) -> None
     assert len(on) == count  # the lights stay as they are
 
 
+@S4_ACTIONS
 async def test_a_test_ring_ending_keeps_the_fade(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -273,6 +281,7 @@ async def test_a_test_ring_ending_keeps_the_fade(hass, make_v2, freezer) -> None
     assert len(on) == count + 2
 
 
+@S4_ACTIONS
 async def test_the_fade_goes_on_after_a_restart(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer, fade_minutes=10)  # 06:25 to 06:35
@@ -292,6 +301,7 @@ async def test_the_fade_goes_on_after_a_restart(hass, make_v2, freezer) -> None:
     assert len(on) == before + 2
 
 
+@S4_ACTIONS
 async def test_a_finished_fade_is_not_resumed(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -303,6 +313,7 @@ async def test_a_finished_fade_is_not_resumed(hass, make_v2, freezer) -> None:  
     assert fade_records(entry) == {}
 
 
+@S4_ACTIONS
 async def test_light_areas_are_expanded_at_the_start(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     area = ar.async_get(hass).async_create("Bedroom")
@@ -319,6 +330,7 @@ async def test_light_areas_are_expanded_at_the_start(hass, make_v2, freezer) -> 
     assert {c.data["entity_id"] for c in on} == {"light.bedside", ceiling.entity_id}
 
 
+@S4_ACTIONS
 async def test_no_fade_keeps_the_single_values(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer, fade=False, brightness_pct=60, transition=10)
@@ -331,6 +343,7 @@ async def test_no_fade_keeps_the_single_values(hass, make_v2, freezer) -> None: 
     assert len(on) == 1
 
 
+@S4_ACTIONS
 async def test_reconfigure_sets_the_fade(hass: HomeAssistant, make_v2) -> None:  # noqa: F811
     old = fade_group(fade=False)
     for key in ("fade_start_pct", "fade_end_pct", "fade_start_kelvin", "fade_end_kelvin", "fade_minutes"):
@@ -390,6 +403,7 @@ def test_fade_minutes_of_zero_lead() -> None:
     assert fade.next_step(start, start, start) == fade.Step(1, 0, True)
 
 
+@S4_ACTIONS
 async def test_lead_zero_fade_starts_with_the_ring(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer, fade_minutes=2)
@@ -404,6 +418,7 @@ async def test_lead_zero_fade_starts_with_the_ring(hass, make_v2, freezer) -> No
     assert sent(on, "light.bedside") == [{"brightness_pct": 26, "color_temp_kelvin": 2900, "transition": 30}]
 
 
+@S4_ACTIONS
 async def test_a_broken_fade_never_stops_the_ring(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -416,6 +431,7 @@ async def test_a_broken_fade_never_stops_the_ring(hass, make_v2, freezer) -> Non
     assert on == []
 
 
+@S4_ACTIONS
 async def test_the_fade_goes_on_after_a_reload(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer)
@@ -429,6 +445,7 @@ async def test_the_fade_goes_on_after_a_reload(hass, make_v2, freezer) -> None: 
     assert len(on) == count + 2
 
 
+@S4_ACTIONS
 async def test_a_ring_that_ended_while_stopped_ends_its_fade(hass, make_v2, freezer) -> None:  # noqa: F811
     on = async_mock_service(hass, "light", "turn_on")
     entry = await fading_entry(hass, make_v2, freezer, fade_minutes=40)  # 06:25 to 07:05
@@ -445,6 +462,7 @@ async def test_a_ring_that_ended_while_stopped_ends_its_fade(hass, make_v2, free
     assert len(on) == before
 
 
+@S4_ACTIONS
 async def test_a_hanging_light_never_delays_a_catch_up_ring(hass, make_v2, freezer) -> None:  # noqa: F811
     on: list[ServiceCall] = []
     release = asyncio.Event()

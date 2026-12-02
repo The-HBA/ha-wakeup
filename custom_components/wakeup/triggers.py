@@ -1,0 +1,176 @@
+"""Triggers of the home (ARCHITECTURE.md "Triggers and how each gives the next time", #44).
+
+``TriggerManager`` lives on the hub. Entity-time triggers are read when an alarm is planned;
+the manager listens to the entities of the triggers that enabled alarms use and tells those
+controllers to plan again. Event triggers (state, numeric_state) are attached with Home
+Assistant's own ``async_validate_trigger_config`` and ``async_initialize_triggers``, once per
+trigger, only while an enabled alarm uses them; each firing goes to the controllers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+import logging
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.trigger import async_initialize_triggers, async_validate_trigger_config
+from homeassistant.util import dt as dt_util
+
+from . import engine, model
+from .const import DOMAIN
+
+if TYPE_CHECKING:
+    from .hub import WakeupHub
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def ha_config(trigger: dict[str, Any]) -> list[dict[str, Any]]:
+    """An event trigger's config as Home Assistant's trigger schema reads it."""
+    return cv.TRIGGER_SCHEMA([dict(trigger["trigger"])])
+
+
+class TriggerManager:
+    """The hub's triggers, their listeners and their attachments."""
+
+    def __init__(self, hass: HomeAssistant, hub: WakeupHub, raw: list[Any] | None) -> None:
+        """Check each trigger's shape; a trigger that cannot be read is left out with its error."""
+        self.hass = hass
+        self.hub = hub
+        self.triggers: list[dict[str, Any]] = []
+        self.errors: dict[str, str] = {}
+        for item in raw or []:
+            try:
+                self.triggers.append(model.validate_trigger(item))
+            except model.ModelError as err:
+                trigger_id = item.get("id") if isinstance(item, dict) else None
+                self.errors[str(trigger_id)] = str(err)
+                _LOGGER.warning("Wake-up: a trigger cannot be read and is left out: %s", err)
+        self._entities: frozenset[str] = frozenset()
+        self._state_unsub: CALLBACK_TYPE | None = None
+        self._events: dict[str, CALLBACK_TYPE] = {}
+        self._attaching: set[str] = set()
+        self._wanted: set[str] = set()
+        self._stopped = False
+
+    # ----- reading -----
+
+    def get(self, trigger_id: str | None) -> dict[str, Any] | None:
+        """One trigger by ID."""
+        return next((t for t in self.triggers if t["id"] == trigger_id), None)
+
+    def resolve(self, trigger_id: str | None, place: str | None) -> dict[str, Any] | None:
+        """The trigger an alarm uses while the person is in ``place`` (the place rule)."""
+        return model.resolve_trigger(self.triggers, trigger_id, place)
+
+    @property
+    def places(self) -> list[str]:
+        """The places of all triggers."""
+        return model.places(self.triggers)
+
+    def value(self, trigger: dict[str, Any], now: datetime | None = None) -> datetime | None:
+        """An entity-time trigger's time now (None: it has no time)."""
+        now = now or dt_util.now()
+        return engine.parse_entity_time(self.hass.states.get(trigger["entity"]), trigger.get("attribute"), now)
+
+    async def async_preview(self, trigger: Any) -> dict[str, Any]:
+        """One unsaved trigger for the view: {ok, value, next, error}."""
+        try:
+            checked = model.validate_trigger(trigger)
+            if checked["kind"] == model.KIND_EVENT:
+                await async_validate_trigger_config(self.hass, ha_config(checked))
+                return {"ok": True, "value": None, "next": None, "error": None}
+        except Exception as err:
+            return {"ok": False, "value": None, "next": None, "error": str(err)}
+        now = dt_util.now()
+        value = self.value(checked, now)
+        if value is None:
+            return {"ok": False, "value": None, "next": None, "error": f"{checked['entity']} has no time now"}
+        fire = engine.next_entity_time_fire(now, value, 0, range(7))
+        return {"ok": True, "value": value.isoformat(), "next": fire.fire.isoformat() if fire else None, "error": None}
+
+    # ----- listening -----
+
+    @callback
+    def async_update(self) -> None:
+        """Follow what the controllers' enabled alarms use now."""
+        if self._stopped:
+            return
+        entities: set[str] = set()
+        wanted: set[str] = set()
+        for controller in self.hub.controllers.values():
+            entities |= controller.trigger_entities()
+            wanted |= controller.event_trigger_ids()
+        if frozenset(entities) != self._entities:
+            if self._state_unsub:
+                self._state_unsub()
+                self._state_unsub = None
+            self._entities = frozenset(entities)
+            if entities:
+                self._state_unsub = async_track_state_change_event(self.hass, sorted(entities), self._entity_changed)
+        self._wanted = wanted
+        for trigger_id in list(self._events):
+            if trigger_id not in wanted:
+                self._events.pop(trigger_id)()
+        for trigger_id in wanted - set(self._events) - self._attaching:
+            self._attaching.add(trigger_id)
+            self.hub.entry.async_create_task(self.hass, self._async_attach(trigger_id), f"wakeup trigger {trigger_id}")
+
+    @callback
+    def _entity_changed(self, event: Event[EventStateChangedData]) -> None:
+        entity_id = event.data["entity_id"]
+        for controller in list(self.hub.controllers.values()):
+            if entity_id in controller.trigger_entities():
+                controller.async_reschedule()
+
+    async def _async_attach(self, trigger_id: str) -> None:
+        try:
+            trigger = self.get(trigger_id)
+            if trigger is None or self._stopped:
+                return
+            config = await async_validate_trigger_config(self.hass, ha_config(trigger))
+            remove = await async_initialize_triggers(
+                self.hass, config, self._make_action(trigger_id), DOMAIN, model.trigger_name(trigger), self._log
+            )
+        except Exception as err:
+            self.errors[trigger_id] = str(err)
+            _LOGGER.warning("Wake-up: the trigger %s cannot be attached: %s", trigger_id, err)
+            return
+        finally:
+            self._attaching.discard(trigger_id)
+        if remove is None:
+            return
+        if self._stopped or trigger_id not in self._wanted or trigger_id in self._events:
+            remove()
+            return
+        self.errors.pop(trigger_id, None)
+        self._events[trigger_id] = remove
+
+    def _make_action(self, trigger_id: str) -> Callable[..., None]:
+        @callback
+        def _fired(_variables: Any = None, _context: Any = None) -> None:
+            if self._stopped:
+                return
+            for controller in list(self.hub.controllers.values()):
+                controller.async_event_fired(trigger_id)
+
+        return _fired
+
+    @staticmethod
+    def _log(level: int, message: str, **_kwargs: Any) -> None:
+        _LOGGER.log(level, "Wake-up trigger: %s", message)
+
+    @callback
+    def async_stop(self) -> None:
+        """Detach everything (unload)."""
+        self._stopped = True
+        if self._state_unsub:
+            self._state_unsub()
+            self._state_unsub = None
+        for remove in self._events.values():
+            remove()
+        self._events.clear()

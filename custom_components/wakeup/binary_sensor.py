@@ -8,7 +8,6 @@ from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import S_USE_SENSOR
 from .entity import WakeupEntity
 from .hub import WakeupConfigEntry
 
@@ -28,7 +27,7 @@ async def async_setup_entry(
 
 
 class AsleepSensor(WakeupEntity, BinarySensorEntity):
-    """On while the person counts as asleep."""
+    """On while the person counts as asleep by their default conditions."""
 
     @property
     def is_on(self) -> bool:
@@ -37,13 +36,9 @@ class AsleepSensor(WakeupEntity, BinarySensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Whether it is assumed, and the sensors used."""
+        """Whether it is assumed (the set could not be read), and the entities the set uses."""
         c = self.controller
-        return {
-            "assumed": c.asleep_assumed,
-            "mode": c.asleep_mode,
-            "sensors": [s for s in c.asleep_sensors if c.map_value(S_USE_SENSOR, s, True)],
-        }
+        return {"assumed": c.asleep_assumed, "entities": sorted(c.default_set.entities)}
 
 
 class RingingSensor(WakeupEntity, BinarySensorEntity):

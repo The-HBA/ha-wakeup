@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import copy
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
 from custom_components.wakeup import engine, migrate, model
 from custom_components.wakeup.const import DOMAIN, SUBENTRY_PERSON
@@ -578,7 +582,7 @@ def test_next_14_fires_equal_v02():
     _compare(snapshot)
 
 
-# ----- the Home Assistant wrapper (not yet called by async_migrate_entry) -----
+# ----- the Home Assistant wrapper -----
 
 
 def _v2_entry(hass: HomeAssistant, data: dict[str, Any]) -> MockConfigEntry:
@@ -682,13 +686,164 @@ async def test_wrapper_resumes_after_a_stop_between_store_and_subentry(hass: Hom
     assert (await _read_store(hass, entry))["people"][sid] == (await _read_store(hass, reference))["people"][ref_sid]
 
 
-async def test_main_still_runs_v02(hass: HomeAssistant) -> None:
-    """Until P3.S3, async_migrate_entry leaves a version 2 entry as it is and refuses version 3."""
+async def test_async_migrate_entry_runs_v2_to_3_and_refuses_newer(hass: HomeAssistant) -> None:
     from custom_components.wakeup import async_migrate_entry
 
+    add_city(hass, "City A", "2026-11-26T01:40:00+00:00", "2026-11-26T08:55:00+00:00")
     entry = _v2_entry(hass, copy.deepcopy(ALEX_DATA))
     assert await async_migrate_entry(hass, entry)
-    assert entry.version == 2 and "prayer_entry" in entry.options
-    entry3 = MockConfigEntry(domain=DOMAIN, data={}, version=3)
-    entry3.add_to_hass(hass)
-    assert not await async_migrate_entry(hass, entry3)
+    assert (entry.version, entry.minor_version) == (3, 1) and "prayer_entry" not in entry.options
+    assert not migrate.is_v2_person(dict(next(iter(entry.subentries.values())).data))
+    entry4 = MockConfigEntry(domain=DOMAIN, data={}, version=4)
+    entry4.add_to_hass(hass)
+    assert not await async_migrate_entry(hass, entry4)
+
+
+# ----- the migration end to end in Home Assistant -----
+
+
+def _local(text: str) -> datetime:
+    return datetime.fromisoformat(text)
+
+
+async def _set_sensors(hass: HomeAssistant, now: datetime) -> None:
+    for entity in CLOCK_TIMES:
+        hass.states.async_set(entity, sensor_value(entity, now).astimezone(UTC).isoformat(), {"device_class": "timestamp"})
+    await hass.async_block_till_done()
+
+
+def _two_people_entry(hass: HomeAssistant, alex: dict[str, Any], sam: dict[str, Any]) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Wake-up",
+        data={},
+        version=2,
+        minor_version=1,
+        options=copy.deepcopy(OPTIONS),
+        subentries_data=[
+            ConfigSubentryData(data=alex, subentry_type=SUBENTRY_PERSON, title="Alex", unique_id="person.alex"),
+            ConfigSubentryData(data=sam, subentry_type=SUBENTRY_PERSON, title="Sam", unique_id="person.sam"),
+        ],
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def test_every_migrated_alarm_fires_14_times_as_v02_did(hass: HomeAssistant, freezer) -> None:
+    """RULES.md 8: set up a v0.2 entry (the migration runs), then run the clock for 14 fires of
+    every alarm with prayer sensors that move to the next day at Islamic midnight."""
+    await hass.config.async_set_time_zone("Europe/Istanbul")
+    freezer.move_to(NOW)
+    add_city(hass, "City A", "2026-11-26T01:40:00+00:00", "2026-11-26T08:55:00+00:00")
+    await _set_sensors(hass, NOW)
+    alex_store = copy.deepcopy(ALEX_STORE)
+    alex_store.update(prayer_dhuhr=True, clock_alarms_on=True)
+    for key in ("ring", "fade", "planned", "last_fired", "lights_done"):
+        alex_store.pop(key)
+    sam_store = copy.deepcopy(SAM_STORE)
+    sam_store.update(prayer_fajr=True, offset_fajr=240)
+    entry = _two_people_entry(hass, copy.deepcopy(ALEX_DATA), copy.deepcopy(SAM_DATA))
+    alex_sid, sam_sid = list(entry.subentries)
+    await _write_store(hass, entry, {"people": {alex_sid: copy.deepcopy(alex_store), sam_sid: copy.deepcopy(sam_store)}})
+    expected = {
+        alex_sid: _v02_streams(ALEX_DATA, alex_store, has_city=True),
+        sam_sid: _v02_streams(SAM_DATA, sam_store, has_city=True),
+    }
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.version == 3
+    hub = entry.runtime_data
+
+    seen: dict[str, dict[str, list[datetime]]] = {sid: {} for sid in expected}
+    last: dict[str, dict[str, str]] = {sid: {} for sid in expected}
+    now = NOW
+
+    def done() -> bool:
+        for sid, streams in expected.items():
+            got = seen[sid]
+            noon = len(got.get("dhuhr", [])) + len(got.get("jummah", []))
+            for key, fires in streams.items():
+                count = noon if key == "noon" else len(got.get(key, []))
+                if count < len(fires):
+                    return False
+        return True
+
+    while not done():
+        assert now < NOW + timedelta(days=120), seen
+        fires = [p.fire for c in hub.controllers.values() for p in c.planned.values()]
+        boundary = datetime.combine(now.date(), ISLAMIC_MIDNIGHT, tzinfo=now.tzinfo) + timedelta(seconds=1)
+        if boundary <= now:
+            boundary += timedelta(days=1)
+        now = min([*fires, boundary])
+        freezer.move_to(now)
+        async_fire_time_changed(hass, now)
+        await hass.async_block_till_done()
+        if now == boundary:
+            await _set_sensors(hass, now)
+        for sid, controller in hub.controllers.items():
+            for key, iso in (controller.settings.get("last_fired") or {}).items():
+                if last[sid].get(key) != iso:
+                    last[sid][key] = iso
+                    seen[sid].setdefault(key.split(":", 1)[1], []).append(_local(iso))
+
+    for sid, streams in expected.items():
+        got = {k: v for k, v in seen[sid].items() if k not in ("dhuhr", "jummah")}
+        noon = sorted(seen[sid].get("dhuhr", []) + seen[sid].get("jummah", []))
+        if noon:
+            got["noon"] = noon
+        assert set(got) == set(streams), sid
+        for key, fires in streams.items():
+            assert got[key][: len(fires)] == fires, (sid, key)
+
+
+async def test_a_stored_ring_resumes_and_the_fajr_switch_keeps_its_entity_id(hass: HomeAssistant, freezer) -> None:
+    await hass.config.async_set_time_zone("Europe/Istanbul")
+    freezer.move_to(_local("2026-11-26T04:30:00+03:00"))
+    add_city(hass, "City A", "2026-11-26T01:40:00+00:00", "2026-11-26T08:55:00+00:00")
+    calls = async_mock_service(hass, "script", "turn_on")
+    hass.states.async_set("script.wake_up", "off")
+    data = copy.deepcopy(ALEX_DATA)
+    data["ring_devices"] = [{"id": "dev1", "entity": "script.wake_up", "way": "script", "script": "script.wake_up"}]
+    entry = _v2_entry(hass, data)
+    sid = next(iter(entry.subentries))
+    await _write_store(hass, entry, {"people": {sid: copy.deepcopy(ALEX_STORE)}})
+    registry = er.async_get(hass)
+    fajr = registry.async_get_or_create(
+        "switch", DOMAIN, f"{sid}-fajr", config_entry=entry, config_subentry_id=sid, suggested_object_id="alex_wake_up_fajr"
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.version == 3
+    assert registry.async_get(fajr.entity_id).unique_id == f"{sid}-alarm_fajr"
+    assert hass.states.get(fajr.entity_id).state == "on"  # prayer_fajr and the prayer master were on
+    ringing = registry.async_get_entity_id("binary_sensor", DOMAIN, f"{sid}-ringing")
+    state = hass.states.get(ringing)
+    assert state.state == "on"
+    assert state.attributes["alarm"] == "Fajr" and state.attributes["alarm_id"] == "fajr"
+    assert calls and calls[-1].data["variables"]["title"] == "Fajr"
+    assert calls[-1].data["variables"]["snooze_minutes"] == 7
+
+
+async def test_setup_redoes_pending_unique_id_moves_and_drops_a_leftover_backup(hass: HomeAssistant) -> None:
+    """A power cut can save the entry (version 3) before the registry or the store's last write."""
+    from .conftest import make_v3_entry
+
+    entry = await make_v3_entry(
+        hass,
+        alarms=[{**model.new_alarm("Fajr", {"kind": "trigger", "trigger": "fajra001", "offset": -20}, alarm_id="fajr")}],
+        triggers=[{"id": "fajra001", "label": "Fajr", "place": None, "kind": "entity_time", "entity": "sensor.city_a_fajr", "attribute": None}],
+    )
+    sid = next(iter(entry.subentries))
+    store = SettingsStore(hass, entry.entry_id)
+    store.data = {"people": {sid: {"alarms": {"fajr": {"enabled": True, "trigger": "fajra001", "offset": -20}}}}, migrate.V2_BACKUP: {sid: {"city": None}}}
+    await store.async_flush()
+    registry = er.async_get(hass)
+    fajr = registry.async_get_or_create(
+        "switch", DOMAIN, f"{sid}-fajr", config_entry=entry, config_subentry_id=sid, suggested_object_id="alex_wake_up_fajr"
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert registry.async_get(fajr.entity_id).unique_id == f"{sid}-alarm_fajr"
+    assert hass.states.get(fajr.entity_id).state == "on"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert migrate.V2_BACKUP not in await _read_store(hass, entry)

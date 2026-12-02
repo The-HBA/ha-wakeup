@@ -28,13 +28,14 @@ async def test_user_flow_creates_the_hub(hass: HomeAssistant) -> None:
     assert result["title"] == "Wake-up"
     assert result["data"] == {}
     assert result["options"]["sounds"] == ["a1.wav", "a2.wav"]
-    assert result["options"]["prayer_entry"] is None
+    # Version 3: triggers are made in the view; no prayer entry any more.
+    assert result["options"]["triggers"] == [] and "prayer_entry" not in result["options"]
     # Version 2 (#32): no hub scripts; the panel is on by default, no TTS engine yet.
     assert result["options"]["panel"] is True
     assert result["options"]["tts_engine"] is None
     assert "ring_script" not in result["options"]
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    assert (entry.version, entry.minor_version) == (2, 1)
+    assert (entry.version, entry.minor_version) == (3, 1)
 
 
 async def test_only_one_hub(hass: HomeAssistant, make_entry) -> None:
@@ -59,6 +60,7 @@ async def test_options_flow_changes_and_reloads(hass: HomeAssistant, make_entry)
     assert entry.options["sounds"] == ["b1.wav"]
     assert entry.runtime_data.tts_engine == "tts.speaker"
     assert entry.options["panel"] is False
+    assert entry.options["triggers"] == []  # the view's triggers stay
     assert hass.states.get("switch.alex_wake_up_sound_b1_wav") is not None
 
 
@@ -72,15 +74,17 @@ async def test_add_person(hass: HomeAssistant, make_entry) -> None:
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {"person": "person.sam", "asleep_sensors": [FOCUS], "asleep_mode": "all", "ring_devices": []},
+        {"person": "person.sam", "ring_devices": []},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     sam = next(s for s in entry.subentries.values() if s.unique_id == "person.sam")
     assert sam.title == "Sam"
-    assert sam.data["asleep_mode"] == "all"
     assert sam.data["ring_devices"] == []
-    assert sam.data["alarms"] == [] and sam.data["wake_groups"] == []
+    # Version 3: an empty asleep set (asleep, #47), no actions, no alarms.
+    assert sam.data["conditions"] == {"condition": "and", "conditions": []}
+    assert sam.data["alarms"] == [] and sam.data["actions"] == []
+    assert "asleep_sensors" not in sam.data and "wake_groups" not in sam.data
     # The entry reloaded with Sam's device.
     assert hass.states.get("binary_sensor.sam_wake_up_ringing") is not None
 
@@ -92,7 +96,7 @@ async def test_add_person_twice_aborts(hass: HomeAssistant, make_entry) -> None:
         (entry.entry_id, "person"), context={"source": config_entries.SOURCE_USER}
     )
     result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"person": PERSON, "asleep_mode": "any"}
+        result["flow_id"], {"person": PERSON}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
@@ -115,12 +119,12 @@ async def test_reconfigure_person_keeps_device_settings(hass: HomeAssistant, mak
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {"asleep_sensors": [FOCUS], "asleep_mode": "any", "ring_devices": [PERSON, "media_player.bedside"]},
+        {"ring_devices": [PERSON, "media_player.bedside"]},
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     data = next(iter(entry.subentries.values())).data
-    assert data["asleep_sensors"] == [FOCUS]
+    assert data["conditions"]["conditions"][0]["entity_id"] == FOCUS  # kept (set in the view)
     # The migrated device keeps the old ringing script (#32); a new device gets its default way.
     assert strip_ids(data["ring_devices"]) == [
         {"entity": PERSON, "sounds": ["a2.wav"], "volume": 0.5, "way": "script", "script": "script.wake_up"},
@@ -165,41 +169,6 @@ async def test_reconfigure_devices_one_page_each(hass: HomeAssistant, make_entry
     ]
 
 
-async def test_wake_groups_add_edit_delete(hass: HomeAssistant, make_entry) -> None:
-    entry = make_entry()
-    await setup_entry(hass, entry)
-    result = await _reconfigure(hass, entry, "add_group")
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {"name": "Bedroom", "lights": ["light.bedside"], "brightness_pct": 60, "only_when": ["switch.bedroom_ac"]},
-    )
-    assert result["type"] is FlowResultType.ABORT
-    await hass.async_block_till_done()
-    groups = next(iter(entry.subentries.values())).data["wake_groups"]
-    assert len(groups) == 1
-    group_id = groups[0]["id"]
-    assert groups[0]["name"] == "Bedroom" and groups[0]["brightness_pct"] == 60
-    assert hass.states.get("switch.alex_wake_up_wake_group_bedroom") is not None
-
-    result = await _reconfigure(hass, entry, "pick_group")
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"choice": group_id})
-    assert result["step_id"] == "edit_group"
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"name": "Bedroom lamp", "lights": ["light.bedside"], "brightness_pct": 40}
-    )
-    await hass.async_block_till_done()
-    groups = next(iter(entry.subentries.values())).data["wake_groups"]
-    assert groups[0]["id"] == group_id and groups[0]["name"] == "Bedroom lamp"
-
-    result = await _reconfigure(hass, entry, "pick_group")
-    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"choice": group_id})
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {"name": "Bedroom lamp", "delete": True}
-    )
-    await hass.async_block_till_done()
-    assert next(iter(entry.subentries.values())).data["wake_groups"] == []
-
-
 async def test_alarm_rename_days_and_delete(hass: HomeAssistant, make_entry) -> None:
     entry = make_entry(alarms=[{"id": "abc12345", "name": "Alarm 1", "days": []}])
     await setup_entry(hass, entry)
@@ -211,7 +180,8 @@ async def test_alarm_rename_days_and_delete(hass: HomeAssistant, make_entry) -> 
     )
     await hass.async_block_till_done()
     alarm = next(iter(entry.subentries.values())).data["alarms"][0]
-    assert alarm == {"id": "abc12345", "name": "Gym", "days": [1, 6]}
+    assert {k: alarm[k] for k in ("id", "name", "days")} == {"id": "abc12345", "name": "Gym", "days": [1, 6]}
+    assert alarm["when"] == {"kind": "clock", "time": "07:00"}  # version 3 shape (migrated)
     # The entity ID stays; the name follows the alarm.
     assert hass.states.get("switch.alex_wake_up_alarm_1").attributes["friendly_name"] == "Alex wake-up Gym"
 
@@ -230,4 +200,4 @@ async def test_menu_hides_empty_lists(hass: HomeAssistant, make_entry) -> None:
         (entry.entry_id, "person"),
         context={"source": config_entries.SOURCE_RECONFIGURE, "subentry_id": subentry_id},
     )
-    assert result["menu_options"] == ["person", "devices", "add_alarm", "add_group"]
+    assert result["menu_options"] == ["person", "devices", "add_alarm"]
