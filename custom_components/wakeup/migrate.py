@@ -1,10 +1,12 @@
-"""Config entry migrations: version 1 to 2 (#32) and version 2 to 3 (ARCHITECTURE.md "Migration").
+"""Config entry migrations: version 1 to 2 (#32), 2 to 3 and 3 to 4 (ARCHITECTURE.md "Migration").
 
 ``plan_v3`` is pure: it takes a snapshot of the entry (options, every person's subentry data
 and store values, the Islamic Prayer Times entries) and returns the version 3 shapes, so the
 migration is tested without Home Assistant. ``async_migrate_v3`` reads that snapshot and
 applies the plan; ``async_finish_v3`` runs at every setup and redoes what a power cut can leave
-undone. RULES.md 8: the migration must never lose an alarm.
+undone. ``plan_v4`` and ``async_migrate_v4`` do the same for version 3 to 4 (places as objects,
+action entries with their time and gate, the condition library); ``async_migrate_entry`` runs them
+from P4.S3 on. RULES.md 8: the migration must never lose an alarm.
 """
 
 from __future__ import annotations
@@ -618,3 +620,239 @@ async def async_finish_v3(hass: HomeAssistant, entry: ConfigEntry, store: Settin
     if V2_BACKUP in store.data:
         store.data.pop(V2_BACKUP)
         await store.async_flush()
+
+
+# ----- version 3 to 4 (ARCHITECTURE.md "Migration (version 3 to 4)") -----
+
+V3_BACKUP = "v3_backup"
+
+
+def is_v3_person(data: dict[str, Any]) -> bool:
+    """True while a person subentry still has the version 3 shape (no condition library yet)."""
+    return "condition_sets" not in data
+
+
+def place_id(name: str) -> str:
+    """A place's stable id from its v0.3 name, so a second run makes the same places."""
+    return _derived_id("place", name)
+
+
+def _plan_places(triggers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One place per distinct v0.3 place name of the triggers, sorted by name.
+
+    Names are cut to ``model.NAME_MAX`` and made unique ignoring case ("City A (2)", as #47);
+    the id comes from the original name, so it is the same on every run.
+    """
+    places: list[dict[str, Any]] = []
+    taken: set[str] = set()
+    for name in model.places(triggers):
+        base = name.strip()[: model.NAME_MAX].strip() or "Place"
+        shown, n = base, 1
+        while model.label_key(shown) in taken:
+            n += 1
+            suffix = f" ({n})"
+            shown = base[: model.NAME_MAX - len(suffix)].rstrip() + suffix
+        taken.add(model.label_key(shown))
+        places.append({"id": place_id(name), "name": shown})
+    return places
+
+
+def _unique_labels(triggers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copies whose labels are unique per place ignoring case and spaces (v0.3 compared them exactly).
+
+    A later duplicate gets " (2)", " (3)", as place names do; ids and order stay.
+    """
+    taken: set[tuple[Any, str]] = set()
+    unique = []
+    for trigger in triggers:
+        label = str(trigger.get("label") or "")
+        shown, n = label, 1
+        while (trigger.get("place"), model.label_key(shown)) in taken:
+            n += 1
+            shown = f"{label.strip()} ({n})"
+        taken.add((trigger.get("place"), model.label_key(shown)))
+        unique.append({**trigger, "label": shown})
+    return unique
+
+
+def _entry_v4(chosen: dict[str, Any], library: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """An alarm's v0.3 action choice as a v0.4 entry: the alarm's override, else the action's own offset."""
+    action = library.get(chosen.get("action")) or {}
+    offset = chosen.get("offset")
+    if offset is None:
+        offset = int(action.get("offset") or 0)
+    return {
+        "action": chosen.get("action"),
+        "offset": int(offset),
+        "when": action.get("when"),
+        "conditions": copy.deepcopy(action.get("conditions")),
+    }
+
+
+def _alarm_v4(alarm: dict[str, Any], library: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    new = copy.deepcopy(alarm)
+    new["actions"] = [_entry_v4(chosen, library) for chosen in alarm.get("actions") or []]
+    return new
+
+
+def _plan_v3_person(
+    sid: str,
+    data: dict[str, Any],
+    store: dict[str, Any],
+    places: list[dict[str, Any]],
+    log: list[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    library = {a.get("id"): a for a in data.get("actions") or []}
+    conditions = data.get("conditions") or model.empty_set()
+    new_data = {k: copy.deepcopy(v) for k, v in data.items() if k not in ("conditions", "actions", "alarms")}
+    new_data["condition_sets"] = [
+        {
+            "id": model.DEFAULT_SET_ID,
+            "name": model.DEFAULT_SET_NAME,
+            "condition": conditions.get("condition", "and"),
+            "conditions": copy.deepcopy(conditions.get("conditions") or []),
+        }
+    ]
+    new_data["default_set"] = model.DEFAULT_SET_ID
+    new_data["actions"] = [{k: copy.deepcopy(v) for k, v in a.items() if k not in model.TIMING_FIELDS} for a in data.get("actions") or []]
+    new_data["alarms"] = [_alarm_v4(alarm, library) for alarm in data.get("alarms") or []]
+
+    new_store = copy.deepcopy(store)
+    old_place = store.get("place")
+    ids = {p["id"] for p in places}
+    new_place = place_id(old_place) if isinstance(old_place, str) and old_place else None
+    if new_place not in ids:
+        new_place = None
+        if old_place:
+            log.append(f"{sid}: the place {old_place} has no triggers, so the person has no place (v0.3 used the chosen triggers too)")
+    if "place" in store:
+        new_store["place"] = new_place
+    if isinstance(store.get("deleted_alarms"), list):
+        new_store["deleted_alarms"] = [
+            {**copy.deepcopy(item), "alarm": _alarm_v4(item["alarm"], library)} if isinstance(item.get("alarm"), dict) else copy.deepcopy(item)
+            for item in store["deleted_alarms"]
+        ]
+    return new_data, new_store
+
+
+def _trigger_lines(
+    sid: str,
+    data: dict[str, Any],
+    old_store: dict[str, Any],
+    store: dict[str, Any],
+    old_triggers: list[dict[str, Any]] | None,
+    options: dict[str, Any],
+) -> list[str]:
+    """Alarms whose trigger the upgrade changes, for the log (warnings).
+
+    Held (RULES.md 16: no counterpart in the person's place, where v0.3 rang the chosen trigger),
+    or following another trigger because v0.4 compares labels ignoring case and spaces (review
+    42a). ``old_triggers``: the v0.3 triggers, None when the options were already moved (a run
+    resumed after a stop; the first run logged it before writing anything).
+    """
+    lines = []
+    places = options.get("places") or []
+    for alarm in data.get("alarms") or []:
+        if (alarm.get("when") or {}).get("kind") != model.WHEN_TRIGGER:
+            continue
+        name = alarm.get("name") or alarm.get("id")
+        values = (store.get("alarms") or {}).get(alarm.get("id")) or {}
+        trigger_id = values.get("trigger") or alarm["when"].get("trigger")
+        new, reason = model.resolve_trigger_v4(options.get("triggers") or [], trigger_id, store.get("place"), places)
+        if reason:
+            lines.append(f"{sid}: the alarm {name} is held while the place is {model.place_name(places, store.get('place'))} ({reason})")
+            continue
+        if old_triggers is None or new is None:
+            continue
+        old = model.resolve_trigger(old_triggers, trigger_id, old_store.get("place"))
+        if old is not None and old.get("id") != new.get("id"):
+            lines.append(
+                f"{sid}: the alarm {name} now follows {model.trigger_name_v4(new, places)} (v0.3 rang on {model.trigger_name(old)})"
+            )
+    return lines
+
+
+def plan_v4(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """The version 4 entry from a version 3 snapshot; running it on its own result changes nothing.
+
+    ``snapshot``: ``{options, people: {subentry id: {data, store}}}``. Returns ``{options, people,
+    log}``. Options that are already version 4 (a run stopped after writing them) are kept, and
+    the people's place names map to the same ids, so the result is the same.
+    """
+    snapshot = copy.deepcopy(snapshot)
+    options: dict[str, Any] = snapshot.get("options") or {}
+    log: list[str] = []
+    old_triggers: list[dict[str, Any]] | None = None
+    if "places" in options:
+        new_options = options
+    else:
+        old_triggers = options.get("triggers") or []
+        places = _plan_places(old_triggers)
+        new_options = dict(options)
+        new_options["places"] = places
+        new_options["triggers"] = [
+            {**t, "place": place_id(t["place"]) if t.get("place") else None} for t in _unique_labels(old_triggers)
+        ]
+    people: dict[str, dict[str, Any]] = {}
+    for sid, person in (snapshot.get("people") or {}).items():
+        data, store = person.get("data") or {}, person.get("store") or {}
+        if not is_v3_person(data):
+            people[sid] = {"data": data, "store": store}
+            continue
+        new_data, new_store = _plan_v3_person(sid, data, store, new_options["places"], log)
+        log += _trigger_lines(sid, new_data, store, new_store, old_triggers, new_options)
+        people[sid] = {"data": new_data, "store": new_store}
+    return {"options": new_options, "people": people, "log": log}
+
+
+async def async_migrate_v4(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Apply ``plan_v4`` to the entry: options, store (before the subentries, L8), subentries, version.
+
+    Safe to run again after a stop at any point (#47's pattern): the options are deterministic,
+    each person's v0.3 store values stay in the store (``V3_BACKUP``) until the entry is
+    version 4, and place ids are stable hashes of the v0.3 names.
+    """
+    store = SettingsStore(hass, entry.entry_id)
+    await store.async_load()
+    backup = store.data.get(V3_BACKUP)
+    backup = backup if isinstance(backup, dict) else {}
+    people: dict[str, dict[str, Any]] = {}
+    for sid, subentry in entry.subentries.items():
+        if subentry.subentry_type != SUBENTRY_PERSON:
+            continue
+        data = copy.deepcopy(dict(subentry.data))  # L4: never edit the live subentry
+        stored = store.data["people"].get(sid) or {}
+        if is_v3_person(data) and sid in backup:
+            stored = backup[sid]
+        people[sid] = {"data": data, "store": copy.deepcopy(stored)}
+    plan = plan_v4({"options": copy.deepcopy(dict(entry.options)), "people": people})
+    for line in plan["log"]:
+        _LOGGER.warning("Wake-up upgrade: %s", line)
+
+    # 1. The options: places and the triggers' place ids.
+    if plan["options"] != dict(entry.options):
+        hass.config_entries.async_update_entry(entry, options=plan["options"])
+
+    # 2. The store, keeping the v0.3 values of people still in the version 3 shape.
+    for sid, person in people.items():
+        if is_v3_person(person["data"]):
+            backup[sid] = person["store"]
+    if backup:
+        store.data[V3_BACKUP] = backup
+    for sid, person in plan["people"].items():
+        store.data["people"][sid] = person["store"]
+    await store.async_flush()
+
+    # 3. The people.
+    for sid, person in plan["people"].items():
+        subentry = entry.subentries[sid]
+        if dict(subentry.data) != person["data"]:
+            hass.config_entries.async_update_subentry(entry, subentry, data=person["data"])
+
+    # 4. The entry, then the backup is no longer needed.
+    hass.config_entries.async_update_entry(entry, options=plan["options"], version=4, minor_version=1)
+    if V3_BACKUP in store.data:
+        store.data.pop(V3_BACKUP)
+        await store.async_flush()
+    _LOGGER.info("Wake-up settings moved to version 4: places, action times per alarm and the condition library")
+    return True

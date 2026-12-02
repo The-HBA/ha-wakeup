@@ -492,6 +492,153 @@ export interface CommandsV3 {
 /** Every command the view sends. */
 export type AllCommands = Omit<Commands, keyof CommandsV3> & CommandsV3;
 
+// ===== v0.4 shapes (ARCHITECTURE.md "Data shapes"; P4.S2), beside the v0.3 ones until the view moves (P4.S5, P4.S6) =====
+
+/** A place made by the user; triggers and the person's place hold its id (RULES.md 16). */
+export interface Place {
+  id: string;
+  /** 1 to 40 characters, unique ignoring case. */
+  name: string;
+}
+
+/** A v0.4 trigger: as v0.3, but `place` is a place id (or null). */
+export type TriggerConfigV4 = TriggerConfig;
+
+/** A reference to a library set: live, a change to the set changes every alarm and entry using it. */
+export interface SetRef {
+  set: string;
+}
+
+/** An alarm's conditions: null is the person's default set; an action entry's: null is none. */
+export type ConditionsForm = ConditionSet | SetRef | null;
+
+/** A named set of the person's condition library. */
+export interface ConditionSetEntry extends ConditionSet {
+  id: string;
+  name: string;
+}
+
+/** A v0.4 library action: only what it does; its time and gate are in each alarm's entry. */
+export type ActionConfigV4 = Omit<ActionConfig, "offset" | "when" | "conditions">;
+
+/** An action chosen by an alarm, with its time and gate. */
+export interface AlarmActionEntry {
+  action: string;
+  /** Minutes from the alarm, -720..720; default 0. */
+  offset: number;
+  /** null: asleep for offsets of 0 or less, always after. */
+  when: ActionWhen | null;
+  conditions: ConditionsForm;
+}
+
+export interface AlarmConfigV4 extends Omit<AlarmConfig, "conditions" | "actions"> {
+  conditions: ConditionsForm;
+  actions: AlarmActionEntry[];
+}
+
+export interface PlaceView {
+  id: string;
+  name: string;
+  /** How many triggers are in this place. */
+  triggers: number;
+  /** Names of the people whose place it is. */
+  people: string[];
+  /** Labels placed triggers in other places have and this place lacks. */
+  missing: string[];
+}
+
+export interface TriggerViewV4 extends Omit<TriggerView, "config"> {
+  config: TriggerConfigV4;
+}
+
+export interface UsedByV4 {
+  alarm: string;
+  name: string;
+  /** Set when an action entry uses the condition set. */
+  action?: string;
+}
+
+export interface ConditionSetView {
+  config: ConditionSetEntry;
+  /** Each item in words. */
+  text: string;
+  error: string | null;
+  /** True for the person's default set (it cannot be deleted). */
+  default: boolean;
+  used_by: UsedByV4[];
+}
+
+export interface EffectiveActionV4 {
+  action: string;
+  name: string;
+  offset: number;
+  when: ActionWhen;
+  conditions_text: string;
+  summary: string;
+}
+
+export interface AlarmEffectiveV4 extends AlarmEffective {
+  actions: EffectiveActionV4[];
+}
+
+export interface AlarmViewV4 extends Omit<AlarmView, "config" | "effective"> {
+  config: AlarmConfigV4;
+  effective: AlarmEffectiveV4;
+  /** Why the alarm is held (no counterpart in the person's place), or null. */
+  held: string | null;
+}
+
+export interface ActionViewV4 extends Omit<ActionView, "config" | "used_by"> {
+  config: ActionConfigV4;
+  used_by: { alarm: string; name: string; offset: number }[];
+}
+
+export interface PersonV4 extends Omit<PersonV3, "conditions" | "alarms" | "actions" | "trash"> {
+  condition_sets: ConditionSetView[];
+  default_set: string;
+  alarms: AlarmViewV4[];
+  actions: ActionViewV4[];
+  trash: (Omit<TrashedAlarmV3, "config"> & { config: AlarmConfigV4 })[];
+}
+
+export interface HubV4 extends Omit<HubV3, "triggers" | "places"> {
+  triggers: TriggerViewV4[];
+  places: PlaceView[];
+  /** User ids that see every person (shared screens); admins only. */
+  see_everyone: string[];
+}
+
+export type SetupState = "done" | "skipped";
+
+/** `wakeup/entity/states`: the values the state condition offers. */
+export interface EntityStates {
+  states: string[];
+  /** True when the recorder's history was read. */
+  recorded: boolean;
+}
+
+/** v0.4 commands that are new or changed (ARCHITECTURE.md "Websocket commands"); P4.S4 builds them. */
+export interface CommandsV4 {
+  "wakeup/places/set": { places: WithoutId<Place>[] }; // admin -> {} (not_allowed lists the triggers of a deleted place)
+  "wakeup/places/add": { name: string }; // any user -> { place: id }
+  "wakeup/triggers/add": { trigger: WithoutId<TriggerConfigV4> }; // any user -> { trigger: id }
+  "wakeup/triggers/set": { triggers: WithoutId<TriggerConfigV4>[] }; // admin -> {} (unknown place ids refused)
+  "wakeup/condition_sets/set": { person: string; sets: WithoutId<ConditionSetEntry>[]; default_set: string }; // -> { copied: names }
+  "wakeup/conditions/check": { person: string; set?: string; conditions?: ConditionSet; alarm?: string; action?: string }; // -> ConditionCheck
+  "wakeup/actions/set": { person: string; actions: WithoutId<ActionConfigV4>[] }; // -> {}
+  "wakeup/alarm/add": {
+    person: string;
+    alarm: Partial<Omit<AlarmConfigV4, "id">> & { name: string; when: AlarmWhen } & Partial<{ enabled: boolean; sound: string }>;
+  }; // -> { alarm: id }
+  "wakeup/alarm/update": {
+    person: string;
+    alarm: string;
+    changes: Partial<Omit<AlarmConfigV4, "id">> & Partial<{ enabled: boolean; sound: string }>;
+  }; // -> {}
+  "wakeup/setup/set": { state: SetupState | null }; // -> {}
+  "wakeup/entity/states": { entity_id: string }; // -> EntityStates
+}
+
 /** Card config (`type: custom:wakeup-card`). */
 export interface CardConfig {
   type: string;
