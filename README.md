@@ -497,7 +497,7 @@ The integration's diagnostics download (on the Wake-up entry) contains the optio
 
 ## Changelog
 
-**0.3.0** (unreleased)
+**0.3.0** (2026-12-02)
 - Alarms are fully their own: per alarm a clock time or a trigger plus an offset, repeat days, ring devices with their own sounds, ring length, snooze on or off with its minutes and count, asleep conditions and actions. The person's settings are defaults an alarm can override.
 - Triggers: named time sources from any entity (a timestamp or time-of-day entity, with an optional attribute, or a state or number change with an optional time window). Prayer alarms are no longer built in; they are triggers on the Islamic Prayer Times sensors.
 - Places: triggers can have a place, and the person's place (the select "Place", formerly "City") moves their alarms to that place's triggers.
