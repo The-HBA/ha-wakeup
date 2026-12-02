@@ -87,13 +87,38 @@ export function actionTime(offset: number): string {
   return `${minutesText(offset)} ${offset < 0 ? "before" : "after"}`;
 }
 
-/** The when line of an alarm row: "Clock time" or "15 min after Midnight - City A". */
+/** The when line of an alarm row: "Set time" or "15 min after Midnight - City A". */
 export function whenLine(app: WakeupApp, alarm: AlarmView): string {
   const when = alarm.config.when;
-  if (when.kind === "clock") return "Clock time";
+  if (when.kind === "clock") return "Set time";
+  if (alarm.held) return offsetText(alarm.offset ?? when.offset, triggerById(app, when.trigger)?.config.label ?? "its trigger");
   const name = alarm.effective.trigger_name ?? triggerById(app, when.trigger)?.name ?? "a deleted trigger";
   const place = alarm.effective.trigger && alarm.effective.trigger !== when.trigger ? " (your place)" : "";
   return offsetText(alarm.offset ?? when.offset, `${name}${place}`);
+}
+
+/**
+ * The place rule as the integration applies it (model.resolve_trigger): a trigger with a place
+ * follows the person's place to the trigger with the same label and kind there; none there: held.
+ */
+export function resolveTrigger(
+  app: WakeupApp,
+  person: Person,
+  id: string | null | undefined,
+  place: string | null = person.place,
+): { trigger: TriggerView | undefined; held: string | null } {
+  const chosen = triggerById(app, id);
+  const c = chosen?.config;
+  if (!c || !c.place || !place || c.place === place) return { trigger: chosen, held: null };
+  const key = c.label.trim().toLowerCase();
+  const twin = triggers(app).find((t) => t.config.place === place && t.config.kind === c.kind && t.config.label.trim().toLowerCase() === key);
+  if (twin) return { trigger: twin, held: null };
+  return { trigger: undefined, held: `Off in ${placeName(app, place) ?? "this place"}: no ${c.label} trigger there` };
+}
+
+/** The person's alarms held off while their place is `place` (the Settings hint, DESIGN.md v0.4 10). */
+export function heldIn(app: WakeupApp, person: Person, place: string | null): AlarmView[] {
+  return person.alarms.filter((a) => a.config.when.kind === "trigger" && !!resolveTrigger(app, person, a.config.when.trigger, place).held);
 }
 
 /** The alarm is on an event trigger (no known next time). */
@@ -110,4 +135,16 @@ export function ringsLine(person: Person, alarm: AlarmView): string {
   const devices = alarm.effective.devices_text.replace(/^Rings on /, "");
   if (!chosen.length) return devices;
   return `${devices} · ${chosen.length === 1 ? chosen[0] : plural(chosen.length, "action")}`;
+}
+
+/**
+ * A held alarm's line (RULES.md 16): "Off in City B: no Midnight trigger there". The alarm keeps its
+ * switch and rings again when the person's place changes back or the trigger is added there.
+ */
+export function heldText(app: WakeupApp, person: Person, alarm: AlarmView): string | null {
+  if (!alarm.held) return null;
+  const when = alarm.config.when;
+  const label = when.kind === "trigger" ? triggerById(app, when.trigger)?.config.label : undefined;
+  const place = placeName(app, person.place);
+  return label && place ? `Off in ${place}: no ${label} trigger there` : `Off: ${alarm.held}`;
 }

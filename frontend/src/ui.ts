@@ -101,3 +101,106 @@ export function select(
     ${icon("down")}
   </div>`;
 }
+
+const DRAG_STEP_PX = 24;
+const TYPE_PAUSE_MS = 1500;
+const drag: { key: string | null; startY: number; startValue: number } = { key: null, startY: 0, startValue: 0 };
+const typing = { key: "", text: "", at: 0 };
+
+function wrap(value: number, size: number): number {
+  return ((value % size) + size) % size;
+}
+
+/** Two digits: 7 -> "07". */
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/**
+ * One number box (hours 0..23 or minutes 0..59): a spinbutton that shows only its own value (#42);
+ * swipe, the wheel, arrow keys and typed digits change it. `small` is the 28 px box of time windows.
+ */
+export function numBox(value: number, size: number, label: string, change: (value: number) => void, small = false): TemplateResult {
+  const set = (v: number): void => change(wrap(v, size));
+  const keys = (e: KeyboardEvent): void => {
+    const big = size === 60 ? 5 : 3;
+    const moves: Record<string, number> = { ArrowUp: 1, ArrowDown: -1, PageUp: big, PageDown: -big };
+    if (e.key in moves) {
+      e.preventDefault();
+      set(value + moves[e.key]);
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      set(e.key === "Home" ? 0 : size - 1);
+    } else if (/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      const fresh = typing.key !== label || Date.now() - typing.at > TYPE_PAUSE_MS;
+      typing.text = fresh ? e.key : (typing.text + e.key).slice(-2);
+      typing.key = label;
+      typing.at = Date.now();
+      const n = parseInt(typing.text, 10);
+      if (n < size) set(n);
+    }
+  };
+  const down = (e: PointerEvent): void => {
+    drag.key = label;
+    drag.startY = e.clientY;
+    drag.startValue = value;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+  const move = (e: PointerEvent): void => {
+    if (drag.key !== label) return;
+    const next = wrap(drag.startValue + Math.round((drag.startY - e.clientY) / DRAG_STEP_PX), size);
+    if (next !== value) change(next);
+  };
+  const up = (): void => {
+    drag.key = null;
+  };
+  const wheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    set(value + (e.deltaY < 0 ? 1 : -1));
+  };
+  return html`<span
+    class="tbox num ${small ? "sm" : ""}"
+    role="spinbutton"
+    tabindex="0"
+    aria-label=${label}
+    aria-valuemin="0"
+    aria-valuemax=${size - 1}
+    aria-valuenow=${value}
+    aria-valuetext=${pad(value)}
+    @keydown=${keys}
+    @pointerdown=${down}
+    @pointermove=${move}
+    @pointerup=${up}
+    @pointercancel=${up}
+    @wheel=${wheel}
+    >${pad(value)}</span
+  >`;
+}
+
+/** "HH:MM" as hour and minute numbers (a bad value reads 00:00). */
+export function parseHhmm(value: string): [number, number] {
+  const m = /^(\d{1,2}):(\d{2})/.exec(value ?? "");
+  if (!m) return [0, 0];
+  return [Math.min(23, parseInt(m[1], 10)), Math.min(59, parseInt(m[2], 10))];
+}
+
+/**
+ * A 24-hour time as two small number boxes on a labelled row (DESIGN.md v0.4 17): never the
+ * browser's time field, which shows 12 hours in some languages and is too wide at 320 px.
+ */
+export function timeRow(label: string, value: string, change: (value: string) => void): TemplateResult {
+  const [h, m] = parseHhmm(value);
+  return html`<div class="trow24" role="group" aria-label=${label}>
+    <span class="lbl">${label}</span>
+    <span class="tboxes sm">
+      ${numBox(h, 24, `${label}, hour`, (v) => change(`${pad(v)}:${pad(m)}`), true)}<span class="tsep sm num" aria-hidden="true">:</span>${numBox(
+        m,
+        60,
+        `${label}, minute`,
+        (v) => change(`${pad(h)}:${pad(v)}`),
+        true,
+      )}
+    </span>
+  </div>`;
+}

@@ -6,7 +6,7 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { Draft, WakeupApp } from "../app";
-import type { AlarmActionEntry, AlarmDevice, AllCommands, Device, Person, Repeat, RingMinutes, Weekday } from "../types";
+import type { AlarmActionEntry, AlarmDevice, AllCommands, Device, Person, Repeat, RingMinutes, TriggerView, Weekday } from "../types";
 import {
   clock,
   dayNames,
@@ -23,27 +23,19 @@ import {
   WEEK,
 } from "../format";
 import { icon } from "../icons";
-import { section, segments, select, stepper, toggle } from "../ui";
+import { numBox, section, segments, select, stepper, timeRow, toggle } from "../ui";
 import { conditionRows, resolveConditions } from "./conditions";
-import { actionIcon, actionTime, triggerById, triggers } from "../words";
+import { actionIcon, actionTime, resolveTrigger, triggerById, triggers } from "../words";
 import type { PickItem } from "../entity-picker";
 import { whenText } from "../format";
-import { ALEXA_SOUNDS, isAlexaSound } from "./devices";
+import { ALEXA_SOUNDS, alexaLabel, isAlexaSound } from "./devices";
 
-const DRAG_STEP_PX = 24;
-const TYPE_PAUSE_MS = 1500;
 const OFFSET_MAX = 720;
 const DURATIONS: RingMinutes[] = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, "indefinite"];
 
-const drag: { part: string | null; startY: number; startValue: number } = { part: null, startY: 0, startValue: 0 };
-const typing = { text: "", at: 0 };
 
 function set(app: WakeupApp, changes: Partial<Draft>): void {
   if (app.draft) app.draft = { ...app.draft, ...changes };
-}
-
-function wrap(value: number, size: number): number {
-  return ((value % size) + size) % size;
 }
 
 /** The draft for an alarm (null id: a new alarm, every field the person's default). */
@@ -98,79 +90,26 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
   };
 }
 
-// ----- the clock time: two boxes, no neighbour numbers (#42) -----
-
-function box(app: WakeupApp, part: "hour" | "minute", value: number, size: number): TemplateResult {
-  const label = part === "hour" ? "Hour" : "Minute";
-  const change = (v: number): void => set(app, { [part]: wrap(v, size) });
-  const keys = (e: KeyboardEvent): void => {
-    const big = part === "minute" ? 5 : 3;
-    const moves: Record<string, number> = { ArrowUp: 1, ArrowDown: -1, PageUp: big, PageDown: -big };
-    if (e.key in moves) {
-      e.preventDefault();
-      change(value + moves[e.key]);
-    } else if (e.key === "Home" || e.key === "End") {
-      e.preventDefault();
-      change(e.key === "Home" ? 0 : size - 1);
-    } else if (/^[0-9]$/.test(e.key)) {
-      e.preventDefault();
-      const fresh = Date.now() - typing.at > TYPE_PAUSE_MS;
-      typing.text = fresh ? e.key : (typing.text + e.key).slice(-2);
-      typing.at = Date.now();
-      const n = parseInt(typing.text, 10);
-      if (n < size) change(n);
-    }
-  };
-  const down = (e: PointerEvent): void => {
-    drag.part = part;
-    drag.startY = e.clientY;
-    drag.startValue = value;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-  };
-  const move = (e: PointerEvent): void => {
-    if (drag.part !== part) return;
-    const next = wrap(drag.startValue + Math.round((drag.startY - e.clientY) / DRAG_STEP_PX), size);
-    if (next !== value) set(app, { [part]: next });
-  };
-  const up = (): void => {
-    drag.part = null;
-  };
-  const wheel = (e: WheelEvent): void => {
-    e.preventDefault();
-    change(value + (e.deltaY < 0 ? 1 : -1));
-  };
-  return html`<span
-    class="tbox num"
-    role="spinbutton"
-    tabindex="0"
-    data-part=${part}
-    aria-label=${label}
-    aria-valuemin="0"
-    aria-valuemax=${size - 1}
-    aria-valuenow=${value}
-    aria-valuetext=${two(value)}
-    @keydown=${keys}
-    @pointerdown=${down}
-    @pointermove=${move}
-    @pointerup=${up}
-    @pointercancel=${up}
-    @wheel=${wheel}
-    >${two(value)}</span
-  >`;
-}
+// ----- the time: two boxes, no neighbour numbers (#42) -----
 
 function clockBoxes(app: WakeupApp, draft: Draft): TemplateResult {
   return html`<div class="tboxes" role="group" aria-label="Time">
-      ${box(app, "hour", draft.hour, 24)}<span class="tsep num" aria-hidden="true">:</span>${box(app, "minute", draft.minute, 60)}
+      ${numBox(draft.hour, 24, "Hour", (v) => set(app, { hour: v }))}<span class="tsep num" aria-hidden="true">:</span>${numBox(
+        draft.minute,
+        60,
+        "Minute",
+        (v) => set(app, { minute: v }),
+      )}
     </div>
     <div class="s c">Swipe up or down, or use the arrow keys, to change it.</div>`;
 }
 
-// ----- when: a trigger and its offset -----
+// ----- when: a trigger and its offset (DESIGN.md v0.4 12) -----
 
-/** "Rings at 00:07 tomorrow, Wednesday (Midnight 23:52 + 15 min). Follows your place." */
+/** "Rings at 04:21 tomorrow, Thursday (Fajr 04:41 − 20 min)." from the trigger the place rule gives. */
 function preview(app: WakeupApp, person: Person, draft: Draft): TemplateResult | typeof nothing {
-  const trigger = triggerById(app, draft.trigger);
+  const { trigger, held } = resolveTrigger(app, person, draft.trigger);
+  if (held) return nothing;
   if (!trigger) return nothing;
   if (trigger.config.kind === "event") {
     return html`<div class="s">Rings ${draft.offset ? `${minutesText(draft.offset)} after` : "when"} ${trigger.name} happens; its time is not known ahead.</div>`;
@@ -184,46 +123,69 @@ function preview(app: WakeupApp, person: Person, draft: Draft): TemplateResult |
   const iso = new Date(ms).toISOString();
   const day = dayWord(iso, app.now, app.zone);
   const sign = offset < 0 ? "−" : "+";
-  const label = trigger.config.label;
-  const place = trigger.config.place ? " Follows your place." : "";
   return html`<div class="s">
     Rings at <b class="acc">${clock(ms, app.zone)} ${day}, ${longWeekday(ms, app.zone)}</b>
-    (${label} ${clock(trigger.next, app.zone)}${offset ? ` ${sign} ${minutesText(offset)}` : ""}).${place}
+    (${trigger.config.label} ${clock(trigger.next, app.zone)}${offset ? ` ${sign} ${minutesText(offset)}` : ""}).
   </div>`;
+}
+
+/** Under the Trigger field: "Follows your place: Fajr - City B, tomorrow 04:41", or why it is held. */
+function followsLine(app: WakeupApp, person: Person, draft: Draft): TemplateResult | typeof nothing {
+  const chosen = triggerById(app, draft.trigger);
+  if (draft.trigger && !chosen) return html`<div class="s warn">The chosen trigger was deleted: choose another one.</div>`;
+  if (!chosen) return nothing;
+  const { trigger, held } = resolveTrigger(app, person, draft.trigger);
+  if (held) {
+    return html`<div class="s warn">${icon("info")} ${held}. It rings again when ${possessive(person.name)} place changes back, or when
+      that trigger is added there.</div>`;
+  }
+  if (!trigger || trigger === chosen) return nothing;
+  const when = trigger.next ? `, ${whenText(trigger.next, app.now, app.zone).replace(/^(Tonight|Today|Tomorrow)/, (m) => m.toLowerCase())}` : "";
+  return html`<div class="s">Follows your place: <b>${trigger.name}</b>${when}.</div>`;
+}
+
+/** Triggers of the person's place and without a place first, then the other places. */
+function triggerItems(app: WakeupApp, person: Person): PickItem[] {
+  const list = triggers(app);
+  const near = (t: TriggerView): boolean => !t.config.place || !person.place || t.config.place === person.place;
+  return [...list.filter(near), ...list.filter((t) => !near(t))].map((t) => ({
+    value: t.config.id,
+    name: t.name,
+    detail: `${near(t) ? "" : "Other place · "}${t.config.kind === "event" ? "When something happens" : t.error ? t.error : `Time from ${t.config.entity}`}`,
+    aside: t.config.kind === "event" ? "On event" : t.next ? whenText(t.next, app.now, app.zone) : "",
+  }));
 }
 
 function whenTrigger(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   const list = triggers(app);
-  const items: PickItem[] = list.map((t) => ({
-    value: t.config.id,
-    name: t.name,
-    detail: t.config.kind === "event" ? "When something happens" : t.error ? t.error : `Time from ${t.config.entity}`,
-    aside: t.config.kind === "event" ? "On event" : t.next ? whenText(t.next, app.now, app.zone) : "",
-  }));
   const trigger = triggerById(app, draft.trigger);
   const event = trigger?.config.kind === "event";
   if (!list.length) {
-    return html`<div class="s">
-      No triggers yet. ${app.admin ? html`Add one in <button class="lnk inl" @click=${() => {
+    return html`<div class="f s">
+      No triggers yet. Add one in <button class="lnk inl" @click=${() => {
         app.draft = null;
         app.openTab("triggers");
-      }}>Triggers</button>.` : "An admin adds them in Triggers."}
+      }}>Triggers</button>.
     </div>`;
   }
-  return html`<wk-entity-picker
-      label="Trigger"
-      placeholder="Search triggers"
-      .items=${items}
-      .value=${draft.trigger ?? ""}
-      @picked=${(e: CustomEvent<{ value: string }>) => {
-        const t = triggerById(app, e.detail.value);
-        const event = t?.config.kind === "event";
-        // A time window belongs to event triggers only (model.validate_alarm).
-        set(app, { trigger: e.detail.value, before: event ? false : draft.before, window: event ? draft.window : null });
-      }}
-    ></wk-entity-picker>
-    ${draft.trigger && !trigger ? html`<div class="s warn">The chosen trigger was deleted: choose another one.</div>` : nothing}
-    <div class="offrow">
+  return html`<div class="f">
+      <span class="lbl">Trigger</span>
+      <wk-entity-picker
+        label="Trigger"
+        placeholder="Search triggers"
+        .items=${triggerItems(app, person)}
+        .value=${draft.trigger ?? ""}
+        @picked=${(e: CustomEvent<{ value: string }>) => {
+          const t = triggerById(app, e.detail.value);
+          const isEvent = t?.config.kind === "event";
+          // A time window belongs to event triggers only (model.validate_alarm).
+          set(app, { trigger: e.detail.value, before: isEvent ? false : draft.before, window: isEvent ? draft.window : null });
+        }}
+      ></wk-entity-picker>
+      ${followsLine(app, person, draft)}
+    </div>
+    <div class="f">
+      <span class="lbl">Offset</span>
       ${stepper(draft.offset, "Minutes from the trigger", 0, OFFSET_MAX, 5, (v) => set(app, { offset: v }), "min")}
       ${segments(
         [
@@ -234,23 +196,20 @@ function whenTrigger(app: WakeupApp, person: Person, draft: Draft): TemplateResu
         (v) => set(app, { before: v === "before" }),
         "Before or after",
       )}
+      ${preview(app, person, draft)}
     </div>
-    ${preview(app, person, draft)}
     ${event
-      ? html`<div class="f row0 tight">
-            <span class="s">Only when it happens between</span>
-            ${toggle(!!draft.window, "Only within a time window", (v) =>
-              set(app, { window: v ? { after: "05:00", before: "10:00" } : null }),
-            )}
+      ? html`<div class="f">
+          <div class="row0 tight">
+            <span class="pn">Only between</span>
+            ${toggle(!!draft.window, "Only within a time window", (v) => set(app, { window: v ? { after: "05:00", before: "10:00" } : null }))}
           </div>
           ${draft.window
-            ? html`<div class="grid2">
-                <input class="in num" type="time" aria-label="From" .value=${draft.window.after}
-                  @change=${(e: Event) => set(app, { window: { ...draft.window!, after: (e.target as HTMLInputElement).value } })} />
-                <input class="in num" type="time" aria-label="Until" .value=${draft.window.before}
-                  @change=${(e: Event) => set(app, { window: { ...draft.window!, before: (e.target as HTMLInputElement).value } })} />
-              </div>`
-            : nothing}`
+            ? html`${timeRow("From", draft.window.after, (v) => set(app, { window: { ...draft.window!, after: v } }))}
+                ${timeRow("Until", draft.window.before, (v) => set(app, { window: { ...draft.window!, before: v } }))}
+                <div class="s">It rings only when the trigger happens in this window.</div>`
+            : html`<div class="s">Off: it rings whenever the trigger happens.</div>`}
+        </div>`
       : nothing}`;
 }
 
@@ -308,21 +267,26 @@ function defaultDevices(app: WakeupApp, person: Person): AlarmDevice[] {
     .map((d) => ({ device: d.id, sound: null, volume: null }));
 }
 
+/** The sound the device plays when the alarm picks none: its own setting (Devices). */
+function usualSound(app: WakeupApp, d: Device): string | null {
+  if (isAlexaSound(d)) return alexaLabel(d.config.sounds?.[0] ?? ALEXA_SOUNDS[0].id);
+  const sound = app.val(`ring_sound:${d.key}`, d.sound);
+  if (!sound) return null;
+  return sound === "random" ? "Random" : soundLabel(sound);
+}
+
 function soundChoices(app: WakeupApp, d: Device): { value: string; label: string }[] | null {
-  if (isAlexaSound(d)) {
-    return [{ value: "", label: "Its own sound" }, ...ALEXA_SOUNDS.map((s) => ({ value: s.id, label: s.label }))];
-  }
+  const usual = usualSound(app, d);
+  const empty = { value: "", label: usual ? `Device's usual sound (${usual})` : "Device's usual sound" };
+  if (isAlexaSound(d)) return [empty, ...ALEXA_SOUNDS.map((s) => ({ value: s.id, label: s.label }))];
   const way = d.config.way;
   const plays = way === "media" || way === "script" || (way === "phone" && d.os !== "android");
   if (!plays) return null;
   const hub = app.snapshot?.hub;
-  return [
-    { value: "", label: "Its own sound" },
-    { value: "random", label: "Random" },
-    ...(hub?.sounds ?? []).map((s) => ({ value: s, label: soundLabel(s) })),
-  ];
+  return [empty, { value: "random", label: "Random" }, ...(hub?.sounds ?? []).map((s) => ({ value: s, label: soundLabel(s) }))];
 }
 
+/** Rings on (DESIGN.md v0.4 13): each device's name on its own line, its sound select below it. */
 function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   if (!person.devices.length) {
     return html`<div class="card pad s">No ring device chosen: this alarm rings ${possessive(person.name)} Companion phones.</div>`;
@@ -344,16 +308,19 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
     ${person.devices.map((d) => {
       const pick = chosen.find((c) => c.device === d.id);
       const sounds = soundChoices(app, d);
-      return html`<div class="f row0 devpick ${pick ? "" : "off"}">
-        <button
-          class="chk"
-          role="checkbox"
-          aria-checked=${pick ? "true" : "false"}
-          aria-label="${d.label} rings for this alarm"
-          @click=${() => toggleDevice(d, !pick)}
-        >
-          ${icon(pick ? "check" : "box", pick ? "acc" : "")}<span class="pn">${d.label}</span>
-        </button>
+      return html`<div class="f devpick ${pick ? "" : "off"}">
+        <div class="row0">
+          <button
+            class="chk"
+            role="checkbox"
+            aria-checked=${pick ? "true" : "false"}
+            aria-label="${d.label} rings for this alarm"
+            @click=${() => toggleDevice(d, !pick)}
+          >
+            ${icon(pick ? "check" : "box", pick ? "acc" : "")}<span class="pn">${d.label}</span>
+          </button>
+          ${pick ? nothing : html`<span class="s">not for this alarm</span>`}
+        </div>
         ${pick
           ? sounds
             ? select(
@@ -364,8 +331,8 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
                 (v) => set(app, { devices: chosen.map((c) => (c.device === d.id ? { ...c, sound: v || null } : c)) }),
                 `Sound on ${d.label}`,
               )
-            : html`<span class="s">Sound set on the device</span>`
-          : html`<span class="s">not for this alarm</span>`}
+            : html`<span class="s">Plays the sound set on the device.</span>`
+          : nothing}
       </div>`;
     })}
     <div class="f s">
@@ -399,7 +366,7 @@ function ringAndSnooze(app: WakeupApp, person: Person, draft: Draft): TemplateRe
   if (!sounds.some((s) => s.value === draft.sound)) sounds.push({ value: draft.sound, label: `${soundLabel(draft.sound)} (missing)` });
   return html`<div class="card form">
     <div class="f row0">
-      <span class="pn">Ring for ${defaultTag(draft.ring_minutes === null)}</span>
+      <span class="pn">Ring for</span>
       ${select(
         draft.ring_minutes === null ? "" : String(ring),
         [{ value: "", label: `${label(defaultRing)} (default)` }, ...DURATIONS.map((v) => ({ value: String(v), label: label(v) }))],
@@ -608,15 +575,16 @@ export function renderEditor(app: WakeupApp, person: Person, draft: Draft): Temp
           <span class="lbl">When</span>
           ${segments(
             [
-              { value: "clock", label: "Clock time" },
+              { value: "clock", label: "Time" },
               { value: "trigger", label: "Trigger" },
             ],
             draft.whenKind,
             (v) => set(app, { whenKind: v }),
             "When",
           )}
-          ${draft.whenKind === "clock" ? clockBoxes(app, draft) : whenTrigger(app, person, draft)}
+          ${draft.whenKind === "clock" ? clockBoxes(app, draft) : nothing}
         </div>
+        ${draft.whenKind === "trigger" ? whenTrigger(app, person, draft) : nothing}
         <div class="f">
           <span class="lbl">Repeat</span>
           ${repeat(app, draft)}

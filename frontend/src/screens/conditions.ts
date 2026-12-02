@@ -4,10 +4,10 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { CondDraft, WakeupApp } from "../app";
-import type { ConditionItem, ConditionSet, ConditionSetView, ConditionsForm, Person } from "../types";
+import type { ConditionItem, ConditionSet, ConditionSetView, ConditionsForm, EntityStates, Person } from "../types";
 import { entityName, type EntityFilter } from "../entity-picker";
 import { icon, type IconName } from "../icons";
-import { segments, stepper } from "../ui";
+import { segments, stepper, timeRow } from "../ui";
 import { minutesText, possessive } from "../format";
 
 const NO_STATES = new Set(["unavailable", "unknown"]);
@@ -25,6 +25,22 @@ function firstEntity(item: ConditionItem): string {
 function forMinutes(item: ConditionItem): number {
   const f = item.for as { hours?: number; minutes?: number } | undefined;
   return f ? (f.hours ?? 0) * 60 + (f.minutes ?? 0) : 0;
+}
+
+/** A state item's values (one or several: "any of these"). */
+function statesOf(item: ConditionItem): string[] {
+  return (Array.isArray(item.state) ? item.state : [item.state]).map(str).filter(Boolean);
+}
+
+/** A state value as Home Assistant shows it ("Light sleep"), from the frontend's own formatter (#53). */
+export function stateLabel(app: WakeupApp, entity: string, value: string): string {
+  const stateObj = app.hass?.states?.[entity];
+  if (!stateObj || !app.hass?.formatEntityState) return value;
+  try {
+    return app.hass.formatEntityState(stateObj, value) || value;
+  } catch {
+    return value;
+  }
 }
 
 /** The person's default set (the library set marked default). */
@@ -57,13 +73,14 @@ export function itemText(app: WakeupApp, item: ConditionItem): string {
   const lasting = (i: ConditionItem): string => (forMinutes(i) ? ` for ${minutesText(forMinutes(i))}` : "");
   switch (item.condition) {
     case "state": {
-      const state = Array.isArray(item.state) ? item.state.map(str).join(" or ") : str(item.state);
-      return `${name(firstEntity(item))} is ${state}${lasting(item)}`;
+      const entity = firstEntity(item);
+      return `${name(entity)} is ${statesOf(item).map((v) => stateLabel(app, entity, v)).join(" or ")}${lasting(item)}`;
     }
     case "not": {
       const inner = (item.conditions as ConditionItem[] | undefined)?.[0];
       if (inner?.condition === "state") {
-        return `${name(firstEntity(inner))} is not ${str(inner.state)}${lasting(inner)}`;
+        const entity = firstEntity(inner);
+        return `${name(entity)} is not ${statesOf(inner).map((v) => stateLabel(app, entity, v)).join(" or ")}${lasting(inner)}`;
       }
       return "Not: a condition";
     }
@@ -185,7 +202,9 @@ export function openCondition(app: WakeupApp, where: CondDraft["where"], item: C
     kind: "state",
     entity: "",
     negate: false,
-    state: "on",
+    states: [],
+    other: null,
+    known: null,
     forMinutes: 0,
     above: "",
     below: "",
@@ -203,7 +222,7 @@ export function openCondition(app: WakeupApp, where: CondDraft["where"], item: C
         kind: "state",
         entity: firstEntity(inner),
         negate: item.condition === "not",
-        state: str(Array.isArray(inner.state) ? inner.state[0] : inner.state),
+        states: statesOf(inner),
         forMinutes: forMinutes(inner),
       });
     } else if (item.condition === "numeric_state") {
@@ -211,7 +230,7 @@ export function openCondition(app: WakeupApp, where: CondDraft["where"], item: C
     } else if (item.condition === "zone") {
       Object.assign(draft, { kind: "zone", person: firstEntity(item), zone: str(item.zone) });
     } else if (item.condition === "time") {
-      Object.assign(draft, { kind: "time", after: str(item.after) || "00:00", before: str(item.before) || "23:59" });
+      Object.assign(draft, { kind: "time", after: str(item.after).slice(0, 5) || "00:00", before: str(item.before).slice(0, 5) || "23:59" });
     } else {
       draft.foreign = itemText(app, item);
     }
@@ -219,14 +238,40 @@ export function openCondition(app: WakeupApp, where: CondDraft["where"], item: C
   app.condDraft = draft;
   app.sheet = "condition";
   void refreshCheck(app);
+  if (draft.entity && draft.kind === "state") void loadConditionStates(app, draft.entity);
+}
+
+const known = new Map<string, string[]>();
+
+/** The entity's real states (`wakeup/entity/states`: its lists, fixed states, the last 10 days). */
+export async function loadConditionStates(app: WakeupApp, entity: string): Promise<void> {
+  let list = known.get(entity);
+  if (!list) {
+    try {
+      const answer = await app.hass?.callWS<EntityStates>({ type: "wakeup/entity/states", entity_id: entity });
+      list = answer?.states ?? [];
+      known.set(entity, list);
+    } catch {
+      list = stateChoices(app, entity);
+    }
+  }
+  const draft = app.condDraft;
+  if (draft && draft.entity === entity) app.condDraft = { ...draft, known: list };
+}
+
+/** Every chosen value: the chips and a typed "Other value". */
+function chosenStates(d: CondDraft): string[] {
+  const other = d.other?.trim();
+  return [...new Set([...d.states, ...(other ? [other] : [])])];
 }
 
 /** The item the draft describes, or null while it is incomplete. */
 export function draftItem(d: CondDraft): ConditionItem | null {
   switch (d.kind) {
     case "state": {
-      if (!d.entity || !d.state) return null;
-      const item: ConditionItem = { condition: "state", entity_id: d.entity, state: d.state };
+      const states = chosenStates(d);
+      if (!d.entity || !states.length) return null;
+      const item: ConditionItem = { condition: "state", entity_id: d.entity, state: states.length === 1 ? states[0] : states };
       if (d.forMinutes > 0) item.for = { minutes: d.forMinutes };
       return d.negate ? { condition: "not", conditions: [item] } : item;
     }
@@ -240,7 +285,7 @@ export function draftItem(d: CondDraft): ConditionItem | null {
     case "zone":
       return d.person && d.zone ? { condition: "zone", entity_id: d.person, zone: d.zone } : null;
     case "time":
-      return d.after && d.before ? { condition: "time", after: d.after, before: d.before } : null;
+      return d.after && d.before && d.after !== d.before ? { condition: "time", after: d.after, before: d.before } : null;
   }
 }
 
@@ -347,6 +392,12 @@ export function renderConditionForm(app: WakeupApp): TemplateResult {
   ];
   let body: TemplateResult;
   if (d.kind === "state") {
+    const offered = d.entity ? (d.known ?? stateChoices(app, d.entity)) : [];
+    const chips = [...new Set([...offered, ...d.states])];
+    const toggleState = (st: string): void =>
+      set(app, { states: d.states.includes(st) ? d.states.filter((x) => x !== st) : [...d.states, st] });
+    const stateObj = app.hass?.states?.[d.entity];
+    const numeric = !!stateObj && typeof stateObj.attributes.unit_of_measurement === "string" && !Number.isNaN(Number(stateObj.state));
     body = html`<span class="lbl">Entity</span>
       <wk-entity-picker
         label="Entity"
@@ -354,10 +405,15 @@ export function renderConditionForm(app: WakeupApp): TemplateResult {
         .filter=${null}
         .value=${d.entity}
         @picked=${(e: CustomEvent<{ value: string }>) => {
-          const choices = stateChoices(app, e.detail.value);
-          set(app, { entity: e.detail.value, state: choices.includes(d.state) ? d.state : (choices[0] ?? "on") });
+          const entity = e.detail.value;
+          set(app, { entity, states: [], other: null, known: known.get(entity) ?? null });
+          void loadConditionStates(app, entity);
         }}
       ></wk-entity-picker>
+      ${numeric
+        ? html`<div class="s">${entityName(app.hass, d.entity)} is a number:
+            <button class="lnk inl" @click=${() => set(app, { kind: "numeric" })}>compare it as a Number</button>.</div>`
+        : nothing}
       <span class="lbl">Is</span>
       ${segments(
         [
@@ -368,19 +424,32 @@ export function renderConditionForm(app: WakeupApp): TemplateResult {
         (v) => set(app, { negate: v === "not" }),
         "Is or is not",
       )}
-      <div class="chips" role="radiogroup" aria-label="State">
-        ${stateChoices(app, d.entity).map(
-          (st) =>
-            html`<button
-              class="rep ${d.state === st ? "on" : ""}"
-              role="radio"
-              aria-checked=${d.state === st ? "true" : "false"}
-              @click=${() => set(app, { state: st })}
-            >
-              ${st}
-            </button>`,
-        )}
-      </div>
+      ${d.entity
+        ? html`<div class="chips" role="group" aria-label="States">
+              ${chips.map((st) => {
+                const on = d.states.includes(st);
+                return html`<button class="rep ${on ? "on" : ""}" aria-pressed=${on ? "true" : "false"} data-state=${st} @click=${() => toggleState(st)}>
+                  ${stateLabel(app, d.entity, st)}
+                </button>`;
+              })}
+              <button
+                class="rep dash ${d.other !== null ? "on" : ""}"
+                aria-pressed=${d.other !== null ? "true" : "false"}
+                data-action="other-value"
+                @click=${() => set(app, { other: d.other === null ? "" : null })}
+              >
+                Other value
+              </button>
+            </div>
+            ${d.other !== null
+              ? html`<input class="in" aria-label="Other value" placeholder="The state as Home Assistant stores it" .value=${d.other}
+                  @input=${(e: Event) => set(app, { other: (e.target as HTMLInputElement).value })} />`
+              : nothing}
+            <div class="s">
+              ${d.known === null ? "Reading the entity's states… " : ""}States from the entity's own list and the last 10 days. Pick more than
+              one for "any of these".
+            </div>`
+        : html`<div class="s">Choose an entity: its states show here.</div>`}
       <span class="lbl">For at least</span>
       ${stepper(d.forMinutes, "For at least, minutes", 0, 240, 1, (v) => set(app, { forMinutes: v }), "min")}`;
   } else if (d.kind === "numeric") {
@@ -423,20 +492,13 @@ export function renderConditionForm(app: WakeupApp): TemplateResult {
       <div class="s">For example ${person ? possessive(person.name) : "the person's"} phone at Home: away means no ring.</div>`;
   } else {
     const crosses = d.before < d.after;
-    body = html`<div class="grid2">
-        <label class="f"
-          ><span class="lbl">From</span
-          ><input class="in num" type="time" .value=${d.after} @change=${(e: Event) => set(app, { after: (e.target as HTMLInputElement).value })}
-        /></label>
-        <label class="f"
-          ><span class="lbl">Until</span
-          ><input class="in num" type="time" .value=${d.before} @change=${(e: Event) => set(app, { before: (e.target as HTMLInputElement).value })}
-        /></label>
-      </div>
+    body = html`${timeRow("From", d.after, (v) => set(app, { after: v }))} ${timeRow("Until", d.before, (v) => set(app, { before: v }))}
       <div class="s">
-        ${crosses
-          ? `Crosses midnight: from ${d.after} in the evening until ${d.before} the next day.`
-          : `From ${d.after} until ${d.before} the same day.`}
+        ${d.after === d.before
+          ? "From and Until must differ."
+          : crosses
+            ? `Crosses midnight: from ${d.after} in the evening until ${d.before} the next day.`
+            : `From ${d.after} until ${d.before} the same day.`}
       </div>`;
   }
   return html`<div class="ebar sh">

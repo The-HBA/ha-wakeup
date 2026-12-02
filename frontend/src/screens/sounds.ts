@@ -310,26 +310,36 @@ function typedNames(app: WakeupApp, list: SoundsList): TemplateResult {
     </div>`;
 }
 
+/** The Sounds section under the ring devices (RULES.md 15; `?tab=sounds` scrolls here). */
 export function renderSounds(app: WakeupApp, _person: Person): TemplateResult {
   const list = app.sounds;
-  if (!list) return html`<div class="empty">Loading sounds…</div>`;
+  const head = html`<div id="wk-sounds">
+    ${section(
+      "Sounds",
+      html`<span class="links"
+        >${list?.media_ok ? html`<span class="lnk plain">${list.files.length} ${list.files.length === 1 ? "file" : "files"}</span>` : nothing}
+        <button
+          class="ib acc"
+          data-action="sounds-help"
+          aria-label="About sounds"
+          ?disabled=${!list}
+          @click=${() => (app.sheet = "sounds-help")}
+        >
+          ${icon("help")}
+        </button></span
+      >`,
+    )}
+  </div>`;
+  if (!list) return html`${head}<div class="card pad s">Loading sounds…</div>`;
   return html`
+    ${head}
     ${list.reason_text ? html`<div class="hint warnbox">${list.reason_text}</div>` : nothing}
     ${app.admin && list.media_ok && list.folder_id ? uploadArea(app, list) : nothing}
     ${list.media_ok
-      ? html`${section(
-            "In the Wake-up folder",
-            html`<span class="links"
-              ><span class="lnk plain">${list.files.length} ${list.files.length === 1 ? "sound" : "sounds"}</span>
-              <button class="ib acc" data-action="sounds-help" aria-label="About sounds" @click=${() => (app.sheet = "sounds-help")}>
-                ${icon("help")}
-              </button></span
-            >`,
-          )}
-          <div class="card">
-            ${list.files.map((f) => fileRow(app, list, f))}
-            ${list.files.length ? nothing : html`<div class="row s">No sounds in the folder yet.</div>`}
-          </div>`
+      ? html`<div class="card">
+          ${list.files.map((f) => fileRow(app, list, f))}
+          ${list.files.length ? nothing : html`<div class="row s">No sounds in the Wake-up folder yet.</div>`}
+        </div>`
       : nothing}
     ${typedNames(app, list)}
   `;

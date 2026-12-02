@@ -130,6 +130,9 @@ const FIXED = `
   --wk-fs-tab-tight: 12px;
   --wk-box-w: 96px;
   --wk-box-h: 84px;
+  /* The small number boxes of time windows (DESIGN.md v0.4 17): 28 px numbers. */
+  --wk-box-s-w: 56px;
+  --wk-box-s-h: 48px;
   --wk-pick-max-h: 264px;
   /* Bedside on a narrower screen (a panel beside the sidebar): columns and numbers shrink. */
   --wk-ring-btns-share: 38%;

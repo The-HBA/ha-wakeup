@@ -1,15 +1,16 @@
 /**
- * Triggers tab (per home; admins edit, others see) and the trigger sheet (DESIGN.md v0.3 3, 10).
- * A trigger is a time read from an entity, or "when something happens" (state or numeric_state).
+ * Triggers tab (DESIGN.md v0.4 4 to 6): the Places card, one section per place (the shown person's
+ * first) with "Not in <place> yet" hints, then "Every place"; the place sheet and the trigger sheet.
+ * Any user adds triggers and places; admins change and delete them (RULES.md 18, #54).
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { TrigDraft, WakeupApp } from "../app";
-import type { EventTriggerConfig, Person, TriggerConfig, TriggerView, WithoutId } from "../types";
+import type { EventTriggerConfig, Person, PlaceView, TriggerConfig, TriggerView, WithoutId } from "../types";
 import { entityName, type EntityFilter } from "../entity-picker";
-import { plural, whenText } from "../format";
+import { listWords, plural, whenText } from "../format";
 import { icon } from "../icons";
 import { section, segments, stepper } from "../ui";
-import { placeByName, placeName, triggerIcon, triggerReads, triggers } from "../words";
+import { placeName, triggerById, triggerIcon, triggerReads, triggers } from "../words";
 
 const PREVIEW_PAUSE_MS = 500;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^\d{2}:\d{2}(:\d{2})?$/;
@@ -36,48 +37,207 @@ function nextLine(app: WakeupApp, t: TriggerView): TemplateResult {
   return html`<span class="acc">${t.estimated ? "About " : ""}${whenText(t.next, app.now, app.zone)}</span> · ${used}`;
 }
 
-export function renderTriggers(app: WakeupApp, _person: Person): TemplateResult {
-  const list = triggers(app);
+function triggerRow(app: WakeupApp, t: TriggerView, placed: boolean): TemplateResult {
   const admin = app.admin;
+  const index = triggers(app).indexOf(t);
+  return html`<button class="row rowbtn trow" data-trigger=${t.config.id} ?disabled=${!admin} @click=${() => openTrigger(app, index)}>
+    <span class="dk">${icon(triggerIcon(t.config))}</span>
+    <span class="rl">
+      <span class="pn">${placed ? t.config.label : t.name}</span>
+      <span class="s">${triggerReads(app, t.config)}</span>
+      <span class="s2">${nextLine(app, t)}</span>
+    </span>
+    ${admin ? icon("chev") : nothing}
+  </button>`;
+}
+
+/** The alarms (of the people shown) held off in this place because it lacks `label`. */
+function heldBy(app: WakeupApp, place: PlaceView, label: string): { alarm: string; person: string }[] {
+  const key = label.trim().toLowerCase();
+  return app.people.flatMap((p) =>
+    p.place !== place.id
+      ? []
+      : p.alarms
+          .filter((a) => {
+            const when = a.config.when;
+            return !!a.held && when.kind === "trigger" && triggerById(app, when.trigger)?.config.label.trim().toLowerCase() === key;
+          })
+          .map((a) => ({ alarm: a.config.name || "Alarm", person: p.name })),
+  );
+}
+
+/** "Not in City B yet: Midnight" with "+ Add" (the label and kind filled in, DESIGN.md v0.4 4). */
+function missingRow(app: WakeupApp, place: PlaceView, label: string): TemplateResult {
+  const held = heldBy(app, place, label);
+  const people = [...new Set(held.map((h) => h.person))];
+  const line = held.length
+    ? `${listWords(held.map((h) => h.alarm))} ${held.length === 1 ? "is" : "are"} off while ${listWords(people)} ${people.length === 1 ? "is" : "are"} here.`
+    : `Alarms on ${label} are off while their person is here.`;
+  return html`<div class="row mrow" data-missing=${label}>
+    <span class="mi">${icon("info", "warn")}</span>
+    <span class="rl">
+      <span class="pn">Not in ${place.name} yet: ${label}</span>
+      <span class="s">${line}</span>
+    </span>
+    <button class="lnk" aria-label="Add ${label} in ${place.name}" @click=${() => openTrigger(app, null, { place: place.id, label })}>+ Add</button>
+  </div>`;
+}
+
+function placesCard(app: WakeupApp, person: Person, places: PlaceView[]): TemplateResult {
+  return html`${section("Places")}
+    <div class="card pad">
+      <div class="chips" role="list" aria-label="Places">
+        ${places.map((p) => {
+          const mine = p.id === person.place;
+          return html`<button role="listitem" class="rep ${mine ? "on" : ""}" data-place=${p.id} @click=${() => openPlace(app, p.id)}>
+            ${p.name} · ${p.triggers}${mine ? ` · ${person.name}` : ""}
+          </button>`;
+        })}
+        <button class="rep dash" data-action="add-place" @click=${() => openPlace(app, null)}>${icon("plus")} Add place</button>
+      </div>
+      <div class="s">
+        ${app.admin ? "Tap a place to rename it. " : ""}A person's place swaps each alarm to the trigger with the same name there.
+      </div>
+    </div>`;
+}
+
+export function renderTriggers(app: WakeupApp, person: Person): TemplateResult {
+  const list = triggers(app);
+  const places = app.snapshot?.hub.places ?? [];
+  const addIn = (place: string | null, label: string): TemplateResult =>
+    html`<button class="lnk" data-action="add-trigger" aria-label=${label} @click=${() => openTrigger(app, null, { place: place ?? "" })}>+ Add trigger</button>`;
+  if (!places.length) {
+    return html`
+      ${placesCard(app, person, places)}
+      ${section("Triggers", addIn(null, "Add trigger"))}
+      <div class="card">
+        ${list.map((t) => triggerRow(app, t, false))}
+        ${list.length
+          ? nothing
+          : html`<div class="row s">No triggers yet. A trigger is a time from an entity, such as a prayer time or sunrise, or something that happens.</div>`}
+      </div>
+      <div class="hint">Make a place for each city whose times differ; its triggers then follow each person's place.</div>
+    `;
+  }
+  // The shown person's place first, then the others, then the triggers without a place.
+  const ordered = [...places].sort((a, b) => Number(b.id === person.place) - Number(a.id === person.place));
+  const free = list.filter((t) => !t.config.place || !places.some((p) => p.id === t.config.place));
   return html`
-    ${section(
-      "Triggers for the home",
-      admin ? html`<button class="lnk" data-action="add-trigger" @click=${() => openTrigger(app, null)}>+ Add trigger</button>` : nothing,
-    )}
+    ${placesCard(app, person, places)}
+    ${ordered.map((p) => {
+      const here = list.filter((t) => t.config.place === p.id);
+      const who = p.people.length ? ` (${listWords(p.people)} ${p.people.length === 1 ? "is" : "are"} here)` : "";
+      return html`<section class="place" data-place-section=${p.id}>
+        ${section(`${p.name}${who}`, addIn(p.id, `Add trigger in ${p.name}`))}
+        <div class="card">
+          ${here.map((t) => triggerRow(app, t, true))} ${p.missing.map((label) => missingRow(app, p, label))}
+          ${here.length || p.missing.length ? nothing : html`<div class="row s">No triggers here yet.</div>`}
+        </div>
+      </section>`;
+    })}
+    ${section("Every place", addIn(null, "Add trigger for every place"))}
     <div class="card">
-      ${list.map(
-        (t, index) =>
-          html`<button class="row rowbtn trow" data-trigger=${t.config.id} ?disabled=${!admin} @click=${() => openTrigger(app, index)}>
-            <span class="dk">${icon(triggerIcon(t.config))}</span>
-            <span class="rl">
-              <span class="pn">${t.name}</span>
-              <span class="s">${triggerReads(app, t.config)}</span>
-              <span class="s2">${nextLine(app, t)}</span>
-            </span>
-            ${admin ? icon("chev") : nothing}
-          </button>`,
-      )}
-      ${list.length
-        ? nothing
-        : html`<div class="row s">No triggers yet. A trigger is a time from an entity, such as a prayer time or sunrise, or something that happens.</div>`}
+      ${free.map((t) => triggerRow(app, t, false))}
+      ${free.length ? nothing : html`<div class="row s">None. A trigger without a place, such as sunrise, is the same wherever a person is.</div>`}
     </div>
-    <div class="hint">
-      A trigger with a place follows each person's place: an alarm on "Fajr - City A" rings at City B's Fajr while that
-      person's place is City B.${admin ? "" : " An admin adds and changes triggers."}
-    </div>
+    ${app.admin ? nothing : html`<div class="hint">An admin changes and deletes triggers and places; anyone can add them.</div>`}
   `;
+}
+
+// ----- the place sheet (DESIGN.md v0.4 6) -----
+
+export function openPlace(app: WakeupApp, id: string | null): void {
+  const place = id ? app.snapshot?.hub.places.find((p) => p.id === id) : undefined;
+  app.placeDraft = { id: place?.id ?? null, name: place?.name ?? "" };
+  app.sheet = "place";
+}
+
+async function savePlace(app: WakeupApp, remove = false): Promise<void> {
+  const draft = app.placeDraft;
+  const places = app.snapshot?.hub.places ?? [];
+  if (!draft) return;
+  const name = draft.name.trim();
+  if (!remove && !name) {
+    app.toast("Give the place a name first");
+    return;
+  }
+  if (draft.id === null) {
+    if (await app.call("wakeup/places/add", { name })) {
+      app.closeSheet();
+      app.toast(`Added ${name}`);
+    }
+    return;
+  }
+  const old = places.find((p) => p.id === draft.id);
+  const list = remove
+    ? places.filter((p) => p.id !== draft.id).map((p) => ({ id: p.id, name: p.name }))
+    : places.map((p) => ({ id: p.id, name: p.id === draft.id ? name : p.name }));
+  if (await app.call("wakeup/places/set", { places: list })) {
+    app.closeSheet();
+    app.toast(remove ? `Deleted ${old?.name ?? "the place"}` : "Place saved");
+  }
+}
+
+export function renderPlaceForm(app: WakeupApp): TemplateResult {
+  const d = app.placeDraft;
+  if (!d) return html``;
+  const places = app.snapshot?.hub.places ?? [];
+  const place = d.id ? places.find((p) => p.id === d.id) : undefined;
+  const fresh = d.id === null;
+  const canEdit = fresh || app.admin;
+  const here = place ? triggers(app).filter((t) => t.config.place === place.id) : [];
+  const missing = place?.missing ?? [];
+  const others = places.filter(
+    (p) => p.id !== d.id && triggers(app).some((t) => t.config.place === p.id && missing.includes(t.config.label)),
+  );
+  return html`<div class="ebar sh">
+      <button class="lnk" @click=${() => app.closeSheet()}>${canEdit ? "Cancel" : "Close"}</button>
+      <h2>${fresh ? "Add place" : "Place"}</h2>
+      ${canEdit
+        ? html`<button class="lnk strong" data-action="save-place" @click=${() => void savePlace(app)}>${fresh ? "Add" : "Save"}</button>`
+        : html`<span></span>`}
+    </div>
+    <div class="form-sheet">
+      <label class="lbl" for="wk-pname">Name</label>
+      <input id="wk-pname" class="in" maxlength="40" placeholder="City A" .value=${d.name} ?disabled=${!canEdit}
+        @input=${(e: Event) => (app.placeDraft = { ...d, name: (e.target as HTMLInputElement).value })} />
+      ${fresh
+        ? html`<div class="s">Then add its triggers with the same names as in the other places, such as Fajr, so alarms find them.</div>`
+        : html`<span class="lbl">Triggers here</span>
+            <div class="pn plain">${here.length ? here.map((t) => t.config.label).join(" · ") : "None yet"}</div>
+            ${missing.length
+              ? html`<div class="s">
+                  Missing compared with ${others.length ? listWords(others.map((p) => p.name)) : "the other places"}:
+                  <b>${listWords(missing)}</b>. Alarms on a missing one are off while a person is here.
+                </div>`
+              : nothing}
+            <span class="lbl">People here</span>
+            <div class="pn plain">${place?.people.length ? listWords(place.people) : "Nobody"}</div>
+            ${app.admin
+              ? html`<button class="danger" data-action="delete-place" ?disabled=${here.length > 0} @click=${() => void savePlace(app, true)}>
+                    ${icon("trash")} Delete place
+                  </button>
+                  ${here.length ? html`<div class="hint c">Move or delete its ${plural(here.length, "trigger")} first.</div>` : nothing}`
+              : html`<div class="hint c">An admin renames and deletes places.</div>`}`}
+    </div>`;
 }
 
 // ----- the sheet -----
 
-export function openTrigger(app: WakeupApp, index: number | null): void {
-  if (!app.admin) return;
+/**
+ * Open the trigger sheet: a new trigger (index null; any user, `preset` fills the place and label,
+ * and the kind of that label elsewhere) or a change (admins).
+ */
+export function openTrigger(app: WakeupApp, index: number | null, preset: { place?: string; label?: string } = {}): void {
+  if (index !== null && !app.admin) return;
   const view = index === null ? undefined : triggers(app)[index];
+  const twin = preset.label ? triggers(app).find((t) => t.config.label === preset.label && t.config.place) : undefined;
   const draft: TrigDraft = {
     index,
-    label: "",
-    place: "",
-    kind: "entity_time",
+    label: preset.label ?? "",
+    place: preset.place ?? "",
+    newPlace: null,
+    kind: twin?.config.kind ?? "entity_time",
     entity: "",
     attribute: "",
     op: "to",
@@ -89,7 +249,7 @@ export function openTrigger(app: WakeupApp, index: number | null): void {
   if (c) {
     draft.id = c.id;
     draft.label = c.label;
-    draft.place = placeName(app, c.place) ?? "";
+    draft.place = c.place && placeName(app, c.place) ? c.place : "";
     draft.kind = c.kind;
     if (c.kind === "entity_time") {
       draft.entity = c.entity;
@@ -162,7 +322,7 @@ function refreshPreview(app: WakeupApp): void {
       });
       let text: string;
       if (!answer?.ok || !answer.next) text = `No time: ${answer?.error ?? "unknown"}`;
-      else text = `Reads ${whenText(answer.next, app.now, app.zone).replace(/^(Tonight|Today|Tomorrow)/, (m) => m.toLowerCase())}. Alarms add their own offset.`;
+      else text = `Reads ${whenText(answer.next, app.now, app.zone).replace(/^(Tonight|Today|Tomorrow)/, (m) => m.toLowerCase())}.`;
       if (app.trigDraft === draft) app.trigDraft = { ...draft, preview: text };
     } catch (err) {
       const text = err && typeof err === "object" && "message" in err ? String((err as { message: unknown }).message) : String(err);
@@ -180,38 +340,78 @@ function set(app: WakeupApp, changes: Partial<TrigDraft>): void {
 async function save(app: WakeupApp, remove = false): Promise<void> {
   const draft = app.trigDraft;
   if (!draft) return;
-  const all = triggers(app).map((t) => t.config as WithoutId<TriggerConfig>);
-  let trigger = remove ? null : draftTrigger(draft, null);
+  let trigger = remove ? null : draftTrigger(draft, draft.place || null);
   if (!remove && !trigger) {
     app.toast("Give it a name, an entity and a value first");
     return;
   }
-  if (trigger && draft.place.trim()) {
-    // Places are objects with ids: a new name is made first (`wakeup/places/add`).
-    const name = draft.place.trim();
-    let place = placeByName(app, name)?.id;
-    if (!place) {
-      const answer = await app.call("wakeup/places/add", { name });
-      if (!answer || typeof answer.place !== "string") return;
-      place = answer.place;
+  const fresh = draft.newPlace?.trim();
+  if (trigger && draft.newPlace !== null) {
+    if (!fresh) {
+      app.toast("Give the new place a name first");
+      return;
     }
-    trigger = { ...trigger, place };
+    // Places are objects with ids: a new one is made first (`wakeup/places/add`).
+    const answer = await app.call("wakeup/places/add", { name: fresh });
+    if (!answer || typeof answer.place !== "string") return;
+    trigger = { ...trigger, place: answer.place };
+    app.trigDraft = { ...draft, place: answer.place, newPlace: null };
   }
-  const list = [...all];
-  if (draft.index === null) {
-    if (trigger) list.push(trigger);
-  } else if (trigger) list[draft.index] = trigger;
-  else list.splice(draft.index, 1);
-  if (await app.call("wakeup/triggers/set", { triggers: list })) {
+  let ok: unknown;
+  if (draft.index === null && trigger) {
+    ok = await app.call("wakeup/triggers/add", { trigger });
+  } else {
+    const list = triggers(app).map((t) => t.config as WithoutId<TriggerConfig>);
+    if (trigger && draft.index !== null) list[draft.index] = trigger;
+    else if (draft.index !== null) list.splice(draft.index, 1);
+    ok = await app.call("wakeup/triggers/set", { triggers: list });
+  }
+  if (ok) {
     app.closeSheet();
     app.toast(remove ? `Deleted ${draft.label}` : draft.index === null ? `Added ${draft.label}` : "Trigger saved");
   }
 }
 
+/** Place chips: "No place", each place, "+ New place" (DESIGN.md v0.4 5). */
+function placeChips(app: WakeupApp, d: TrigDraft): TemplateResult {
+  const places = app.snapshot?.hub.places ?? [];
+  const pick = (place: string): void => set(app, { place, newPlace: null });
+  return html`<div class="chips" role="radiogroup" aria-label="Place">
+      ${[{ id: "", name: "No place" }, ...places].map((p) => {
+        const on = d.newPlace === null && d.place === p.id;
+        return html`<button class="rep ${on ? "on" : ""}" role="radio" aria-checked=${on ? "true" : "false"} @click=${() => pick(p.id)}>
+          ${p.name}
+        </button>`;
+      })}
+      <button
+        class="rep dash ${d.newPlace !== null ? "on" : ""}"
+        role="radio"
+        aria-checked=${d.newPlace !== null ? "true" : "false"}
+        data-action="new-place"
+        @click=${() => set(app, { newPlace: d.newPlace ?? "" })}
+      >
+        ${icon("plus")} New place
+      </button>
+    </div>
+    ${d.newPlace !== null
+      ? html`<input class="in" aria-label="New place name" maxlength="40" placeholder="City C" .value=${d.newPlace}
+          @input=${(e: Event) => set(app, { newPlace: (e.target as HTMLInputElement).value })} />`
+      : nothing}`;
+}
+
+/** "Alarms on Midnight use this one while their person is in City B." and who uses it now. */
+function placeLine(app: WakeupApp, d: TrigDraft): string {
+  const label = d.label.trim() || "this name";
+  const where = d.newPlace !== null ? d.newPlace.trim() || "the new place" : placeName(app, d.place);
+  const view = d.index === null ? undefined : triggers(app)[d.index];
+  const used = view?.used_by.length ? ` Chosen by ${listWords([...new Set(view.used_by.map((u) => u.name))])}.` : "";
+  if (!where) return `The same wherever a person is.${used}`;
+  return `Alarms on ${label} use this one while their person is in ${where}.${used}`;
+}
+
 export function renderTriggerForm(app: WakeupApp): TemplateResult {
   const d = app.trigDraft;
   if (!d) return html``;
-  const places = app.snapshot?.hub.places ?? [];
   const attrs = d.kind === "entity_time" && d.entity ? timeAttributes(app, d.entity) : [];
   const unit = app.hass?.states?.[d.entity]?.attributes.unit_of_measurement;
   const used = d.index === null ? 0 : (triggers(app)[d.index]?.used_by.length ?? 0);
@@ -276,11 +476,9 @@ export function renderTriggerForm(app: WakeupApp): TemplateResult {
             <span class="lbl">For at least</span>
             ${stepper(d.forMinutes, "For at least, minutes", 0, 240, 1, (v) => set(app, { forMinutes: v }), "min")}
             <div class="s">Its time is not known ahead: alarms on it ring after it happens, inside their own time window.</div>`}
-      <label class="lbl" for="wk-tplace">Place (optional)</label>
-      <input id="wk-tplace" class="in" list="wk-places" maxlength="40" placeholder="City A" .value=${d.place}
-        @input=${(e: Event) => set(app, { place: (e.target as HTMLInputElement).value })} />
-      <datalist id="wk-places">${places.map((p) => html`<option value=${p.name}></option>`)}</datalist>
-      ${d.preview ? html`<div class="s now">${d.preview}</div>` : nothing}
+      <span class="lbl">Place</span>
+      ${placeChips(app, d)}
+      <div class="s now">${d.preview ? `${d.preview} ` : ""}${placeLine(app, d)}</div>
       ${d.index !== null
         ? html`<button class="danger" ?disabled=${used > 0} @click=${() => void save(app, true)}>${icon("trash")} Delete trigger</button>
             ${used ? html`<div class="hint c">Used by ${plural(used, "alarm")}: change those alarms first.</div>` : nothing}`

@@ -36,8 +36,8 @@ import type {
   TriggerView,
   Weekday,
 } from "../src/types";
-import { openCondition, resolveConditions } from "../src/screens/conditions";
-import { openTrigger } from "../src/screens/triggers";
+import { loadConditionStates, openCondition, resolveConditions } from "../src/screens/conditions";
+import { openPlace, openTrigger } from "../src/screens/triggers";
 import { openAction } from "../src/screens/actions";
 
 const params = new URLSearchParams(window.location.search);
@@ -81,6 +81,7 @@ add("zone.work", "0", "Work");
 add("binary_sensor.bed_alex", "off", "Bed (Alex)", { device_class: "occupancy" }, "bedroom");
 add("binary_sensor.bed_sam", "off", "Bed (Sam)", { device_class: "occupancy" }, "bedroom");
 add("binary_sensor.alex_focus", "off", "Alex focus (sleep)");
+add("sensor.alex_sleep_stage", "light_sleep", "Sleep stage (Alex)", { device_class: "enum", options: ["awake", "light_sleep", "deep_sleep", "rem"] }, "bedroom");
 add("binary_sensor.bedroom_door", "off", "Bedroom door", { device_class: "door" }, "bedroom");
 add("climate.bedroom", "cool", "Bedroom AC", { hvac_modes: ["off", "cool", "heat", "fan_only", "auto"] }, "bedroom");
 add("climate.bathroom_heater", "off", "Bathroom heater", { hvac_modes: ["off", "heat"] });
@@ -148,6 +149,7 @@ const hubTriggers: TriggerView[] = params.get("notriggers")
       trig({ id: "t_dhuhra", label: "Dhuhr", place: "p_a", kind: "entity_time", entity: "sensor.city_a_dhuhr_prayer", attribute: null }, "2026-12-02T11:55:00+03:00"),
       trig({ id: "t_midna", label: "Midnight", place: "p_a", kind: "entity_time", entity: "sensor.city_a_midnight_prayer", attribute: null }, "2026-12-01T23:52:00+03:00"),
       trig({ id: "t_fajrb", label: "Fajr", place: "p_b", kind: "entity_time", entity: "sensor.city_b_fajr_prayer", attribute: null }, "2026-12-02T04:41:00+03:00"),
+      trig({ id: "t_dhuhrb", label: "Dhuhr", place: "p_b", kind: "entity_time", entity: "sensor.city_b_dhuhr_prayer", attribute: null }, "2026-12-02T12:03:00+03:00"),
       trig({ id: "t_sunrise", label: "Sunrise", place: null, kind: "entity_time", entity: "sun.sun", attribute: "next_rising" }, "2026-12-02T06:01:00+03:00"),
       trig(
         { id: "t_light", label: "Sunlight", place: null, kind: "event", trigger: { platform: "numeric_state", entity_id: "sensor.outdoor_lux", above: 2000 } },
@@ -197,7 +199,9 @@ function alarmConfig(c: Partial<AlarmConfig> & Pick<AlarmConfig, "id" | "name" |
   return { repeat: "every_day", days: [], window: null, conditions: null, devices: null, ring_minutes: null, snooze: null, actions: [], ...c };
 }
 
-const alexDefaults = { place: "p_a" as string | null, ring_duration: "30", snooze_on: true, snooze_minutes: 5, snooze_limit: 3, ring_when_unknown: true, alarms_on: true };
+// Alex is in City B (as in the v0.4 mockups): Night (Midnight) is held there; `whereis=p_a` moves Alex.
+const alexPlace = params.get("whereis") ?? "p_b";
+const alexDefaults = { place: alexPlace as string | null, ring_duration: "30", snooze_on: true, snooze_minutes: 5, snooze_limit: 3, ring_when_unknown: true, alarms_on: true };
 
 function devicesText(person: Person, config: AlarmConfig): string {
   const chosen = config.devices ? config.devices.map((d) => d.device) : person.devices.filter((d) => d.on).map((d) => d.id);
@@ -286,7 +290,7 @@ const alex: Person = {
   asleep_assumed: false,
   ring: null,
   next: null,
-  place: "p_a",
+  place: alexPlace,
   defaults: alexDefaults,
   condition_sets: setViews(
     [
@@ -715,6 +719,32 @@ function answer(msg: Message): unknown {
       hubTriggers.splice(0, hubTriggers.length, ...kept);
       return {};
     }
+    case "wakeup/triggers/add": {
+      const c = { ...(msg.trigger as TriggerConfig), id: newId() } as TriggerConfig;
+      if (c.place && !hubPlaces.some((p) => p.id === c.place)) throw { code: "invalid_format", message: `Unknown place ${c.place}` };
+      if (hubTriggers.some((t) => t.config.place === c.place && t.config.label.toLowerCase() === c.label.toLowerCase())) {
+        throw { code: "not_allowed", message: `${c.label} is already in that place` };
+      }
+      const value = c.kind === "entity_time" ? (c.attribute ? states[c.entity]?.attributes[c.attribute] : states[c.entity]?.state) : null;
+      hubTriggers.push(trig(c, typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value : null));
+      return { trigger: c.id };
+    }
+    case "wakeup/entity/states": {
+      const s = states[String(msg.entity_id)];
+      if (!s) throw { code: "not_found", message: "Entity not found" };
+      const domain = String(msg.entity_id).split(".")[0];
+      const lists: string[] = [s.state];
+      if (Array.isArray(s.attributes.options)) lists.push(...(s.attributes.options as string[]));
+      if (Array.isArray(s.attributes.hvac_modes)) lists.push(...(s.attributes.hvac_modes as string[]));
+      if (["binary_sensor", "switch", "light", "input_boolean", "script"].includes(domain)) lists.push("on", "off");
+      if (domain === "cover") lists.push("open", "opening", "closed", "closing");
+      if (domain === "person") lists.push("home", "not_home", "Work");
+      const bad = new Set(["unknown", "unavailable"]);
+      return { states: [...new Set(lists)].filter((x) => !bad.has(x)).slice(0, 50), recorded: true };
+    }
+    case "wakeup/setup/set":
+      snapshot.me.setup = (msg.state as "done" | "skipped" | null) ?? null;
+      return {};
     case "wakeup/places/add": {
       const name = String(msg.name).trim();
       if (!name || name.length > 40) throw { code: "invalid_format", message: "A place name has 1 to 40 characters" };
@@ -878,6 +908,12 @@ const hass = {
   entities,
   areas,
   devices: {},
+  /** As Home Assistant's frontend: a translated state; here the value in words ("light_sleep" -> "Light sleep"). */
+  formatEntityState(stateObj: State, state?: string): string {
+    const value = state ?? stateObj.state;
+    const words = value.replace(/_/g, " ");
+    return value === "rem" ? "REM" : words.charAt(0).toUpperCase() + words.slice(1);
+  },
   themes: { darkMode: params.get("theme") === "dark" },
   user: { id: "u1", name: "Alex", is_admin: admin },
 };
@@ -938,10 +974,19 @@ async function main(): Promise<void> {
     openCondition(el, where, index === null ? null : (set?.conditions[index] ?? null), index);
     const kind = params.get("condkind");
     if (kind && el.condDraft) el.condDraft = { ...el.condDraft, kind: kind as "state" };
+    const entity = params.get("condentity");
+    if (entity && el.condDraft) {
+      el.condDraft = { ...el.condDraft, entity, states: (params.get("condstates") ?? "").split(",").filter(Boolean), other: params.get("condother") };
+      await loadConditionStates(el, entity);
+    }
   }
+  const placeSheet = params.get("placesheet");
+  if (placeSheet) openPlace(el, placeSheet === "new" ? null : placeSheet);
   const trigger = params.get("trigger");
   if (trigger) {
-    openTrigger(el, trigger === "new" ? null : Number(trigger));
+    const preset = { place: params.get("trigplace") ?? undefined, label: params.get("triglabel") ?? undefined };
+    openTrigger(el, trigger === "new" ? null : Number(trigger), preset);
+    if (params.get("trignewplace") && el.trigDraft) el.trigDraft = { ...el.trigDraft, newPlace: params.get("trignewplace") };
     const kind = params.get("trigkind");
     if (kind && el.trigDraft) el.trigDraft = { ...el.trigDraft, kind: kind as "event", label: "Sunlight", entity: "sensor.outdoor_lux", op: "above", value: "2000", forMinutes: 2 };
   }

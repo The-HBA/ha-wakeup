@@ -6,6 +6,7 @@ import type { PickItem } from "../entity-picker";
 import { possessive, soundLabel } from "../format";
 import { icon, type IconName } from "../icons";
 import { section, segments, select, toggle } from "../ui";
+import { renderSounds } from "./sounds";
 
 const WAY_ICON: Record<Way, IconName> = {
   phone: "phone",
@@ -35,7 +36,7 @@ export function isAlexaSound(d: Device): boolean {
   return d.config.way === "alexa" && d.config.alexa_type === "sound";
 }
 
-function alexaLabel(id: string): string {
+export function alexaLabel(id: string): string {
   return ALEXA_SOUNDS.find((s) => s.id === id)?.label ?? id;
 }
 
@@ -243,27 +244,24 @@ function deviceRow(app: WakeupApp, person: Person, d: Device): TemplateResult {
 }
 
 export function renderDevices(app: WakeupApp, person: Person): TemplateResult {
+  const add = (): void => {
+    app.sheet = "add-device";
+    void app.loadTargets(true);
+  };
   return html`
-    ${section(`Ring devices for ${person.name}`)}
+    ${section(
+      `Ring devices for ${person.name}`,
+      app.admin ? html`<button class="lnk" data-action="add-device" @click=${add}>+ Add a device</button>` : nothing,
+    )}
     ${person.devices.length
       ? html`<div class="card">${person.devices.map((d) => deviceRow(app, person, d))}</div>`
       : html`<div class="card pad s">
           No ring device chosen: Wake-up rings ${possessive(person.name)} Companion phones.
+          ${app.admin ? html`<button class="lnk inl" @click=${add}>Add a phone, speaker, TTS, siren, Alexa or script.</button>` : nothing}
         </div>`}
-    ${app.admin
-      ? html`<button
-          class="addrow"
-          data-action="add-device"
-          @click=${() => {
-            app.sheet = "add-device";
-            void app.loadTargets(true);
-          }}
-        >
-          ${icon("plus")} Add a device <span class="s">phone, speaker, TTS, siren, Alexa, script</span>
-        </button>`
-      : nothing}
-    <div class="hint">These are the devices an alarm can ring. Each alarm picks which ones, and a sound for each.</div>
-    <div class="hint">If nothing can ring, Wake-up shows a notification in Home Assistant.</div>
+    <div class="hint">These are the devices an alarm can ring. Each alarm picks which ones, and a sound for each.
+      If nothing can ring, Wake-up shows a notification in Home Assistant.</div>
+    ${renderSounds(app, person)}
   `;
 }
 
@@ -336,7 +334,13 @@ export function renderAddDevice(app: WakeupApp): TemplateResult {
     words: o.config.entity ?? "",
   }));
   return html`
-    ${segments(KINDS, kind, (v) => app.setUi("addKind", v), "Kind of device")}
+    <div class="chips" role="radiogroup" aria-label="Kind of device">
+      ${KINDS.map(
+        (k) =>
+          html`<button class="rep ${k.value === kind ? "on" : ""}" role="radio" aria-checked=${k.value === kind ? "true" : "false"}
+            @click=${() => app.setUi("addKind", k.value)}>${k.label}</button>`,
+      )}
+    </div>
     ${kind === "tts" && !hubEngine && !targets.tts.length
       ? html`<div class="hint warnbox">Home Assistant has no text-to-speech engine yet.</div>`
       : nothing}

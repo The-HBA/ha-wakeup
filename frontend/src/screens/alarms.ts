@@ -5,7 +5,7 @@ import type { AlarmView, Person } from "../types";
 import { clock, repeatText, until } from "../format";
 import { icon } from "../icons";
 import { avatar, section, toggle } from "../ui";
-import { isEvent, ringsLine, triggerById, whenLine } from "../words";
+import { heldText, isEvent, ringsLine, triggerById, whenLine } from "../words";
 
 /** "Night · in 1 h 53 min · Echo Show". */
 function nextText(app: WakeupApp, person: Person): string {
@@ -25,9 +25,9 @@ function nextCard(app: WakeupApp, person: Person): TemplateResult {
   </div>`;
 }
 
-/** The time shown in a row: the clock time, the next ring of a trigger alarm, "On event", or "Held". */
+/** The time shown in a row: the clock time, the next ring of a trigger alarm, "On event", or "--:--" (held). */
 function rowTime(app: WakeupApp, alarm: AlarmView): string {
-  if (alarm.held) return "Held";
+  if (alarm.held) return "--:--";
   if (alarm.config.when.kind === "clock") return alarm.time;
   if (isEvent(app, alarm)) return "On event";
   if (alarm.next) return clock(alarm.next, app.zone);
@@ -49,11 +49,12 @@ export function alarmRow(app: WakeupApp, person: Person, alarm: AlarmView, compa
   const on = app.val(key, alarm.enabled);
   const name = alarm.config.name || "Alarm";
   const time = rowTime(app, alarm);
-  const event = time === "On event" || !!alarm.held;
+  const event = time === "On event";
   const when = alarm.config.when;
   const missing = when.kind === "trigger" && !triggerById(app, when.trigger);
-  const error = alarm.error ?? alarm.held ?? (missing ? "Its trigger was deleted: choose another one." : null);
-  return html`<div class="row al ${on ? "" : "off"}">
+  const error = alarm.error ?? heldText(app, person, alarm) ?? (missing ? "Its trigger was deleted: choose another one." : null);
+  // A held alarm shows the off colours, but its switch stays as the user left it (RULES.md 16).
+  return html`<div class="row al ${on && !alarm.held ? "" : "off"}">
     <button
       class="rl rowbtn"
       data-alarm=${alarm.config.id}

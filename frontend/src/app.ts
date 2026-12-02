@@ -33,8 +33,8 @@ import { renderAlarms, renderBedside } from "./screens/alarms";
 import { renderEditor, draftFor } from "./screens/editor";
 import { renderRinging } from "./screens/ringing";
 import { renderDevices, renderAddDevice } from "./screens/devices";
-import { renderSounds, renderSoundsHelp } from "./screens/sounds";
-import { renderTriggers, renderTriggerForm } from "./screens/triggers";
+import { renderSoundsHelp } from "./screens/sounds";
+import { renderTriggers, renderTriggerForm, renderPlaceForm } from "./screens/triggers";
 import { renderActions, renderActionForm, renderPickAction } from "./screens/actions";
 import { renderConditionForm } from "./screens/conditions";
 import { renderSettings, renderLook } from "./screens/settings";
@@ -59,17 +59,19 @@ export interface Hass extends HassStates {
   auth?: { data?: { access_token?: string } };
   fetchWithAuth?(path: string, init?: RequestInit): Promise<Response>;
   hassUrl?(path?: string): string;
+  /** Home Assistant's own words for a state ("Light sleep"); older frontends lack it. */
+  formatEntityState?(stateObj: unknown, state?: string): string;
 }
 
-export type Tab = "alarms" | "triggers" | "actions" | "devices" | "sounds" | "settings";
+export type Tab = "alarms" | "devices" | "triggers" | "actions" | "settings";
 export type Layout = "phone" | "wide" | "bedside";
 
+/** RULES.md 15: Sounds is a section of Devices (`?tab=sounds` opens Devices there). */
 export const TABS: { tab: Tab; label: string }[] = [
   { tab: "alarms", label: "Alarms" },
+  { tab: "devices", label: "Devices" },
   { tab: "triggers", label: "Triggers" },
   { tab: "actions", label: "Actions" },
-  { tab: "devices", label: "Devices" },
-  { tab: "sounds", label: "Sounds" },
   { tab: "settings", label: "Settings" },
 ];
 
@@ -104,7 +106,12 @@ export interface CondDraft {
   kind: "state" | "numeric" | "zone" | "time";
   entity: string;
   negate: boolean;
-  state: string;
+  /** The chosen states (several: "any of these"). */
+  states: string[];
+  /** "Other value" typed by hand; null while its field is closed. */
+  other: string | null;
+  /** The entity's real states from `wakeup/entity/states` (null while loading). */
+  known: string[] | null;
   forMinutes: number;
   above: string;
   below: string;
@@ -123,7 +130,10 @@ export interface TrigDraft {
   index: number | null;
   id?: string;
   label: string;
+  /** A place id, "" for no place. */
   place: string;
+  /** A new place's name while "+ New place" is open (null: closed). */
+  newPlace: string | null;
   kind: "entity_time" | "event";
   entity: string;
   attribute: string;
@@ -141,6 +151,12 @@ export interface ActDraft {
   config: WithoutId<ActionConfig>;
 }
 
+/** The place being renamed in the place sheet. */
+export interface PlaceDraft {
+  id: string | null;
+  name: string;
+}
+
 export interface Snack {
   text: string;
   action?: { label: string; run: () => void };
@@ -155,6 +171,7 @@ export type Sheet =
   | "action"
   | "pick-action"
   | "sounds-help"
+  | "place"
   | "look";
 
 const UNDO_MS = 8000;
@@ -195,6 +212,7 @@ export class WakeupApp extends LitElement {
     condDraft: { state: true },
     trigDraft: { state: true },
     actDraft: { state: true },
+    placeDraft: { state: true },
     config: { state: true },
   };
 
@@ -225,6 +243,7 @@ export class WakeupApp extends LitElement {
   condDraft: CondDraft | null = null;
   trigDraft: TrigDraft | null = null;
   actDraft: ActDraft | null = null;
+  placeDraft: PlaceDraft | null = null;
 
   private unsubscribe?: Promise<() => Promise<void>>;
   private connection?: HassConnection;
@@ -250,6 +269,12 @@ export class WakeupApp extends LitElement {
     document.addEventListener("visibilitychange", this.onVisibility);
     this.subscribe();
     this.schedule();
+  }
+
+  /** `?tab=` opens a tab; `?tab=sounds` opens Devices at its Sounds section (RULES.md 15). */
+  private tabFromUrl(): void {
+    const wanted = new URLSearchParams(window.location.search).get("tab");
+    if (wanted && (wanted === "sounds" || TABS.some((t) => t.tab === wanted))) this.openTab(wanted as Tab | "sounds");
   }
 
   override disconnectedCallback(): void {
@@ -279,7 +304,7 @@ export class WakeupApp extends LitElement {
     const layout: Layout = width < WIDE_MIN ? "phone" : height < BEDSIDE_MAX_HEIGHT ? "bedside" : "wide";
     if (layout !== this.layout) this.layout = layout;
     this.setAttribute("layout", layout);
-    // Six tabs share the width: under 380 px their labels step down to 12 px (DESIGN.md v0.3 1).
+    // Five tabs share the width: under 380 px their labels step down to 12 px (DESIGN.md v0.4 1).
     this.toggleAttribute("tight", width < TIGHT_WIDTH);
   }
 
@@ -326,8 +351,10 @@ export class WakeupApp extends LitElement {
     this.error = null;
     // While the entry reloads, keep the last full snapshot.
     if (!snapshot.loaded && this.snapshot) return;
+    const first = !this.snapshot;
     this.snapshot = snapshot;
     this.pending = {};
+    if (first) this.tabFromUrl();
   }
 
   // ----- commands -----
@@ -483,11 +510,15 @@ export class WakeupApp extends LitElement {
     this.ui = {};
   }
 
-  openTab(tab: Tab): void {
-    this.tab = tab;
+  openTab(tab: Tab | "sounds"): void {
+    const sounds = tab === "sounds";
+    this.tab = sounds ? "devices" : tab;
     this.ui = {};
-    if (tab === "sounds") void this.loadSounds();
-    if (tab === "devices" && this.admin) void this.loadTargets();
+    if (this.tab === "devices") {
+      void this.loadSounds();
+      if (this.admin) void this.loadTargets();
+    }
+    if (sounds) void this.updateComplete.then(() => this.renderRoot.querySelector("#wk-sounds")?.scrollIntoView({ block: "start" }));
   }
 
   openEditor(alarmId: string | null): void {
@@ -503,6 +534,7 @@ export class WakeupApp extends LitElement {
     this.condDraft = null;
     this.trigDraft = null;
     this.actDraft = null;
+    this.placeDraft = null;
     this.ui = { ...this.ui, addKind: null };
   }
 
@@ -565,8 +597,6 @@ export class WakeupApp extends LitElement {
         return renderActions(this, person);
       case "devices":
         return renderDevices(this, person);
-      case "sounds":
-        return renderSounds(this, person);
       case "settings":
         return renderSettings(this, person);
       default:
@@ -642,6 +672,7 @@ export class WakeupApp extends LitElement {
       action: () => ({ title: this.actDraft?.index === null ? "Add action" : "Change action", body: renderActionForm(this), form: true }),
       "pick-action": () => ({ title: "Add an action to this alarm", body: renderPickAction(this) }),
       "sounds-help": () => ({ title: "About sounds", body: renderSoundsHelp(this) }),
+      place: () => ({ title: "Place", body: renderPlaceForm(this), form: true }),
       look: () => ({ title: "Look of the view", body: renderLook(this) }),
     };
     const { title, body, form } = forms[sheet]();

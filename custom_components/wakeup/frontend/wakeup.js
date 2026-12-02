@@ -1,6 +1,6 @@
-var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,Ue=Symbol(),ht=new WeakMap,se=class{constructor(t,n,s){if(this._$cssResult$=!0,s!==Ue)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=t,this.t=n}get styleSheet(){let t=this.o,n=this.t;if(ye&&t===void 0){let s=n!==void 0&&n.length===1;s&&(t=ht.get(n)),t===void 0&&((this.o=t=new CSSStyleSheet).replaceSync(this.cssText),s&&ht.set(n,t))}return t}toString(){return this.cssText}},D=e=>new se(typeof e=="string"?e:e+"",void 0,Ue),H=(e,...t)=>{let n=e.length===1?e[0]:t.reduce((s,i,a)=>s+(o=>{if(o._$cssResult$===!0)return o.cssText;if(typeof o=="number")return o;throw Error("Value passed to 'css' function must be a 'css' function result: "+o+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(i)+e[a+1],e[0]);return new se(n,e,Ue)},ft=(e,t)=>{if(ye)e.adoptedStyleSheets=t.map(n=>n instanceof CSSStyleSheet?n:n.styleSheet);else for(let n of t){let s=document.createElement("style"),i=$e.litNonce;i!==void 0&&s.setAttribute("nonce",i),s.textContent=n.cssText,e.appendChild(s)}},He=ye?e=>e:e=>e instanceof CSSStyleSheet?(t=>{let n="";for(let s of t.cssRules)n+=s.cssText;return D(n)})(e):e;var{is:qn,defineProperty:Gn,getOwnPropertyDescriptor:Xn,getOwnPropertyNames:Yn,getOwnPropertySymbols:Zn,getPrototypeOf:Jn}=Object,xe=globalThis,mt=xe.trustedTypes,Qn=mt?mt.emptyScript:"",es=xe.reactiveElementPolyfillSupport,ie=(e,t)=>e,Oe={toAttribute(e,t){switch(t){case Boolean:e=e?Qn:null;break;case Object:case Array:e=e==null?e:JSON.stringify(e)}return e},fromAttribute(e,t){let n=e;switch(t){case Boolean:n=e!==null;break;case Number:n=e===null?null:Number(e);break;case Object:case Array:try{n=JSON.parse(e)}catch{n=null}}return n}},vt=(e,t)=>!qn(e,t),gt={attribute:!0,type:String,converter:Oe,reflect:!1,useDefault:!1,hasChanged:vt};Symbol.metadata??=Symbol("metadata"),xe.litPropertyMetadata??=new WeakMap;var M=class extends HTMLElement{static addInitializer(t){this._$Ei(),(this.l??=[]).push(t)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(t,n=gt){if(n.state&&(n.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(t)&&((n=Object.create(n)).wrapped=!0),this.elementProperties.set(t,n),!n.noAccessor){let s=Symbol(),i=this.getPropertyDescriptor(t,s,n);i!==void 0&&Gn(this.prototype,t,i)}}static getPropertyDescriptor(t,n,s){let{get:i,set:a}=Xn(this.prototype,t)??{get(){return this[n]},set(o){this[n]=o}};return{get:i,set(o){let l=i?.call(this);a?.call(this,o),this.requestUpdate(t,l,s)},configurable:!0,enumerable:!0}}static getPropertyOptions(t){return this.elementProperties.get(t)??gt}static _$Ei(){if(this.hasOwnProperty(ie("elementProperties")))return;let t=Jn(this);t.finalize(),t.l!==void 0&&(this.l=[...t.l]),this.elementProperties=new Map(t.elementProperties)}static finalize(){if(this.hasOwnProperty(ie("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(ie("properties"))){let n=this.properties,s=[...Yn(n),...Zn(n)];for(let i of s)this.createProperty(i,n[i])}let t=this[Symbol.metadata];if(t!==null){let n=litPropertyMetadata.get(t);if(n!==void 0)for(let[s,i]of n)this.elementProperties.set(s,i)}this._$Eh=new Map;for(let[n,s]of this.elementProperties){let i=this._$Eu(n,s);i!==void 0&&this._$Eh.set(i,n)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(t){let n=[];if(Array.isArray(t)){let s=new Set(t.flat(1/0).reverse());for(let i of s)n.unshift(He(i))}else t!==void 0&&n.push(He(t));return n}static _$Eu(t,n){let s=n.attribute;return s===!1?void 0:typeof s=="string"?s:typeof t=="string"?t.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(t=>this.enableUpdating=t),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(t=>t(this))}addController(t){(this._$EO??=new Set).add(t),this.renderRoot!==void 0&&this.isConnected&&t.hostConnected?.()}removeController(t){this._$EO?.delete(t)}_$E_(){let t=new Map,n=this.constructor.elementProperties;for(let s of n.keys())this.hasOwnProperty(s)&&(t.set(s,this[s]),delete this[s]);t.size>0&&(this._$Ep=t)}createRenderRoot(){let t=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return ft(t,this.constructor.elementStyles),t}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(t=>t.hostConnected?.())}enableUpdating(t){}disconnectedCallback(){this._$EO?.forEach(t=>t.hostDisconnected?.())}attributeChangedCallback(t,n,s){this._$AK(t,s)}_$ET(t,n){let s=this.constructor.elementProperties.get(t),i=this.constructor._$Eu(t,s);if(i!==void 0&&s.reflect===!0){let a=(s.converter?.toAttribute!==void 0?s.converter:Oe).toAttribute(n,s.type);this._$Em=t,a==null?this.removeAttribute(i):this.setAttribute(i,a),this._$Em=null}}_$AK(t,n){let s=this.constructor,i=s._$Eh.get(t);if(i!==void 0&&this._$Em!==i){let a=s.getPropertyOptions(i),o=typeof a.converter=="function"?{fromAttribute:a.converter}:a.converter?.fromAttribute!==void 0?a.converter:Oe;this._$Em=i;let l=o.fromAttribute(n,a.type);this[i]=l??this._$Ej?.get(i)??l,this._$Em=null}}requestUpdate(t,n,s,i=!1,a){if(t!==void 0){let o=this.constructor;if(i===!1&&(a=this[t]),s??=o.getPropertyOptions(t),!((s.hasChanged??vt)(a,n)||s.useDefault&&s.reflect&&a===this._$Ej?.get(t)&&!this.hasAttribute(o._$Eu(t,s))))return;this.C(t,n,s)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(t,n,{useDefault:s,reflect:i,wrapped:a},o){s&&!(this._$Ej??=new Map).has(t)&&(this._$Ej.set(t,o??n??this[t]),a!==!0||o!==void 0)||(this._$AL.has(t)||(this.hasUpdated||s||(n=void 0),this._$AL.set(t,n)),i===!0&&this._$Em!==t&&(this._$Eq??=new Set).add(t))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(n){Promise.reject(n)}let t=this.scheduleUpdate();return t!=null&&await t,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(let[i,a]of this._$Ep)this[i]=a;this._$Ep=void 0}let s=this.constructor.elementProperties;if(s.size>0)for(let[i,a]of s){let{wrapped:o}=a,l=this[i];o!==!0||this._$AL.has(i)||l===void 0||this.C(i,void 0,a,l)}}let t=!1,n=this._$AL;try{t=this.shouldUpdate(n),t?(this.willUpdate(n),this._$EO?.forEach(s=>s.hostUpdate?.()),this.update(n)):this._$EM()}catch(s){throw t=!1,this._$EM(),s}t&&this._$AE(n)}willUpdate(t){}_$AE(t){this._$EO?.forEach(n=>n.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(t)),this.updated(t)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(t){return!0}update(t){this._$Eq&&=this._$Eq.forEach(n=>this._$ET(n,this[n])),this._$EM()}updated(t){}firstUpdated(t){}};M.elementStyles=[],M.shadowRootOptions={mode:"open"},M[ie("elementProperties")]=new Map,M[ie("finalized")]=new Map,es?.({ReactiveElement:M}),(xe.reactiveElementVersions??=[]).push("2.1.2");var Ge=globalThis,wt=e=>e,Ae=Ge.trustedTypes,kt=Ae?Ae.createPolicy("lit-html",{createHTML:e=>e}):void 0,_t="$lit$",W=`lit$${Math.random().toFixed(9).slice(2)}$`,St="?"+W,ts=`<${St}>`,j=document,oe=()=>j.createComment(""),re=e=>e===null||typeof e!="object"&&typeof e!="function",Xe=Array.isArray,ns=e=>Xe(e)||typeof e?.[Symbol.iterator]=="function",Fe=`[ 	
-\f\r]`,ae=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,bt=/-->/g,$t=/>/g,O=RegExp(`>|${Fe}(?:([^\\s"'>=/]+)(${Fe}*=${Fe}*(?:[^ 	
-\f\r"'\`<>=]|("|')|))|$)`,"g"),yt=/'/g,xt=/"/g,Tt=/^(?:script|style|textarea|title)$/i,Ye=e=>(t,...n)=>({_$litType$:e,strings:t,values:n}),r=Ye(1),g=Ye(2),Ei=Ye(3),B=Symbol.for("lit-noChange"),d=Symbol.for("lit-nothing"),At=new WeakMap,F=j.createTreeWalker(j,129);function Et(e,t){if(!Xe(e)||!e.hasOwnProperty("raw"))throw Error("invalid template strings array");return kt!==void 0?kt.createHTML(t):t}var ss=(e,t)=>{let n=e.length-1,s=[],i,a=t===2?"<svg>":t===3?"<math>":"",o=ae;for(let l=0;l<n;l++){let c=e[l],p,h,u=-1,f=0;for(;f<c.length&&(o.lastIndex=f,h=o.exec(c),h!==null);)f=o.lastIndex,o===ae?h[1]==="!--"?o=bt:h[1]!==void 0?o=$t:h[2]!==void 0?(Tt.test(h[2])&&(i=RegExp("</"+h[2],"g")),o=O):h[3]!==void 0&&(o=O):o===O?h[0]===">"?(o=i??ae,u=-1):h[1]===void 0?u=-2:(u=o.lastIndex-h[2].length,p=h[1],o=h[3]===void 0?O:h[3]==='"'?xt:yt):o===xt||o===yt?o=O:o===bt||o===$t?o=ae:(o=O,i=void 0);let w=o===O&&e[l+1].startsWith("/>")?" ":"";a+=o===ae?c+ts:u>=0?(s.push(p),c.slice(0,u)+_t+c.slice(u)+W+w):c+W+(u===-2?l:w)}return[Et(e,a+(e[n]||"<?>")+(t===2?"</svg>":t===3?"</math>":"")),s]},le=class e{constructor({strings:t,_$litType$:n},s){let i;this.parts=[];let a=0,o=0,l=t.length-1,c=this.parts,[p,h]=ss(t,n);if(this.el=e.createElement(p,s),F.currentNode=this.el.content,n===2||n===3){let u=this.el.content.firstChild;u.replaceWith(...u.childNodes)}for(;(i=F.nextNode())!==null&&c.length<l;){if(i.nodeType===1){if(i.hasAttributes())for(let u of i.getAttributeNames())if(u.endsWith(_t)){let f=h[o++],w=i.getAttribute(u).split(W),X=/([.?@])?(.*)/.exec(f);c.push({type:1,index:a,name:X[2],strings:w,ctor:X[1]==="."?Be:X[1]==="?"?Ke:X[1]==="@"?Ve:Z}),i.removeAttribute(u)}else u.startsWith(W)&&(c.push({type:6,index:a}),i.removeAttribute(u));if(Tt.test(i.tagName)){let u=i.textContent.split(W),f=u.length-1;if(f>0){i.textContent=Ae?Ae.emptyScript:"";for(let w=0;w<f;w++)i.append(u[w],oe()),F.nextNode(),c.push({type:2,index:++a});i.append(u[f],oe())}}}else if(i.nodeType===8)if(i.data===St)c.push({type:2,index:a});else{let u=-1;for(;(u=i.data.indexOf(W,u+1))!==-1;)c.push({type:7,index:a}),u+=W.length-1}a++}}static createElement(t,n){let s=j.createElement("template");return s.innerHTML=t,s}};function Y(e,t,n=e,s){if(t===B)return t;let i=s!==void 0?n._$Co?.[s]:n._$Cl,a=re(t)?void 0:t._$litDirective$;return i?.constructor!==a&&(i?._$AO?.(!1),a===void 0?i=void 0:(i=new a(e),i._$AT(e,n,s)),s!==void 0?(n._$Co??=[])[s]=i:n._$Cl=i),i!==void 0&&(t=Y(e,i._$AS(e,t.values),i,s)),t}var je=class{constructor(t,n){this._$AV=[],this._$AN=void 0,this._$AD=t,this._$AM=n}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(t){let{el:{content:n},parts:s}=this._$AD,i=(t?.creationScope??j).importNode(n,!0);F.currentNode=i;let a=F.nextNode(),o=0,l=0,c=s[0];for(;c!==void 0;){if(o===c.index){let p;c.type===2?p=new ce(a,a.nextSibling,this,t):c.type===1?p=new c.ctor(a,c.name,c.strings,this,t):c.type===6&&(p=new qe(a,this,t)),this._$AV.push(p),c=s[++l]}o!==c?.index&&(a=F.nextNode(),o++)}return F.currentNode=j,i}p(t){let n=0;for(let s of this._$AV)s!==void 0&&(s.strings!==void 0?(s._$AI(t,s,n),n+=s.strings.length-2):s._$AI(t[n])),n++}},ce=class e{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(t,n,s,i){this.type=2,this._$AH=d,this._$AN=void 0,this._$AA=t,this._$AB=n,this._$AM=s,this.options=i,this._$Cv=i?.isConnected??!0}get parentNode(){let t=this._$AA.parentNode,n=this._$AM;return n!==void 0&&t?.nodeType===11&&(t=n.parentNode),t}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(t,n=this){t=Y(this,t,n),re(t)?t===d||t==null||t===""?(this._$AH!==d&&this._$AR(),this._$AH=d):t!==this._$AH&&t!==B&&this._(t):t._$litType$!==void 0?this.$(t):t.nodeType!==void 0?this.T(t):ns(t)?this.k(t):this._(t)}O(t){return this._$AA.parentNode.insertBefore(t,this._$AB)}T(t){this._$AH!==t&&(this._$AR(),this._$AH=this.O(t))}_(t){this._$AH!==d&&re(this._$AH)?this._$AA.nextSibling.data=t:this.T(j.createTextNode(t)),this._$AH=t}$(t){let{values:n,_$litType$:s}=t,i=typeof s=="number"?this._$AC(t):(s.el===void 0&&(s.el=le.createElement(Et(s.h,s.h[0]),this.options)),s);if(this._$AH?._$AD===i)this._$AH.p(n);else{let a=new je(i,this),o=a.u(this.options);a.p(n),this.T(o),this._$AH=a}}_$AC(t){let n=At.get(t.strings);return n===void 0&&At.set(t.strings,n=new le(t)),n}k(t){Xe(this._$AH)||(this._$AH=[],this._$AR());let n=this._$AH,s,i=0;for(let a of t)i===n.length?n.push(s=new e(this.O(oe()),this.O(oe()),this,this.options)):s=n[i],s._$AI(a),i++;i<n.length&&(this._$AR(s&&s._$AB.nextSibling,i),n.length=i)}_$AR(t=this._$AA.nextSibling,n){for(this._$AP?.(!1,!0,n);t!==this._$AB;){let s=wt(t).nextSibling;wt(t).remove(),t=s}}setConnected(t){this._$AM===void 0&&(this._$Cv=t,this._$AP?.(t))}},Z=class{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(t,n,s,i,a){this.type=1,this._$AH=d,this._$AN=void 0,this.element=t,this.name=n,this._$AM=i,this.options=a,s.length>2||s[0]!==""||s[1]!==""?(this._$AH=Array(s.length-1).fill(new String),this.strings=s):this._$AH=d}_$AI(t,n=this,s,i){let a=this.strings,o=!1;if(a===void 0)t=Y(this,t,n,0),o=!re(t)||t!==this._$AH&&t!==B,o&&(this._$AH=t);else{let l=t,c,p;for(t=a[0],c=0;c<a.length-1;c++)p=Y(this,l[s+c],n,c),p===B&&(p=this._$AH[c]),o||=!re(p)||p!==this._$AH[c],p===d?t=d:t!==d&&(t+=(p??"")+a[c+1]),this._$AH[c]=p}o&&!i&&this.j(t)}j(t){t===d?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,t??"")}},Be=class extends Z{constructor(){super(...arguments),this.type=3}j(t){this.element[this.name]=t===d?void 0:t}},Ke=class extends Z{constructor(){super(...arguments),this.type=4}j(t){this.element.toggleAttribute(this.name,!!t&&t!==d)}},Ve=class extends Z{constructor(t,n,s,i,a){super(t,n,s,i,a),this.type=5}_$AI(t,n=this){if((t=Y(this,t,n,0)??d)===B)return;let s=this._$AH,i=t===d&&s!==d||t.capture!==s.capture||t.once!==s.once||t.passive!==s.passive,a=t!==d&&(s===d||i);i&&this.element.removeEventListener(this.name,this,s),a&&this.element.addEventListener(this.name,this,t),this._$AH=t}handleEvent(t){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,t):this._$AH.handleEvent(t)}},qe=class{constructor(t,n,s){this.element=t,this.type=6,this._$AN=void 0,this._$AM=n,this.options=s}get _$AU(){return this._$AM._$AU}_$AI(t){Y(this,t)}};var is=Ge.litHtmlPolyfillSupport;is?.(le,ce),(Ge.litHtmlVersions??=[]).push("3.3.3");var Ct=(e,t,n)=>{let s=n?.renderBefore??t,i=s._$litPart$;if(i===void 0){let a=n?.renderBefore??null;s._$litPart$=i=new ce(t.insertBefore(oe(),a),a,void 0,n??{})}return i._$AI(e),i};var Ze=globalThis,R=class extends M{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){let t=super.createRenderRoot();return this.renderOptions.renderBefore??=t.firstChild,t}update(t){let n=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(t),this._$Do=Ct(n,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return B}};R._$litElement$=!0,R.finalized=!0,Ze.litElementHydrateSupport?.({LitElement:R});var as=Ze.litElementPolyfillSupport;as?.({LitElement:R});(Ze.litElementVersions??=[]).push("4.2.2");var Pt=H`
+var Te=globalThis,Ee=Te.ShadowRoot&&(Te.ShadyCSS===void 0||Te.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,Ve=Symbol(),At=new WeakMap,de=class{constructor(t,n,s){if(this._$cssResult$=!0,s!==Ve)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=t,this.t=n}get styleSheet(){let t=this.o,n=this.t;if(Ee&&t===void 0){let s=n!==void 0&&n.length===1;s&&(t=At.get(n)),t===void 0&&((this.o=t=new CSSStyleSheet).replaceSync(this.cssText),s&&At.set(n,t))}return t}toString(){return this.cssText}},L=e=>new de(typeof e=="string"?e:e+"",void 0,Ve),F=(e,...t)=>{let n=e.length===1?e[0]:t.reduce((s,i,a)=>s+(r=>{if(r._$cssResult$===!0)return r.cssText;if(typeof r=="number")return r;throw Error("Value passed to 'css' function must be a 'css' function result: "+r+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(i)+e[a+1],e[0]);return new de(n,e,Ve)},_t=(e,t)=>{if(Ee)e.adoptedStyleSheets=t.map(n=>n instanceof CSSStyleSheet?n:n.styleSheet);else for(let n of t){let s=document.createElement("style"),i=Te.litNonce;i!==void 0&&s.setAttribute("nonce",i),s.textContent=n.cssText,e.appendChild(s)}},Ke=Ee?e=>e:e=>e instanceof CSSStyleSheet?(t=>{let n="";for(let s of t.cssRules)n+=s.cssText;return L(n)})(e):e;var{is:rs,defineProperty:os,getOwnPropertyDescriptor:ls,getOwnPropertyNames:cs,getOwnPropertySymbols:ds,getPrototypeOf:us}=Object,Pe=globalThis,St=Pe.trustedTypes,hs=St?St.emptyScript:"",ps=Pe.reactiveElementPolyfillSupport,ue=(e,t)=>e,qe={toAttribute(e,t){switch(t){case Boolean:e=e?hs:null;break;case Object:case Array:e=e==null?e:JSON.stringify(e)}return e},fromAttribute(e,t){let n=e;switch(t){case Boolean:n=e!==null;break;case Number:n=e===null?null:Number(e);break;case Object:case Array:try{n=JSON.parse(e)}catch{n=null}}return n}},Et=(e,t)=>!rs(e,t),Tt={attribute:!0,type:String,converter:qe,reflect:!1,useDefault:!1,hasChanged:Et};Symbol.metadata??=Symbol("metadata"),Pe.litPropertyMetadata??=new WeakMap;var W=class extends HTMLElement{static addInitializer(t){this._$Ei(),(this.l??=[]).push(t)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(t,n=Tt){if(n.state&&(n.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(t)&&((n=Object.create(n)).wrapped=!0),this.elementProperties.set(t,n),!n.noAccessor){let s=Symbol(),i=this.getPropertyDescriptor(t,s,n);i!==void 0&&os(this.prototype,t,i)}}static getPropertyDescriptor(t,n,s){let{get:i,set:a}=ls(this.prototype,t)??{get(){return this[n]},set(r){this[n]=r}};return{get:i,set(r){let l=i?.call(this);a?.call(this,r),this.requestUpdate(t,l,s)},configurable:!0,enumerable:!0}}static getPropertyOptions(t){return this.elementProperties.get(t)??Tt}static _$Ei(){if(this.hasOwnProperty(ue("elementProperties")))return;let t=us(this);t.finalize(),t.l!==void 0&&(this.l=[...t.l]),this.elementProperties=new Map(t.elementProperties)}static finalize(){if(this.hasOwnProperty(ue("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(ue("properties"))){let n=this.properties,s=[...cs(n),...ds(n)];for(let i of s)this.createProperty(i,n[i])}let t=this[Symbol.metadata];if(t!==null){let n=litPropertyMetadata.get(t);if(n!==void 0)for(let[s,i]of n)this.elementProperties.set(s,i)}this._$Eh=new Map;for(let[n,s]of this.elementProperties){let i=this._$Eu(n,s);i!==void 0&&this._$Eh.set(i,n)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(t){let n=[];if(Array.isArray(t)){let s=new Set(t.flat(1/0).reverse());for(let i of s)n.unshift(Ke(i))}else t!==void 0&&n.push(Ke(t));return n}static _$Eu(t,n){let s=n.attribute;return s===!1?void 0:typeof s=="string"?s:typeof t=="string"?t.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(t=>this.enableUpdating=t),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(t=>t(this))}addController(t){(this._$EO??=new Set).add(t),this.renderRoot!==void 0&&this.isConnected&&t.hostConnected?.()}removeController(t){this._$EO?.delete(t)}_$E_(){let t=new Map,n=this.constructor.elementProperties;for(let s of n.keys())this.hasOwnProperty(s)&&(t.set(s,this[s]),delete this[s]);t.size>0&&(this._$Ep=t)}createRenderRoot(){let t=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return _t(t,this.constructor.elementStyles),t}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(t=>t.hostConnected?.())}enableUpdating(t){}disconnectedCallback(){this._$EO?.forEach(t=>t.hostDisconnected?.())}attributeChangedCallback(t,n,s){this._$AK(t,s)}_$ET(t,n){let s=this.constructor.elementProperties.get(t),i=this.constructor._$Eu(t,s);if(i!==void 0&&s.reflect===!0){let a=(s.converter?.toAttribute!==void 0?s.converter:qe).toAttribute(n,s.type);this._$Em=t,a==null?this.removeAttribute(i):this.setAttribute(i,a),this._$Em=null}}_$AK(t,n){let s=this.constructor,i=s._$Eh.get(t);if(i!==void 0&&this._$Em!==i){let a=s.getPropertyOptions(i),r=typeof a.converter=="function"?{fromAttribute:a.converter}:a.converter?.fromAttribute!==void 0?a.converter:qe;this._$Em=i;let l=r.fromAttribute(n,a.type);this[i]=l??this._$Ej?.get(i)??l,this._$Em=null}}requestUpdate(t,n,s,i=!1,a){if(t!==void 0){let r=this.constructor;if(i===!1&&(a=this[t]),s??=r.getPropertyOptions(t),!((s.hasChanged??Et)(a,n)||s.useDefault&&s.reflect&&a===this._$Ej?.get(t)&&!this.hasAttribute(r._$Eu(t,s))))return;this.C(t,n,s)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(t,n,{useDefault:s,reflect:i,wrapped:a},r){s&&!(this._$Ej??=new Map).has(t)&&(this._$Ej.set(t,r??n??this[t]),a!==!0||r!==void 0)||(this._$AL.has(t)||(this.hasUpdated||s||(n=void 0),this._$AL.set(t,n)),i===!0&&this._$Em!==t&&(this._$Eq??=new Set).add(t))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(n){Promise.reject(n)}let t=this.scheduleUpdate();return t!=null&&await t,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(let[i,a]of this._$Ep)this[i]=a;this._$Ep=void 0}let s=this.constructor.elementProperties;if(s.size>0)for(let[i,a]of s){let{wrapped:r}=a,l=this[i];r!==!0||this._$AL.has(i)||l===void 0||this.C(i,void 0,a,l)}}let t=!1,n=this._$AL;try{t=this.shouldUpdate(n),t?(this.willUpdate(n),this._$EO?.forEach(s=>s.hostUpdate?.()),this.update(n)):this._$EM()}catch(s){throw t=!1,this._$EM(),s}t&&this._$AE(n)}willUpdate(t){}_$AE(t){this._$EO?.forEach(n=>n.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(t)),this.updated(t)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(t){return!0}update(t){this._$Eq&&=this._$Eq.forEach(n=>this._$ET(n,this[n])),this._$EM()}updated(t){}firstUpdated(t){}};W.elementStyles=[],W.shadowRootOptions={mode:"open"},W[ue("elementProperties")]=new Map,W[ue("finalized")]=new Map,ps?.({ReactiveElement:W}),(Pe.reactiveElementVersions??=[]).push("2.1.2");var et=globalThis,Pt=e=>e,Ce=et.trustedTypes,Ct=Ce?Ce.createPolicy("lit-html",{createHTML:e=>e}):void 0,Nt="$lit$",U=`lit$${Math.random().toFixed(9).slice(2)}$`,It="?"+U,fs=`<${It}>`,V=document,pe=()=>V.createComment(""),fe=e=>e===null||typeof e!="object"&&typeof e!="function",tt=Array.isArray,gs=e=>tt(e)||typeof e?.[Symbol.iterator]=="function",Ge=`[ 	
+\f\r]`,he=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,Rt=/-->/g,Mt=/>/g,j=RegExp(`>|${Ge}(?:([^\\s"'>=/]+)(${Ge}*=${Ge}*(?:[^ 	
+\f\r"'\`<>=]|("|')|))|$)`,"g"),zt=/'/g,Dt=/"/g,Lt=/^(?:script|style|textarea|title)$/i,nt=e=>(t,...n)=>({_$litType$:e,strings:t,values:n}),o=nt(1),m=nt(2),Yi=nt(3),K=Symbol.for("lit-noChange"),d=Symbol.for("lit-nothing"),Wt=new WeakMap,B=V.createTreeWalker(V,129);function Ut(e,t){if(!tt(e)||!e.hasOwnProperty("raw"))throw Error("invalid template strings array");return Ct!==void 0?Ct.createHTML(t):t}var ms=(e,t)=>{let n=e.length-1,s=[],i,a=t===2?"<svg>":t===3?"<math>":"",r=he;for(let l=0;l<n;l++){let c=e[l],u,p,h=-1,f=0;for(;f<c.length&&(r.lastIndex=f,p=r.exec(c),p!==null);)f=r.lastIndex,r===he?p[1]==="!--"?r=Rt:p[1]!==void 0?r=Mt:p[2]!==void 0?(Lt.test(p[2])&&(i=RegExp("</"+p[2],"g")),r=j):p[3]!==void 0&&(r=j):r===j?p[0]===">"?(r=i??he,h=-1):p[1]===void 0?h=-2:(h=r.lastIndex-p[2].length,u=p[1],r=p[3]===void 0?j:p[3]==='"'?Dt:zt):r===Dt||r===zt?r=j:r===Rt||r===Mt?r=he:(r=j,i=void 0);let k=r===j&&e[l+1].startsWith("/>")?" ":"";a+=r===he?c+fs:h>=0?(s.push(u),c.slice(0,h)+Nt+c.slice(h)+U+k):c+U+(h===-2?l:k)}return[Ut(e,a+(e[n]||"<?>")+(t===2?"</svg>":t===3?"</math>":"")),s]},ge=class e{constructor({strings:t,_$litType$:n},s){let i;this.parts=[];let a=0,r=0,l=t.length-1,c=this.parts,[u,p]=ms(t,n);if(this.el=e.createElement(u,s),B.currentNode=this.el.content,n===2||n===3){let h=this.el.content.firstChild;h.replaceWith(...h.childNodes)}for(;(i=B.nextNode())!==null&&c.length<l;){if(i.nodeType===1){if(i.hasAttributes())for(let h of i.getAttributeNames())if(h.endsWith(Nt)){let f=p[r++],k=i.getAttribute(h).split(U),J=/([.?@])?(.*)/.exec(f);c.push({type:1,index:a,name:J[2],strings:k,ctor:J[1]==="."?Ye:J[1]==="?"?Ze:J[1]==="@"?Je:ee}),i.removeAttribute(h)}else h.startsWith(U)&&(c.push({type:6,index:a}),i.removeAttribute(h));if(Lt.test(i.tagName)){let h=i.textContent.split(U),f=h.length-1;if(f>0){i.textContent=Ce?Ce.emptyScript:"";for(let k=0;k<f;k++)i.append(h[k],pe()),B.nextNode(),c.push({type:2,index:++a});i.append(h[f],pe())}}}else if(i.nodeType===8)if(i.data===It)c.push({type:2,index:a});else{let h=-1;for(;(h=i.data.indexOf(U,h+1))!==-1;)c.push({type:7,index:a}),h+=U.length-1}a++}}static createElement(t,n){let s=V.createElement("template");return s.innerHTML=t,s}};function Q(e,t,n=e,s){if(t===K)return t;let i=s!==void 0?n._$Co?.[s]:n._$Cl,a=fe(t)?void 0:t._$litDirective$;return i?.constructor!==a&&(i?._$AO?.(!1),a===void 0?i=void 0:(i=new a(e),i._$AT(e,n,s)),s!==void 0?(n._$Co??=[])[s]=i:n._$Cl=i),i!==void 0&&(t=Q(e,i._$AS(e,t.values),i,s)),t}var Xe=class{constructor(t,n){this._$AV=[],this._$AN=void 0,this._$AD=t,this._$AM=n}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(t){let{el:{content:n},parts:s}=this._$AD,i=(t?.creationScope??V).importNode(n,!0);B.currentNode=i;let a=B.nextNode(),r=0,l=0,c=s[0];for(;c!==void 0;){if(r===c.index){let u;c.type===2?u=new me(a,a.nextSibling,this,t):c.type===1?u=new c.ctor(a,c.name,c.strings,this,t):c.type===6&&(u=new Qe(a,this,t)),this._$AV.push(u),c=s[++l]}r!==c?.index&&(a=B.nextNode(),r++)}return B.currentNode=V,i}p(t){let n=0;for(let s of this._$AV)s!==void 0&&(s.strings!==void 0?(s._$AI(t,s,n),n+=s.strings.length-2):s._$AI(t[n])),n++}},me=class e{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(t,n,s,i){this.type=2,this._$AH=d,this._$AN=void 0,this._$AA=t,this._$AB=n,this._$AM=s,this.options=i,this._$Cv=i?.isConnected??!0}get parentNode(){let t=this._$AA.parentNode,n=this._$AM;return n!==void 0&&t?.nodeType===11&&(t=n.parentNode),t}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(t,n=this){t=Q(this,t,n),fe(t)?t===d||t==null||t===""?(this._$AH!==d&&this._$AR(),this._$AH=d):t!==this._$AH&&t!==K&&this._(t):t._$litType$!==void 0?this.$(t):t.nodeType!==void 0?this.T(t):gs(t)?this.k(t):this._(t)}O(t){return this._$AA.parentNode.insertBefore(t,this._$AB)}T(t){this._$AH!==t&&(this._$AR(),this._$AH=this.O(t))}_(t){this._$AH!==d&&fe(this._$AH)?this._$AA.nextSibling.data=t:this.T(V.createTextNode(t)),this._$AH=t}$(t){let{values:n,_$litType$:s}=t,i=typeof s=="number"?this._$AC(t):(s.el===void 0&&(s.el=ge.createElement(Ut(s.h,s.h[0]),this.options)),s);if(this._$AH?._$AD===i)this._$AH.p(n);else{let a=new Xe(i,this),r=a.u(this.options);a.p(n),this.T(r),this._$AH=a}}_$AC(t){let n=Wt.get(t.strings);return n===void 0&&Wt.set(t.strings,n=new ge(t)),n}k(t){tt(this._$AH)||(this._$AH=[],this._$AR());let n=this._$AH,s,i=0;for(let a of t)i===n.length?n.push(s=new e(this.O(pe()),this.O(pe()),this,this.options)):s=n[i],s._$AI(a),i++;i<n.length&&(this._$AR(s&&s._$AB.nextSibling,i),n.length=i)}_$AR(t=this._$AA.nextSibling,n){for(this._$AP?.(!1,!0,n);t!==this._$AB;){let s=Pt(t).nextSibling;Pt(t).remove(),t=s}}setConnected(t){this._$AM===void 0&&(this._$Cv=t,this._$AP?.(t))}},ee=class{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(t,n,s,i,a){this.type=1,this._$AH=d,this._$AN=void 0,this.element=t,this.name=n,this._$AM=i,this.options=a,s.length>2||s[0]!==""||s[1]!==""?(this._$AH=Array(s.length-1).fill(new String),this.strings=s):this._$AH=d}_$AI(t,n=this,s,i){let a=this.strings,r=!1;if(a===void 0)t=Q(this,t,n,0),r=!fe(t)||t!==this._$AH&&t!==K,r&&(this._$AH=t);else{let l=t,c,u;for(t=a[0],c=0;c<a.length-1;c++)u=Q(this,l[s+c],n,c),u===K&&(u=this._$AH[c]),r||=!fe(u)||u!==this._$AH[c],u===d?t=d:t!==d&&(t+=(u??"")+a[c+1]),this._$AH[c]=u}r&&!i&&this.j(t)}j(t){t===d?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,t??"")}},Ye=class extends ee{constructor(){super(...arguments),this.type=3}j(t){this.element[this.name]=t===d?void 0:t}},Ze=class extends ee{constructor(){super(...arguments),this.type=4}j(t){this.element.toggleAttribute(this.name,!!t&&t!==d)}},Je=class extends ee{constructor(t,n,s,i,a){super(t,n,s,i,a),this.type=5}_$AI(t,n=this){if((t=Q(this,t,n,0)??d)===K)return;let s=this._$AH,i=t===d&&s!==d||t.capture!==s.capture||t.once!==s.once||t.passive!==s.passive,a=t!==d&&(s===d||i);i&&this.element.removeEventListener(this.name,this,s),a&&this.element.addEventListener(this.name,this,t),this._$AH=t}handleEvent(t){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,t):this._$AH.handleEvent(t)}},Qe=class{constructor(t,n,s){this.element=t,this.type=6,this._$AN=void 0,this._$AM=n,this.options=s}get _$AU(){return this._$AM._$AU}_$AI(t){Q(this,t)}};var vs=et.litHtmlPolyfillSupport;vs?.(ge,me),(et.litHtmlVersions??=[]).push("3.3.3");var Ht=(e,t,n)=>{let s=n?.renderBefore??t,i=s._$litPart$;if(i===void 0){let a=n?.renderBefore??null;s._$litPart$=i=new me(t.insertBefore(pe(),a),a,void 0,n??{})}return i._$AI(e),i};var st=globalThis,z=class extends W{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){let t=super.createRenderRoot();return this.renderOptions.renderBefore??=t.firstChild,t}update(t){let n=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(t),this._$Do=Ht(n,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return K}};z._$litElement$=!0,z.finalized=!0,st.litElementHydrateSupport?.({LitElement:z});var ws=st.litElementPolyfillSupport;ws?.({LitElement:z});(st.litElementVersions??=[]).push("4.2.2");var Ot=F`
   :host {
     display: block;
     position: relative;
@@ -1419,13 +1419,24 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
     flex: 1;
     min-width: var(--wk-input-min);
   }
+  /* Rings on (DESIGN.md v0.4 13): the name on its own line, the sound select below, full width. */
   .devpick {
-    flex-wrap: wrap;
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s1);
+  }
+  .row0 {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--wk-s3);
   }
   .devpick .selwrap {
-    flex: 0 1 auto;
+    width: 100%;
     min-width: 0;
-    max-width: 55%;
+  }
+  .devpick > .s {
+    margin: 0 0 0 calc(var(--wk-icon-s) + var(--wk-s3));
   }
   .chk {
     display: flex;
@@ -1493,17 +1504,88 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
   .trow .ic:last-child {
     color: var(--wk-text-2);
   }
-`;var os=[["--wk-bg","--primary-background-color","#f4f5f7","#111111"],["--wk-surface","--card-background-color","#ffffff","#1c1c1c"],["--wk-surface-2","--secondary-background-color","#eef1f4","#2a2a2a"],["--wk-text","--primary-text-color","#141414","#e1e1e1"],["--wk-text-2","--secondary-text-color","#646a73","#9b9b9b"],["--wk-off","--disabled-color","#c7ccd3","#4a4a4a"],["--wk-divider","--divider-color","#e3e6ea","#2c2c2c"],["--wk-danger","--error-color","#db4437","#ef5350"],["--wk-radius","--ha-card-border-radius","12px","12px"],["--wk-shadow","--ha-card-box-shadow","0 1px 2px rgba(0,0,0,.08), 0 0 0 1px #e3e6ea","0 0 0 1px #2c2c2c"],["--wk-knob-off",null,"#ffffff","#e1e1e1"],["--wk-scrim",null,"rgba(0,0,0,.45)","rgba(0,0,0,.6)"],["--wk-elevation",null,"0 4px 18px rgba(0,0,0,.18)","0 4px 18px rgba(0,0,0,.6)"]],Je="#03a9f4",Se="#ffffff",Qe="#000000";function _e(e,t){return os.map(([n,s,i,a])=>{let o=e==="light"?i:a;return`${n}: ${t&&s?`var(${s}, ${o})`:o};`}).join(`
-`)}var rs=`
-  --wk-accent: var(--wk-chosen-accent, var(--primary-color, ${Je}));
-  --wk-accent-text: var(--wk-chosen-accent-text, var(--text-primary-color, ${Se}));
+
+  /* ----- v0.4 pieces (P4.S5) ----- */
+  .rep.dash {
+    background: transparent;
+    border: var(--wk-hair) dashed var(--wk-text-2);
+  }
+  .rep.dash.on {
+    background: var(--wk-accent);
+    border-color: var(--wk-accent);
+  }
+  .rep .ic {
+    width: var(--wk-icon-s);
+    height: var(--wk-icon-s);
+  }
+  .mrow {
+    gap: var(--wk-s3);
+  }
+  .mrow .mi {
+    display: flex;
+    flex: none;
+  }
+  .mrow > .lnk {
+    flex: none;
+  }
+  .pn.plain {
+    padding: var(--wk-s1) var(--wk-s1) var(--wk-s2);
+    border-bottom: var(--wk-hair) solid var(--wk-divider);
+  }
+  .s .ic,
+  .s.warn .ic {
+    width: var(--wk-fs-2);
+    height: var(--wk-fs-2);
+    vertical-align: -2px;
+  }
+  .f .stepper + .segpick,
+  .f .segpick + .s,
+  .f .stepper + .segpick + .s {
+    margin-top: var(--wk-s2);
+  }
+  .f > .lbl + .stepper {
+    align-self: flex-start;
+  }
+  /* 24 h number boxes of time windows (DESIGN.md v0.4 17). */
+  .trow24 {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--wk-s3);
+    padding: var(--wk-s1) 0;
+  }
+  .trow24 > .lbl {
+    margin: 0;
+  }
+  .tboxes.sm {
+    margin: 0;
+    gap: var(--wk-s2);
+  }
+  .tbox.sm {
+    width: var(--wk-box-s-w);
+    height: var(--wk-box-s-h);
+    font-size: var(--wk-fs-prayer);
+  }
+  .tsep.sm {
+    font-size: var(--wk-fs-name);
+  }
+  .up + .card {
+    margin-top: var(--wk-s3);
+  }
+  #wk-sounds {
+    scroll-margin-top: var(--wk-s3);
+  }
+`;var ks=[["--wk-bg","--primary-background-color","#f4f5f7","#111111"],["--wk-surface","--card-background-color","#ffffff","#1c1c1c"],["--wk-surface-2","--secondary-background-color","#eef1f4","#2a2a2a"],["--wk-text","--primary-text-color","#141414","#e1e1e1"],["--wk-text-2","--secondary-text-color","#646a73","#9b9b9b"],["--wk-off","--disabled-color","#c7ccd3","#4a4a4a"],["--wk-divider","--divider-color","#e3e6ea","#2c2c2c"],["--wk-danger","--error-color","#db4437","#ef5350"],["--wk-radius","--ha-card-border-radius","12px","12px"],["--wk-shadow","--ha-card-box-shadow","0 1px 2px rgba(0,0,0,.08), 0 0 0 1px #e3e6ea","0 0 0 1px #2c2c2c"],["--wk-knob-off",null,"#ffffff","#e1e1e1"],["--wk-scrim",null,"rgba(0,0,0,.45)","rgba(0,0,0,.6)"],["--wk-elevation",null,"0 4px 18px rgba(0,0,0,.18)","0 4px 18px rgba(0,0,0,.6)"]],it="#03a9f4",Me="#ffffff",at="#000000";function Re(e,t){return ks.map(([n,s,i,a])=>{let r=e==="light"?i:a;return`${n}: ${t&&s?`var(${s}, ${r})`:r};`}).join(`
+`)}var bs=`
+  --wk-accent: var(--wk-chosen-accent, var(--primary-color, ${it}));
+  --wk-accent-text: var(--wk-chosen-accent-text, var(--text-primary-color, ${Me}));
   --wk-ring-bg: var(--wk-accent);
   --wk-ring-text: var(--wk-accent-text);
   --wk-snooze-bg: var(--wk-accent-text);
-  --wk-snooze-text: var(--wk-chosen-snooze-text, color-mix(in srgb, var(--wk-accent) 72%, ${Qe}));
+  --wk-snooze-text: var(--wk-chosen-snooze-text, color-mix(in srgb, var(--wk-accent) 72%, ${at}));
   --wk-stop-bg: color-mix(in srgb, var(--wk-accent-text) 14%, transparent);
   --wk-stop-border: color-mix(in srgb, var(--wk-accent-text) 30%, transparent);
-  --wk-knob: ${Se};
+  --wk-knob: ${Me};
   --wk-hover: color-mix(in srgb, var(--wk-text) 6%, transparent);
   --wk-num-weight: 500;
   --wk-font-auto: var(--ha-font-family-body, Roboto, "Noto Sans", sans-serif);
@@ -1580,6 +1662,9 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
   --wk-fs-tab-tight: 12px;
   --wk-box-w: 96px;
   --wk-box-h: 84px;
+  /* The small number boxes of time windows (DESIGN.md v0.4 17): 28 px numbers. */
+  --wk-box-s-w: 56px;
+  --wk-box-s-h: 48px;
   --wk-pick-max-h: 264px;
   /* Bedside on a narrower screen (a panel beside the sidebar): columns and numbers shrink. */
   --wk-ring-btns-share: 38%;
@@ -1592,25 +1677,25 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
   --wk-z-ring: 20;
   --wk-z-snack: 30;
   --wk-ring-z-fixed: 9;
-`,Rt=H`
+`,Ft=F`
   :host {
-    ${D(rs)}
-    ${D(_e("light",!0))}
+    ${L(bs)}
+    ${L(Re("light",!0))}
     --wk-font: var(--wk-font-auto);
   }
   :host([scheme="dark"]) {
-    ${D(_e("dark",!0))}
+    ${L(Re("dark",!0))}
   }
   :host([fixed][scheme="light"]) {
-    ${D(_e("light",!1))}
+    ${L(Re("light",!1))}
     --wk-font: var(--wk-font-fixed);
   }
   :host([fixed][scheme="dark"]) {
-    ${D(_e("dark",!1))}
+    ${L(Re("dark",!1))}
     --wk-font: var(--wk-font-fixed);
   }
-`,Te=[{label:"Theme",accent:"theme",color:`var(--primary-color, ${Je})`},{label:"Orange",accent:"#ff9f0a",color:"#ff9f0a"},{label:"Green",accent:"#34c759",color:"#34c759"},{label:"Teal",accent:"#30b0c7",color:"#30b0c7"},{label:"Purple",accent:"#af52de",color:"#af52de"},{label:"Pink",accent:"#ff375f",color:"#ff375f"},{label:"Red",accent:"#ff453a",color:"#ff453a"},{label:"Amber",accent:"#ffcc00",color:"#ffcc00"}],de=/^#[0-9a-fA-F]{6}$/;function ls(e){let t=n=>{let s=parseInt(e.slice(n,n+2),16)/255;return s<=.03928?s/12.92:((s+.055)/1.055)**2.4};return .2126*t(1)+.7152*t(3)+.0722*t(5)}function cs(e){let t=ls(e);return 1.05/(t+.05)>=(t+.05)/.05?Se:Qe}function Mt(e){let t=e.accent;if(!de.test(t))return"";let n=cs(t),s=n===Se?`color-mix(in srgb, ${t} 72%, ${Qe})`:t;return`--wk-chosen-accent: ${t}; --wk-chosen-accent-text: ${n}; --wk-chosen-snooze-text: ${s};`}var zt=Je;var ds={check:g`<path d="M5 12l5 5 9-10"/>`,search:g`<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>`,bolt:g`<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>`,clock:g`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,help:g`<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01"/>`,copy:g`<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V5a1 1 0 011-1h11"/>`,blinds:g`<path d="M4 4h16M5 4v16M19 4v16M5 9h14M5 14h14"/>`,snow:g`<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9 4l3 2 3-2M9 20l3-2 3 2"/>`,power:g`<path d="M12 3v9M6.3 6.3a8 8 0 1011.4 0"/>`,box:g`<rect x="5" y="5" width="14" height="14" rx="3"/>`,pin:g`<path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>`,bed:g`<path d="M3 18V7M3 14h18v4M21 14v-2a3 3 0 00-3-3h-7v5M7 11.5h.01"/>`,gauge:g`<path d="M4 16a8 8 0 1116 0M12 16l4-5"/>`,button:g`<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>`,plus:g`<path d="M12 5v14M5 12h14"/>`,play:g`<path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/>`,pause:g`<path d="M8 5v14M16 5v14"/>`,chev:g`<path d="M9 6l6 6-6 6"/>`,down:g`<path d="M6 9l6 6 6-6"/>`,up:g`<path d="M6 15l6-6 6 6"/>`,trash:g`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3"/>`,edit:g`<path d="M4 20h4L19 9l-4-4L4 16z"/>`,upload:g`<path d="M12 16V4M6 10l6-6 6 6M4 20h16"/>`,phone:g`<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>`,bell:g`<path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4"/>`,sun:g`<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4 12H2M22 12h-2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/>`,speaker:g`<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3"/><path d="M12 7h.01"/>`,music:g`<path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/>`,alarm:g`<circle cx="12" cy="13" r="7"/><path d="M12 9v4l2 2M5 4L2 7M19 4l3 3"/>`,siren:g`<path d="M7 18v-6a5 5 0 0110 0v6M5 18h14v3H5zM12 3v2M4.5 6.5L6 8M19.5 6.5L18 8"/>`,script:g`<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>`,voice:g`<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>`,person:g`<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>`,cog:g`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>`,info:g`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>`,download:g`<path d="M12 4v12M6 10l6 6 6-6M4 20h16"/>`,close:g`<path d="M6 6l12 12M18 6L6 18"/>`,minus:g`<path d="M5 12h14"/>`,restore:g`<path d="M4 12a8 8 0 108-8 8 8 0 00-6 2.7L4 9M4 4v5h5"/>`,moon:g`<path d="M20 14A8 8 0 1110 4a6 6 0 0010 10z"/>`};function m(e,t=""){return g`<svg class="ic ${t}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ds[e]}</svg>`}function S(e,t,n,s=!1){return r`<button
+`,ze=[{label:"Theme",accent:"theme",color:`var(--primary-color, ${it})`},{label:"Orange",accent:"#ff9f0a",color:"#ff9f0a"},{label:"Green",accent:"#34c759",color:"#34c759"},{label:"Teal",accent:"#30b0c7",color:"#30b0c7"},{label:"Purple",accent:"#af52de",color:"#af52de"},{label:"Pink",accent:"#ff375f",color:"#ff375f"},{label:"Red",accent:"#ff453a",color:"#ff453a"},{label:"Amber",accent:"#ffcc00",color:"#ffcc00"}],ve=/^#[0-9a-fA-F]{6}$/;function $s(e){let t=n=>{let s=parseInt(e.slice(n,n+2),16)/255;return s<=.03928?s/12.92:((s+.055)/1.055)**2.4};return .2126*t(1)+.7152*t(3)+.0722*t(5)}function ys(e){let t=$s(e);return 1.05/(t+.05)>=(t+.05)/.05?Me:at}function jt(e){let t=e.accent;if(!ve.test(t))return"";let n=ys(t),s=n===Me?`color-mix(in srgb, ${t} 72%, ${at})`:t;return`--wk-chosen-accent: ${t}; --wk-chosen-accent-text: ${n}; --wk-chosen-snooze-text: ${s};`}var Bt=it;var xs={check:m`<path d="M5 12l5 5 9-10"/>`,search:m`<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>`,bolt:m`<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>`,clock:m`<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>`,help:m`<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01"/>`,copy:m`<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V5a1 1 0 011-1h11"/>`,blinds:m`<path d="M4 4h16M5 4v16M19 4v16M5 9h14M5 14h14"/>`,snow:m`<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9 4l3 2 3-2M9 20l3-2 3 2"/>`,power:m`<path d="M12 3v9M6.3 6.3a8 8 0 1011.4 0"/>`,box:m`<rect x="5" y="5" width="14" height="14" rx="3"/>`,pin:m`<path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>`,bed:m`<path d="M3 18V7M3 14h18v4M21 14v-2a3 3 0 00-3-3h-7v5M7 11.5h.01"/>`,gauge:m`<path d="M4 16a8 8 0 1116 0M12 16l4-5"/>`,button:m`<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>`,plus:m`<path d="M12 5v14M5 12h14"/>`,play:m`<path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none"/>`,pause:m`<path d="M8 5v14M16 5v14"/>`,chev:m`<path d="M9 6l6 6-6 6"/>`,down:m`<path d="M6 9l6 6 6-6"/>`,up:m`<path d="M6 15l6-6 6 6"/>`,trash:m`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3"/>`,edit:m`<path d="M4 20h4L19 9l-4-4L4 16z"/>`,upload:m`<path d="M12 16V4M6 10l6-6 6 6M4 20h16"/>`,phone:m`<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>`,bell:m`<path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4"/>`,sun:m`<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4 12H2M22 12h-2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/>`,speaker:m`<rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3"/><path d="M12 7h.01"/>`,music:m`<path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="16" r="2"/>`,alarm:m`<circle cx="12" cy="13" r="7"/><path d="M12 9v4l2 2M5 4L2 7M19 4l3 3"/>`,siren:m`<path d="M7 18v-6a5 5 0 0110 0v6M5 18h14v3H5zM12 3v2M4.5 6.5L6 8M19.5 6.5L18 8"/>`,script:m`<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>`,voice:m`<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>`,person:m`<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>`,cog:m`<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>`,info:m`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>`,download:m`<path d="M12 4v12M6 10l6 6 6-6M4 20h16"/>`,close:m`<path d="M6 6l12 12M18 6L6 18"/>`,minus:m`<path d="M5 12h14"/>`,restore:m`<path d="M4 12a8 8 0 108-8 8 8 0 00-6 2.7L4 9M4 4v5h5"/>`,moon:m`<path d="M20 14A8 8 0 1110 4a6 6 0 0010 10z"/>`};function g(e,t=""){return m`<svg class="ic ${t}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${xs[e]}</svg>`}function E(e,t,n,s=!1){return o`<button
     class="tg ${e?"on":""}"
     role="switch"
     aria-checked=${e?"true":"false"}
@@ -1619,18 +1704,18 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
     @click=${i=>{i.stopPropagation(),n(!e)}}
   >
     <i></i>
-  </button>`}function J(e,t,n=!1){let s=(e.trim()[0]??"?").toUpperCase();return r`<span class="av ${n?"big":""}" aria-hidden="true"
-    >${t?r`<img src=${t} alt="" />`:s}</span
-  >`}function x(e,t,n,s,i,a,o=""){let l=c=>a(Math.min(s,Math.max(n,c)));return r`<div class="stepper" role="group" aria-label=${t}>
+  </button>`}function ne(e,t,n=!1){let s=(e.trim()[0]??"?").toUpperCase();return o`<span class="av ${n?"big":""}" aria-hidden="true"
+    >${t?o`<img src=${t} alt="" />`:s}</span
+  >`}function A(e,t,n,s,i,a,r=""){let l=c=>a(Math.min(s,Math.max(n,c)));return o`<div class="stepper" role="group" aria-label=${t}>
     <button class="ib" aria-label="Less" ?disabled=${e<=n} @click=${()=>l(e-i)}>
-      ${m("minus")}
+      ${g("minus")}
     </button>
-    <span class="sv num" aria-live="polite">${e}${o?r`<small>${o}</small>`:d}</span>
+    <span class="sv num" aria-live="polite">${e}${r?o`<small>${r}</small>`:d}</span>
     <button class="ib" aria-label="More" ?disabled=${e>=s} @click=${()=>l(e+i)}>
-      ${m("plus")}
+      ${g("plus")}
     </button>
-  </div>`}function $(e,t,n,s){return r`<div class="segpick" role="radiogroup" aria-label=${s}>
-    ${e.map(i=>r`<button
+  </div>`}function y(e,t,n,s){return o`<div class="segpick" role="radiogroup" aria-label=${s}>
+    ${e.map(i=>o`<button
           role="radio"
           class=${i.value===t?"on":""}
           aria-checked=${i.value===t?"true":"false"}
@@ -1639,16 +1724,37 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
         >
           ${i.label}
         </button>`)}
-  </div>`}function k(e,t=d){return r`<div class="sec"><h3>${e}</h3>${t}</div>`}function C(e,t,n,s,i=!1){return r`<div class="selwrap">
+  </div>`}function w(e,t=d){return o`<div class="sec"><h3>${e}</h3>${t}</div>`}function M(e,t,n,s,i=!1){return o`<div class="selwrap">
     <select
       aria-label=${s}
       ?disabled=${i}
       @change=${a=>n(a.target.value)}
     >
-      ${t.map(a=>r`<option value=${a.value} ?selected=${a.value===e}>${a.label}</option>`)}
+      ${t.map(a=>o`<option value=${a.value} ?selected=${a.value===e}>${a.label}</option>`)}
     </select>
-    ${m("down")}
-  </div>`}var et=50,Dt="wakeup-recent-entities",Wt=20;function Nt(){try{let e=JSON.parse(window.localStorage.getItem(Dt)??"[]");return Array.isArray(e)?e.filter(t=>typeof t=="string"):[]}catch{return[]}}function us(e){try{let t=[e,...Nt().filter(n=>n!==e)].slice(0,Wt);window.localStorage.setItem(Dt,JSON.stringify(t))}catch{}}function P(e,t){let n=e?.states?.[t]?.attributes.friendly_name;return typeof n=="string"&&n?n:t}function ps(e,t){let n=e?.entities?.[t],s=n?.area_id??(n?.device_id?e?.devices?.[n.device_id]?.area_id:null);return s?e?.areas?.[s]?.name??"":""}function hs(e,t){let n=e?.states??{},s=[];for(let[i,a]of Object.entries(n)){if(t&&!t(i,a.attributes,a.state))continue;let o=ps(e,i);s.push({value:i,name:P(e,i),detail:`${i} \xB7 ${a.state}`,words:`${i} ${o}`})}return s}var ue=class extends R{constructor(){super(...arguments);this.filter=null;this.value="";this.label="Entity";this.placeholder="Search";this.exclude=[];this.always=!1;this.query="";this.open=!1}all(){return(this.items??hs(this.source?.(),this.filter)).filter(s=>s.value===this.value||!this.exclude.includes(s.value))}found(n){let s=this.query.toLowerCase().split(/\s+/).filter(Boolean),i=n.filter(l=>{let c=`${l.name} ${l.value} ${l.words??""}`.toLowerCase();return s.every(p=>c.includes(p))}),a=Nt(),o=l=>{if(l.value===this.value)return-1;let c=a.indexOf(l.value);return c<0?Wt:c};return i.sort((l,c)=>o(l)-o(c)||l.name.localeCompare(c.name))}closeLater(){window.setTimeout(()=>{this.renderRoot.activeElement||(this.open=!1)},200)}choose(n){us(n.value),this.value=n.value,this.query="",this.open=!1,this.dispatchEvent(new CustomEvent("picked",{detail:{value:n.value},bubbles:!0,composed:!0}))}row(n){let s=n.value===this.value;return r`<button
+    ${g("down")}
+  </div>`}var As=24,_s=1500,q={key:null,startY:0,startValue:0},G={key:"",text:"",at:0};function Vt(e,t){return(e%t+t)%t}function te(e){return String(e).padStart(2,"0")}function we(e,t,n,s,i=!1){let a=h=>s(Vt(h,t)),r=h=>{let f=t===60?5:3,k={ArrowUp:1,ArrowDown:-1,PageUp:f,PageDown:-f};if(h.key in k)h.preventDefault(),a(e+k[h.key]);else if(h.key==="Home"||h.key==="End")h.preventDefault(),a(h.key==="Home"?0:t-1);else if(/^[0-9]$/.test(h.key)){h.preventDefault();let J=G.key!==n||Date.now()-G.at>_s;G.text=J?h.key:(G.text+h.key).slice(-2),G.key=n,G.at=Date.now();let xt=parseInt(G.text,10);xt<t&&a(xt)}},l=h=>{q.key=n,q.startY=h.clientY,q.startValue=e,h.currentTarget.setPointerCapture(h.pointerId)},c=h=>{if(q.key!==n)return;let f=Vt(q.startValue+Math.round((q.startY-h.clientY)/As),t);f!==e&&s(f)},u=()=>{q.key=null},p=h=>{h.preventDefault(),a(e+(h.deltaY<0?1:-1))};return o`<span
+    class="tbox num ${i?"sm":""}"
+    role="spinbutton"
+    tabindex="0"
+    aria-label=${n}
+    aria-valuemin="0"
+    aria-valuemax=${t-1}
+    aria-valuenow=${e}
+    aria-valuetext=${te(e)}
+    @keydown=${r}
+    @pointerdown=${l}
+    @pointermove=${c}
+    @pointerup=${u}
+    @pointercancel=${u}
+    @wheel=${p}
+    >${te(e)}</span
+  >`}function Ss(e){let t=/^(\d{1,2}):(\d{2})/.exec(e??"");return t?[Math.min(23,parseInt(t[1],10)),Math.min(59,parseInt(t[2],10))]:[0,0]}function se(e,t,n){let[s,i]=Ss(t);return o`<div class="trow24" role="group" aria-label=${e}>
+    <span class="lbl">${e}</span>
+    <span class="tboxes sm">
+      ${we(s,24,`${e}, hour`,a=>n(`${te(a)}:${te(i)}`),!0)}<span class="tsep sm num" aria-hidden="true">:</span>${we(i,60,`${e}, minute`,a=>n(`${te(s)}:${te(a)}`),!0)}
+    </span>
+  </div>`}var rt=50,Kt="wakeup-recent-entities",qt=20;function Gt(){try{let e=JSON.parse(window.localStorage.getItem(Kt)??"[]");return Array.isArray(e)?e.filter(t=>typeof t=="string"):[]}catch{return[]}}function Ts(e){try{let t=[e,...Gt().filter(n=>n!==e)].slice(0,qt);window.localStorage.setItem(Kt,JSON.stringify(t))}catch{}}function R(e,t){let n=e?.states?.[t]?.attributes.friendly_name;return typeof n=="string"&&n?n:t}function Es(e,t){let n=e?.entities?.[t],s=n?.area_id??(n?.device_id?e?.devices?.[n.device_id]?.area_id:null);return s?e?.areas?.[s]?.name??"":""}function Ps(e,t){let n=e?.states??{},s=[];for(let[i,a]of Object.entries(n)){if(t&&!t(i,a.attributes,a.state))continue;let r=Es(e,i);s.push({value:i,name:R(e,i),detail:`${i} \xB7 ${a.state}`,words:`${i} ${r}`})}return s}var ke=class extends z{constructor(){super(...arguments);this.filter=null;this.value="";this.label="Entity";this.placeholder="Search";this.exclude=[];this.always=!1;this.query="";this.open=!1}all(){return(this.items??Ps(this.source?.(),this.filter)).filter(s=>s.value===this.value||!this.exclude.includes(s.value))}found(n){let s=this.query.toLowerCase().split(/\s+/).filter(Boolean),i=n.filter(l=>{let c=`${l.name} ${l.value} ${l.words??""}`.toLowerCase();return s.every(u=>c.includes(u))}),a=Gt(),r=l=>{if(l.value===this.value)return-1;let c=a.indexOf(l.value);return c<0?qt:c};return i.sort((l,c)=>r(l)-r(c)||l.name.localeCompare(c.name))}closeLater(){window.setTimeout(()=>{this.renderRoot.activeElement||(this.open=!1)},200)}choose(n){Ts(n.value),this.value=n.value,this.query="",this.open=!1,this.dispatchEvent(new CustomEvent("picked",{detail:{value:n.value},bubbles:!0,composed:!0}))}row(n){let s=n.value===this.value;return o`<button
       class=${s?"sel":""}
       role="option"
       aria-selected=${s?"true":"false"}
@@ -1658,10 +1764,10 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
       @click=${()=>this.choose(n)}
     >
       <span class="rl"><span class="pn">${n.name}</span><span class="s">${n.detail}</span></span>
-      ${n.aside?r`<span class="aside">${n.aside}</span>`:d}
-      ${s?m("check"):d}
-    </button>`}render(){let n=this.all(),s=n.find(c=>c.value===this.value),i=this.open||!!this.query||this.always,a=i?this.found(n):[],o=a.slice(0,et),l=c=>{c.key==="Escape"&&i?(c.stopPropagation(),this.query="",this.open=!1):c.key==="Enter"&&o.length?(c.preventDefault(),this.choose(o[0])):c.key==="ArrowDown"&&(c.preventDefault(),this.open=!0,this.updateComplete.then(()=>this.renderRoot.querySelector(".list button")?.focus()))};return r`<div class="field ${this.open?"focus":""}">
-        ${m("search")}
+      ${n.aside?o`<span class="aside">${n.aside}</span>`:d}
+      ${s?g("check"):d}
+    </button>`}render(){let n=this.all(),s=n.find(c=>c.value===this.value),i=this.open||!!this.query||this.always,a=i?this.found(n):[],r=a.slice(0,rt),l=c=>{c.key==="Escape"&&i?(c.stopPropagation(),this.query="",this.open=!1):c.key==="Enter"&&r.length?(c.preventDefault(),this.choose(r[0])):c.key==="ArrowDown"&&(c.preventDefault(),this.open=!0,this.updateComplete.then(()=>this.renderRoot.querySelector(".list button")?.focus()))};return o`<div class="field ${this.open?"focus":""}">
+        ${g("search")}
         <input
           type="search"
           role="combobox"
@@ -1676,13 +1782,13 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
           @input=${c=>this.query=c.target.value}
           @keydown=${l}
         />
-        ${i?r`<span class="count">${a.length} of ${n.length}</span>`:s?.aside?r`<span class="aside">${s.aside}</span>`:d}
+        ${i?o`<span class="count">${a.length} of ${n.length}</span>`:s?.aside?o`<span class="aside">${s.aside}</span>`:d}
       </div>
-      ${i?r`<div class="list" role="listbox" aria-label=${this.label}>
-            ${o.map(c=>this.row(c))}
-            ${a.length>et?r`<div class="none">${a.length-et} more: type more of the name.</div>`:d}
-            ${a.length?d:r`<div class="none">Nothing matches.</div>`}
-          </div>`:s&&!this.items?r`<div class="list">${this.row(s)}</div>`:d}`}};ue.properties={source:{attribute:!1},items:{attribute:!1},filter:{attribute:!1},value:{},label:{},placeholder:{},exclude:{attribute:!1},always:{type:Boolean},query:{state:!0},open:{state:!0}},ue.styles=H`
+      ${i?o`<div class="list" role="listbox" aria-label=${this.label}>
+            ${r.map(c=>this.row(c))}
+            ${a.length>rt?o`<div class="none">${a.length-rt} more: type more of the name.</div>`:d}
+            ${a.length?d:o`<div class="none">Nothing matches.</div>`}
+          </div>`:s&&!this.items?o`<div class="list">${this.row(s)}</div>`:d}`}};ke.properties={source:{attribute:!1},items:{attribute:!1},filter:{attribute:!1},value:{},label:{},placeholder:{},exclude:{attribute:!1},always:{type:Boolean},query:{state:!0},open:{state:!0}},ke.styles=F`
     :host {
       display: block;
     }
@@ -1782,134 +1888,145 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
       font-size: var(--wk-fs-2);
       color: var(--wk-text-2);
     }
-  `;customElements.get("wk-entity-picker")||customElements.define("wk-entity-picker",ue);var It=new Map;function Lt(e,t){let n=`${e}|${t}`,s=It.get(n);if(!s){let i={hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:e};t&&(i.weekday="short");try{s=new Intl.DateTimeFormat("en-GB",i)}catch{delete i.timeZone,s=new Intl.DateTimeFormat("en-GB",i)}It.set(n,s)}return s}function A(e,t){let n=typeof e=="string"?Date.parse(e):e;return Number.isNaN(n)?"--:--":Lt(t,!1).format(n)}function fs(e,t){let n=typeof e=="string"?Date.parse(e):e;return Lt(t,!0).formatToParts(n).find(i=>i.type==="weekday")?.value??""}function Ee(e,t){try{return new Intl.DateTimeFormat("en-CA",{timeZone:t}).format(e)}catch{return new Intl.DateTimeFormat("en-CA").format(e)}}function Ce(e,t,n){let s=Date.parse(e);return Number.isNaN(s)?"":Ee(s,n)===Ee(t,n)?"today":Ee(s,n)===Ee(t+864e5,n)?"tomorrow":fs(s,n)}function ms(e){let t=Math.max(0,Math.round(e/6e4));if(t<1)return"less than a minute";if(t<60)return`${t} min`;let n=Math.floor(t/60);if(n<24)return t%60?`${n} h ${t%60} min`:`${n} h`;let s=Math.floor(n/24);return n%24?`${s} d ${n%24} h`:`${s} d`}function tt(e,t){let n=Date.parse(e);return Number.isNaN(n)?"":`in ${ms(n-t)}`}function Ut(e,t){let n=Date.parse(e);return Number.isNaN(n)?0:Math.max(0,Math.floor((t-n)/6e4))}var Pe=[{day:"sun",letter:"S",short:"Sun"},{day:"mon",letter:"M",short:"Mon"},{day:"tue",letter:"T",short:"Tue"},{day:"wed",letter:"W",short:"Wed"},{day:"thu",letter:"T",short:"Thu"},{day:"fri",letter:"F",short:"Fri"},{day:"sat",letter:"S",short:"Sat"}],pe=[{repeat:"every_day",label:"Every day",days:["sun","mon","tue","wed","thu","fri","sat"]},{repeat:"sun_thu",label:"Sun to Thu",days:["sun","mon","tue","wed","thu"]},{repeat:"fri_sat",label:"Fri, Sat",days:["fri","sat"]},{repeat:"mon_fri",label:"Mon to Fri",days:["mon","tue","wed","thu","fri"]},{repeat:"sat_sun",label:"Sat, Sun",days:["sat","sun"]},{repeat:"once",label:"Once",days:[]}];function nt(e,t){return e==="custom"?t:pe.find(n=>n.repeat===e)?.days??[]}function Re(e,t,n){if(e.repeat==="custom"){let i=new Set(e.days),a=Pe.filter(o=>i.has(o.day)).map(o=>o.short);return a.length?a.join(", "):"No days"}let s=pe.find(i=>i.repeat===e.repeat);return e.repeat==="once"&&e.next?`Once, ${Ce(e.next,t,n)}`:s?.label??e.repeat}var Ht=["mon","tue","wed","thu","fri","sat","sun"];function Me(e){return e.filter(t=>t>=0&&t<7).map(t=>Ht[t])}function Ot(e){return e.map(t=>Ht.indexOf(t)).filter(t=>t>=0).sort((t,n)=>t-n)}function z(e){let t=Math.abs(Math.round(e));return t<60?`${t} min`:t%60?`${Math.floor(t/60)} h ${t%60} min`:`${Math.floor(t/60)} h`}function ze(e,t){return e?`${z(e)} ${e<0?"before":"after"} ${t}`:`At ${t}`}function he(e,t,n){let s=Date.parse(e);if(Number.isNaN(s))return"";let i=Ce(e,t,n),a=A(s,n);return i==="today"?`${parseInt(a.slice(0,2),10)>=18?"Tonight":"Today"} ${a}`:`${i.charAt(0).toUpperCase()}${i.slice(1)} ${a}`}function Ft(e,t){try{return new Intl.DateTimeFormat("en-GB",{weekday:"long",timeZone:t}).format(e)}catch{return new Intl.DateTimeFormat("en-GB",{weekday:"long"}).format(e)}}var gs=/\.(mp3|wav|caf|aiff?|aifc|ogg|oga|opus|flac|m4a|aac)$/i;function N(e){return!e||e==="random"?"Random":e.replace(gs,"")}function jt(e){if(e===null)return"length unknown";let t=Math.round(e);return`${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`}function Bt(e){return e>=1e6?`${(e/1e6).toFixed(1)} MB`:`${Math.max(1,Math.round(e/1e3))} KB`}function K(e){return String(e).padStart(2,"0")}function y(e){return e.endsWith("s")?`${e}'`:`${e}'s`}function st(e){return e.length<=1?e.join(""):`${e.slice(0,-1).join(", ")} and ${e[e.length-1]}`}function fe(e,t){return`${e} ${t}${e===1?"":"s"}`}function I(e){return e.snapshot?.hub.triggers??[]}function _(e,t){return t?I(e).find(n=>n.config.id===t):void 0}function Kt(e,t){return t?e.snapshot?.hub.places.find(n=>n.id===t)?.name??null:null}function Vt(e,t){let n=t.trim().toLowerCase();return e.snapshot?.hub.places.find(s=>s.name.toLowerCase()===n)}function qt(e){return e.kind==="event"?"bolt":e.entity.startsWith("sun.")?"sun":"clock"}function Gt(e,t){if(t.kind==="entity_time")return`Time from ${t.entity}${t.attribute?`, ${t.attribute}`:""}`;let n=t.trigger,s=Array.isArray(n.entity_id)?n.entity_id[0]:n.entity_id,i=P(e.hass,s??""),a=e.hass?.states?.[s??""]?.attributes.unit_of_measurement,o=typeof a=="string"&&a?` ${a}`:"",l;if(n.platform==="numeric_state")l=n.above!==void 0?`goes above ${n.above}${o}`:`goes below ${n.below}${o}`;else{let p=Array.isArray(n.to)?n.to.join(" or "):n.to;l=p?`changes to ${p}`:"changes"}let c=(n.for?.hours??0)*60+(n.for?.minutes??0);return`When ${i} ${l}${c?` for ${z(c)}`:""}`}function De(e){let t=e.split(".")[0];return t==="light"?"light":t==="cover"?"cover":t==="climate"?"climate":t==="button"||t==="input_button"?"press":t==="script"?"script":t==="scene"?"scene":"on"}function me(e){switch(e.kind){case"light":return"sun";case"cover":return"blinds";case"climate":return"snow";case"press":return"button";case"script":return"script";case"scene":return"sun";default:return"power"}}function We(e){return e?`${z(e)} ${e<0?"before":"after"}`:"at the alarm"}function Xt(e,t){let n=t.config.when;if(n.kind==="clock")return"Clock time";let s=t.effective.trigger_name??_(e,n.trigger)?.name??"a deleted trigger",i=t.effective.trigger&&t.effective.trigger!==n.trigger?" (your place)":"";return ze(t.offset??n.offset,`${s}${i}`)}function it(e,t){let n=t.config.when;return n.kind==="trigger"&&_(e,n.trigger)?.config.kind==="event"}function Yt(e,t){let n=t.config.actions.map(i=>e.actions.find(a=>a.config.id===i.action)?.config.name).filter(i=>!!i),s=t.effective.devices_text.replace(/^Rings on /,"");return n.length?`${s} \xB7 ${n.length===1?n[0]:fe(n.length,"action")}`:s}function vs(e,t){let n=t.next;if(!n)return"No alarm set";let s=[n.name,`${n.estimated?"about ":""}${tt(n.time,e.now)}`];return n.devices.length&&s.push(n.devices.join(", ")),s.join(" \xB7 ")}function ws(e,t){let n=t.next;return r`<div class="hero">
+  `;customElements.get("wk-entity-picker")||customElements.define("wk-entity-picker",ke);var Xt=new Map;function Yt(e,t){let n=`${e}|${t}`,s=Xt.get(n);if(!s){let i={hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:e};t&&(i.weekday="short");try{s=new Intl.DateTimeFormat("en-GB",i)}catch{delete i.timeZone,s=new Intl.DateTimeFormat("en-GB",i)}Xt.set(n,s)}return s}function _(e,t){let n=typeof e=="string"?Date.parse(e):e;return Number.isNaN(n)?"--:--":Yt(t,!1).format(n)}function Cs(e,t){let n=typeof e=="string"?Date.parse(e):e;return Yt(t,!0).formatToParts(n).find(i=>i.type==="weekday")?.value??""}function De(e,t){try{return new Intl.DateTimeFormat("en-CA",{timeZone:t}).format(e)}catch{return new Intl.DateTimeFormat("en-CA").format(e)}}function We(e,t,n){let s=Date.parse(e);return Number.isNaN(s)?"":De(s,n)===De(t,n)?"today":De(s,n)===De(t+864e5,n)?"tomorrow":Cs(s,n)}function Rs(e){let t=Math.max(0,Math.round(e/6e4));if(t<1)return"less than a minute";if(t<60)return`${t} min`;let n=Math.floor(t/60);if(n<24)return t%60?`${n} h ${t%60} min`:`${n} h`;let s=Math.floor(n/24);return n%24?`${s} d ${n%24} h`:`${s} d`}function ot(e,t){let n=Date.parse(e);return Number.isNaN(n)?"":`in ${Rs(n-t)}`}function Zt(e,t){let n=Date.parse(e);return Number.isNaN(n)?0:Math.max(0,Math.floor((t-n)/6e4))}var Ne=[{day:"sun",letter:"S",short:"Sun"},{day:"mon",letter:"M",short:"Mon"},{day:"tue",letter:"T",short:"Tue"},{day:"wed",letter:"W",short:"Wed"},{day:"thu",letter:"T",short:"Thu"},{day:"fri",letter:"F",short:"Fri"},{day:"sat",letter:"S",short:"Sat"}],be=[{repeat:"every_day",label:"Every day",days:["sun","mon","tue","wed","thu","fri","sat"]},{repeat:"sun_thu",label:"Sun to Thu",days:["sun","mon","tue","wed","thu"]},{repeat:"fri_sat",label:"Fri, Sat",days:["fri","sat"]},{repeat:"mon_fri",label:"Mon to Fri",days:["mon","tue","wed","thu","fri"]},{repeat:"sat_sun",label:"Sat, Sun",days:["sat","sun"]},{repeat:"once",label:"Once",days:[]}];function lt(e,t){return e==="custom"?t:be.find(n=>n.repeat===e)?.days??[]}function Ie(e,t,n){if(e.repeat==="custom"){let i=new Set(e.days),a=Ne.filter(r=>i.has(r.day)).map(r=>r.short);return a.length?a.join(", "):"No days"}let s=be.find(i=>i.repeat===e.repeat);return e.repeat==="once"&&e.next?`Once, ${We(e.next,t,n)}`:s?.label??e.repeat}var Jt=["mon","tue","wed","thu","fri","sat","sun"];function Le(e){return e.filter(t=>t>=0&&t<7).map(t=>Jt[t])}function Qt(e){return e.map(t=>Jt.indexOf(t)).filter(t=>t>=0).sort((t,n)=>t-n)}function N(e){let t=Math.abs(Math.round(e));return t<60?`${t} min`:t%60?`${Math.floor(t/60)} h ${t%60} min`:`${Math.floor(t/60)} h`}function $e(e,t){return e?`${N(e)} ${e<0?"before":"after"} ${t}`:`At ${t}`}function ie(e,t,n){let s=Date.parse(e);if(Number.isNaN(s))return"";let i=We(e,t,n),a=_(s,n);return i==="today"?`${parseInt(a.slice(0,2),10)>=18?"Tonight":"Today"} ${a}`:`${i.charAt(0).toUpperCase()}${i.slice(1)} ${a}`}function en(e,t){try{return new Intl.DateTimeFormat("en-GB",{weekday:"long",timeZone:t}).format(e)}catch{return new Intl.DateTimeFormat("en-GB",{weekday:"long"}).format(e)}}var Ms=/\.(mp3|wav|caf|aiff?|aifc|ogg|oga|opus|flac|m4a|aac)$/i;function I(e){return!e||e==="random"?"Random":e.replace(Ms,"")}function tn(e){if(e===null)return"length unknown";let t=Math.round(e);return`${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`}function nn(e){return e>=1e6?`${(e/1e6).toFixed(1)} MB`:`${Math.max(1,Math.round(e/1e3))} KB`}function ye(e){return String(e).padStart(2,"0")}function $(e){return e.endsWith("s")?`${e}'`:`${e}'s`}function C(e){return e.length<=1?e.join(""):`${e.slice(0,-1).join(", ")} and ${e[e.length-1]}`}function ae(e,t){return`${e} ${t}${e===1?"":"s"}`}function S(e){return e.snapshot?.hub.triggers??[]}function b(e,t){return t?S(e).find(n=>n.config.id===t):void 0}function X(e,t){return t?e.snapshot?.hub.places.find(n=>n.id===t)?.name??null:null}function sn(e){return e.kind==="event"?"bolt":e.entity.startsWith("sun.")?"sun":"clock"}function an(e,t){if(t.kind==="entity_time")return`Time from ${t.entity}${t.attribute?`, ${t.attribute}`:""}`;let n=t.trigger,s=Array.isArray(n.entity_id)?n.entity_id[0]:n.entity_id,i=R(e.hass,s??""),a=e.hass?.states?.[s??""]?.attributes.unit_of_measurement,r=typeof a=="string"&&a?` ${a}`:"",l;if(n.platform==="numeric_state")l=n.above!==void 0?`goes above ${n.above}${r}`:`goes below ${n.below}${r}`;else{let u=Array.isArray(n.to)?n.to.join(" or "):n.to;l=u?`changes to ${u}`:"changes"}let c=(n.for?.hours??0)*60+(n.for?.minutes??0);return`When ${i} ${l}${c?` for ${N(c)}`:""}`}function Ue(e){let t=e.split(".")[0];return t==="light"?"light":t==="cover"?"cover":t==="climate"?"climate":t==="button"||t==="input_button"?"press":t==="script"?"script":t==="scene"?"scene":"on"}function xe(e){switch(e.kind){case"light":return"sun";case"cover":return"blinds";case"climate":return"snow";case"press":return"button";case"script":return"script";case"scene":return"sun";default:return"power"}}function He(e){return e?`${N(e)} ${e<0?"before":"after"}`:"at the alarm"}function rn(e,t){let n=t.config.when;if(n.kind==="clock")return"Set time";if(t.held)return $e(t.offset??n.offset,b(e,n.trigger)?.config.label??"its trigger");let s=t.effective.trigger_name??b(e,n.trigger)?.name??"a deleted trigger",i=t.effective.trigger&&t.effective.trigger!==n.trigger?" (your place)":"";return $e(t.offset??n.offset,`${s}${i}`)}function Oe(e,t,n,s=t.place){let i=b(e,n),a=i?.config;if(!a||!a.place||!s||a.place===s)return{trigger:i,held:null};let r=a.label.trim().toLowerCase(),l=S(e).find(c=>c.config.place===s&&c.config.kind===a.kind&&c.config.label.trim().toLowerCase()===r);return l?{trigger:l,held:null}:{trigger:void 0,held:`Off in ${X(e,s)??"this place"}: no ${a.label} trigger there`}}function on(e,t,n){return t.alarms.filter(s=>s.config.when.kind==="trigger"&&!!Oe(e,t,s.config.when.trigger,n).held)}function ct(e,t){let n=t.config.when;return n.kind==="trigger"&&b(e,n.trigger)?.config.kind==="event"}function ln(e,t){let n=t.config.actions.map(i=>e.actions.find(a=>a.config.id===i.action)?.config.name).filter(i=>!!i),s=t.effective.devices_text.replace(/^Rings on /,"");return n.length?`${s} \xB7 ${n.length===1?n[0]:ae(n.length,"action")}`:s}function cn(e,t,n){if(!n.held)return null;let s=n.config.when,i=s.kind==="trigger"?b(e,s.trigger)?.config.label:void 0,a=X(e,t.place);return i&&a?`Off in ${a}: no ${i} trigger there`:`Off: ${n.held}`}function zs(e,t){let n=t.next;if(!n)return"No alarm set";let s=[n.name,`${n.estimated?"about ":""}${ot(n.time,e.now)}`];return n.devices.length&&s.push(n.devices.join(", ")),s.join(" \xB7 ")}function Ds(e,t){let n=t.next;return o`<div class="hero">
     <div class="hero-l">Next alarm</div>
-    <div class="hero-t num">${n?A(n.time,e.zone):"--:--"}</div>
-    <div class="hero-s">${vs(e,t)}</div>
-  </div>`}function ks(e,t){if(t.held)return"Held";if(t.config.when.kind==="clock")return t.time;if(it(e,t))return"On event";if(t.next)return A(t.next,e.zone);let n=_(e,t.effective.trigger??t.trigger);return n?.next?A(Date.parse(n.next)+t.offset*6e4,e.zone):"--:--"}function bs(e,t){let n=Re(t,e.now,e.zone);if(!it(e,t))return n;let s=t.config.window;return s?`${s.after} to ${s.before}`:n}function Zt(e,t,n,s=!1){let i=`alarm:${n.config.id}`,a=e.val(i,n.enabled),o=n.config.name||"Alarm",l=ks(e,n),c=l==="On event"||!!n.held,p=n.config.when,h=p.kind==="trigger"&&!_(e,p.trigger),u=n.error??n.held??(h?"Its trigger was deleted: choose another one.":null);return r`<div class="row al ${a?"":"off"}">
+    <div class="hero-t num">${n?_(n.time,e.zone):"--:--"}</div>
+    <div class="hero-s">${zs(e,t)}</div>
+  </div>`}function Ws(e,t){if(t.held)return"--:--";if(t.config.when.kind==="clock")return t.time;if(ct(e,t))return"On event";if(t.next)return _(t.next,e.zone);let n=b(e,t.effective.trigger??t.trigger);return n?.next?_(Date.parse(n.next)+t.offset*6e4,e.zone):"--:--"}function Ns(e,t){let n=Ie(t,e.now,e.zone);if(!ct(e,t))return n;let s=t.config.window;return s?`${s.after} to ${s.before}`:n}function dn(e,t,n,s=!1){let i=`alarm:${n.config.id}`,a=e.val(i,n.enabled),r=n.config.name||"Alarm",l=Ws(e,n),c=l==="On event",u=n.config.when,p=u.kind==="trigger"&&!b(e,u.trigger),h=n.error??cn(e,t,n)??(p?"Its trigger was deleted: choose another one.":null);return o`<div class="row al ${a&&!n.held?"":"off"}">
     <button
       class="rl rowbtn"
       data-alarm=${n.config.id}
-      aria-label="Edit ${o} ${l}"
+      aria-label="Edit ${r} ${l}"
       @click=${()=>e.openEditor(n.config.id)}
     >
-      <span class="t num ${c?"ev":""}">${l}${n.estimated&&!c?r`<small> about</small>`:d}</span>
-      <span class="s"><b class="nm">${o}</b> · ${bs(e,n)}</span>
-      ${s?d:r`<span class="s2">${m(p.kind==="clock"?"clock":"bolt")} ${Xt(e,n)}</span>
-            <span class="s2">${m("bell")} ${Yt(t,n)}</span>`}
-      ${u?r`<span class="s2 warn">${m("info")} ${u}</span>`:d}
+      <span class="t num ${c?"ev":""}">${l}${n.estimated&&!c?o`<small> about</small>`:d}</span>
+      <span class="s"><b class="nm">${r}</b> · ${Ns(e,n)}</span>
+      ${s?d:o`<span class="s2">${g(u.kind==="clock"?"clock":"bolt")} ${rn(e,n)}</span>
+            <span class="s2">${g("bell")} ${ln(t,n)}</span>`}
+      ${h?o`<span class="s2 warn">${g("info")} ${h}</span>`:d}
     </button>
-    ${S(a,`${o} on`,f=>{e.pending={...e.pending,[i]:f},e.call("wakeup/alarm/update",{person:t.id,alarm:n.config.id,changes:{enabled:f}})})}
-  </div>`}function Jt(e,t){let n=t.trash.length,s=e.val("alarms_on",t.defaults.alarms_on);return r`
-    ${ws(e,t)}
-    ${k("Alarms",r`<span class="links">
-        ${n?r`<button class="lnk" data-action="restore" @click=${()=>e.sheet="restore"}>Restore</button
+    ${E(a,`${r} on`,f=>{e.pending={...e.pending,[i]:f},e.call("wakeup/alarm/update",{person:t.id,alarm:n.config.id,changes:{enabled:f}})})}
+  </div>`}function un(e,t){let n=t.trash.length,s=e.val("alarms_on",t.defaults.alarms_on);return o`
+    ${Ds(e,t)}
+    ${w("Alarms",o`<span class="links">
+        ${n?o`<button class="lnk" data-action="restore" @click=${()=>e.sheet="restore"}>Restore</button
               ><span class="dot-sep" aria-hidden="true">·</span>`:d}
         <button class="lnk" data-action="add-alarm" @click=${()=>e.openEditor(null)}>+ Add alarm</button>
       </span>`)}
-    ${s?d:r`<div class="hint warnbox">All of ${t.name}'s alarms are switched off (Settings).</div>`}
-    ${t.alarms.length?r`<div class="card">${t.alarms.map(i=>Zt(e,t,i))}</div>`:r`<div class="card pad s">No alarms yet. An alarm rings at a clock time or at a trigger, such as a prayer time.</div>`}
-  `}function Qt(e,t){let n=t.next;return r`<div class="bed">
+    ${s?d:o`<div class="hint warnbox">All of ${t.name}'s alarms are switched off (Settings).</div>`}
+    ${t.alarms.length?o`<div class="card">${t.alarms.map(i=>dn(e,t,i))}</div>`:o`<div class="card pad s">No alarms yet. An alarm rings at a clock time or at a trigger, such as a prayer time.</div>`}
+  `}function hn(e,t){let n=t.next;return o`<div class="bed">
     <section class="bl" aria-label="Clock">
       <div class="prow">
-        ${e.people.map(s=>r`<button
+        ${e.people.map(s=>o`<button
               class="pc ${s.id===t.id?"sel":""}"
               aria-pressed=${s.id===t.id?"true":"false"}
               @click=${()=>e.pick(s.id)}
             >
-              ${J(s.name,s.picture)}<b>${s.name}</b>
+              ${ne(s.name,s.picture)}<b>${s.name}</b>
             </button>`)}
       </div>
-      <div class="b-clock num">${A(e.now,e.zone)}</div>
+      <div class="b-clock num">${_(e.now,e.zone)}</div>
       <div class="b-next">
-        ${n?`Next: ${n.name} ${A(n.time,e.zone)} \xB7 ${tt(n.time,e.now)}`:"No alarm set"}
+        ${n?`Next: ${n.name} ${_(n.time,e.zone)} \xB7 ${ot(n.time,e.now)}`:"No alarm set"}
       </div>
       <div class="b-acts">
-        <button class="btn" @click=${()=>e.openEditor(null)}>${m("plus")} Alarm</button>
-        <button class="btn ghost" @click=${()=>{e.testRing()}}>${m("bell")} Test ring</button>
+        <button class="btn" @click=${()=>e.openEditor(null)}>${g("plus")} Alarm</button>
+        <button class="btn ghost" @click=${()=>{e.testRing()}}>${g("bell")} Test ring</button>
       </div>
     </section>
     <section class="br" aria-label="Wake-up">
       ${e.renderTabs()}
       <div class="br-body" role="tabpanel">
-        ${e.tab==="alarms"?r`<div class="card">
-              ${t.alarms.map(s=>Zt(e,t,s,!0))}
-              ${t.alarms.length?d:r`<div class="row s">No alarms yet.</div>`}
+        ${e.tab==="alarms"?o`<div class="card">
+              ${t.alarms.map(s=>dn(e,t,s,!0))}
+              ${t.alarms.length?d:o`<div class="row s">No alarms yet.</div>`}
             </div>`:e.renderTab(t)}
       </div>
     </section>
-  </div>`}var en=new Set(["unavailable","unknown"]),$s=400;function b(e){return typeof e=="string"?e:typeof e=="number"?String(e):""}function L(e){let t=e.entity_id;return Array.isArray(t)?b(t[0]):b(t)}function at(e){let t=e.for;return t?(t.hours??0)*60+(t.minutes??0):0}function ve(e){return e.condition_sets.find(t=>t.default)??e.condition_sets.find(t=>t.config.id===e.default_set)}function ot(e){return e?{condition:e.config.condition,conditions:e.config.conditions}:{condition:"and",conditions:[]}}function Q(e,t){return t&&"set"in t?ot(e.condition_sets.find(n=>n.config.id===t.set)??ve(e)):t??ot(ve(e))}async function rt(e,t,n){let s=t.condition_sets.map(i=>i.config.id===t.default_set?{...i.config,condition:n.condition,conditions:n.conditions}:i.config);return!!await e.call("wakeup/condition_sets/set",{person:t.id,sets:s,default_set:t.default_set})}function ge(e,t){let n=i=>P(e.hass,i),s=i=>at(i)?` for ${z(at(i))}`:"";switch(t.condition){case"state":{let i=Array.isArray(t.state)?t.state.map(b).join(" or "):b(t.state);return`${n(L(t))} is ${i}${s(t)}`}case"not":{let i=t.conditions?.[0];return i?.condition==="state"?`${n(L(i))} is not ${b(i.state)}${s(i)}`:"Not: a condition"}case"numeric_state":{let i=[];return t.above!==void 0&&i.push(`above ${b(t.above)}`),t.below!==void 0&&i.push(`below ${b(t.below)}`),`${n(L(t))} is ${i.join(" and ")}`}case"zone":return`${n(L(t))} is at ${n(b(t.zone))}`;case"time":return`Between ${b(t.after)||"00:00"} and ${b(t.before)||"24:00"}`;default:return`A ${t.condition} condition`}}function ys(e){if(e.condition==="time")return"clock";if(e.condition==="zone")return"pin";let t=e.condition==="not"?e.conditions?.[0]:e,n=t?L(t):"";return n.startsWith("climate.")?"snow":e.condition==="numeric_state"?"gauge":n.includes("bed")?"bed":"moon"}function on(e){if(e.condition==="not")return e.conditions?.flatMap(on)??[];let t=e.entity_id;return(Array.isArray(t)?t:[t]).map(b).filter(Boolean)}function xs(e,t,n,s){let i=on(n);if(!i.length)return null;for(let a of s){let o=t.actions.find(l=>l.config.id===a)?.config;if(o&&i.every(l=>o.entities.includes(l))){let l=P(e.hass,i[0]);return`${o.name} changes ${l}, so ${l} is checked once, when the alarm starts.`}}return null}function Ne(e,t,n,s,i,a=[]){let o=!i,l=[];return r`<div class="conds ${o?"greyed":""}">
-    ${$([{value:"and",label:"All of these",disabled:o},{value:"or",label:"Any of these",disabled:o}],n.condition,c=>i?.({...n,condition:c}),"All or any")}
-    ${n.conditions.map((c,p)=>{let h=xs(e,t,c,a);return h&&l.push(h),r`<div class="crow">
+  </div>`}var pn=new Set(["unavailable","unknown"]),Is=400;function x(e){return typeof e=="string"?e:typeof e=="number"?String(e):""}function H(e){let t=e.entity_id;return Array.isArray(t)?x(t[0]):x(t)}function dt(e){let t=e.for;return t?(t.hours??0)*60+(t.minutes??0):0}function ut(e){return(Array.isArray(e.state)?e.state:[e.state]).map(x).filter(Boolean)}function ht(e,t,n){let s=e.hass?.states?.[t];if(!s||!e.hass?.formatEntityState)return n;try{return e.hass.formatEntityState(s,n)||n}catch{return n}}function _e(e){return e.condition_sets.find(t=>t.default)??e.condition_sets.find(t=>t.config.id===e.default_set)}function pt(e){return e?{condition:e.config.condition,conditions:e.config.conditions}:{condition:"and",conditions:[]}}function re(e,t){return t&&"set"in t?pt(e.condition_sets.find(n=>n.config.id===t.set)??_e(e)):t??pt(_e(e))}async function gt(e,t,n){let s=t.condition_sets.map(i=>i.config.id===t.default_set?{...i.config,condition:n.condition,conditions:n.conditions}:i.config);return!!await e.call("wakeup/condition_sets/set",{person:t.id,sets:s,default_set:t.default_set})}function Ae(e,t){let n=i=>R(e.hass,i),s=i=>dt(i)?` for ${N(dt(i))}`:"";switch(t.condition){case"state":{let i=H(t);return`${n(i)} is ${ut(t).map(a=>ht(e,i,a)).join(" or ")}${s(t)}`}case"not":{let i=t.conditions?.[0];if(i?.condition==="state"){let a=H(i);return`${n(a)} is not ${ut(i).map(r=>ht(e,a,r)).join(" or ")}${s(i)}`}return"Not: a condition"}case"numeric_state":{let i=[];return t.above!==void 0&&i.push(`above ${x(t.above)}`),t.below!==void 0&&i.push(`below ${x(t.below)}`),`${n(H(t))} is ${i.join(" and ")}`}case"zone":return`${n(H(t))} is at ${n(x(t.zone))}`;case"time":return`Between ${x(t.after)||"00:00"} and ${x(t.before)||"24:00"}`;default:return`A ${t.condition} condition`}}function Ls(e){if(e.condition==="time")return"clock";if(e.condition==="zone")return"pin";let t=e.condition==="not"?e.conditions?.[0]:e,n=t?H(t):"";return n.startsWith("climate.")?"snow":e.condition==="numeric_state"?"gauge":n.includes("bed")?"bed":"moon"}function vn(e){if(e.condition==="not")return e.conditions?.flatMap(vn)??[];let t=e.entity_id;return(Array.isArray(t)?t:[t]).map(x).filter(Boolean)}function Us(e,t,n,s){let i=vn(n);if(!i.length)return null;for(let a of s){let r=t.actions.find(l=>l.config.id===a)?.config;if(r&&i.every(l=>r.entities.includes(l))){let l=R(e.hass,i[0]);return`${r.name} changes ${l}, so ${l} is checked once, when the alarm starts.`}}return null}function Fe(e,t,n,s,i,a=[]){let r=!i,l=[];return o`<div class="conds ${r?"greyed":""}">
+    ${y([{value:"and",label:"All of these",disabled:r},{value:"or",label:"Any of these",disabled:r}],n.condition,c=>i?.({...n,condition:c}),"All or any")}
+    ${n.conditions.map((c,u)=>{let p=Us(e,t,c,a);return p&&l.push(p),o`<div class="crow">
         <button
           class="rowbtn crow-b"
-          ?disabled=${o}
-          aria-label="Change: ${ge(e,c)}"
-          @click=${()=>tn(e,s,c,p)}
+          ?disabled=${r}
+          aria-label="Change: ${Ae(e,c)}"
+          @click=${()=>fn(e,s,c,u)}
         >
-          ${m(ys(c),"acc")}
-          <span class="pn">${ge(e,c)}</span>
-          ${h?r`<span class="tag">checked once</span>`:d}
+          ${g(Ls(c),"acc")}
+          <span class="pn">${Ae(e,c)}</span>
+          ${p?o`<span class="tag">checked once</span>`:d}
         </button>
-        ${o?d:r`<button
+        ${r?d:o`<button
               class="ib"
-              aria-label="Remove: ${ge(e,c)}"
-              @click=${()=>i?.({...n,conditions:n.conditions.filter((u,f)=>f!==p)})}
+              aria-label="Remove: ${Ae(e,c)}"
+              @click=${()=>i?.({...n,conditions:n.conditions.filter((h,f)=>f!==u)})}
             >
-              ${m("close")}
+              ${g("close")}
             </button>`}
       </div>`})}
-    ${n.conditions.length?d:r`<div class="s pad-v">No conditions: always counts as asleep.</div>`}
-    ${o?d:r`<button class="lnk" data-action="add-condition" @click=${()=>tn(e,s,null,null)}>
-          ${m("plus")} Add a condition
+    ${n.conditions.length?d:o`<div class="s pad-v">No conditions: always counts as asleep.</div>`}
+    ${r?d:o`<button class="lnk" data-action="add-condition" @click=${()=>fn(e,s,null,null)}>
+          ${g("plus")} Add a condition
         </button>`}
-    ${l.map(c=>r`<div class="s">${c}</div>`)}
-  </div>`}function tn(e,t,n,s){let i=e.person,a={where:t,index:s,kind:"state",entity:"",negate:!1,state:"on",forMinutes:0,above:"",below:"",person:i?.person??"",zone:e.snapshot?.hub.home_zone??"zone.home",after:"21:00",before:"12:00",check:null,foreign:null};if(n){let o=n.condition==="not"?n.conditions?.[0]??n:n;o.condition==="state"?Object.assign(a,{kind:"state",entity:L(o),negate:n.condition==="not",state:b(Array.isArray(o.state)?o.state[0]:o.state),forMinutes:at(o)}):n.condition==="numeric_state"?Object.assign(a,{kind:"numeric",entity:L(n),above:b(n.above),below:b(n.below)}):n.condition==="zone"?Object.assign(a,{kind:"zone",person:L(n),zone:b(n.zone)}):n.condition==="time"?Object.assign(a,{kind:"time",after:b(n.after)||"00:00",before:b(n.before)||"23:59"}):a.foreign=ge(e,n)}e.condDraft=a,e.sheet="condition",ln(e)}function rn(e){switch(e.kind){case"state":{if(!e.entity||!e.state)return null;let t={condition:"state",entity_id:e.entity,state:e.state};return e.forMinutes>0&&(t.for={minutes:e.forMinutes}),e.negate?{condition:"not",conditions:[t]}:t}case"numeric":{if(!e.entity||e.above===""&&e.below==="")return null;let t={condition:"numeric_state",entity_id:e.entity};return e.above!==""&&!Number.isNaN(Number(e.above))&&(t.above=Number(e.above)),e.below!==""&&!Number.isNaN(Number(e.below))&&(t.below=Number(e.below)),"above"in t||"below"in t?t:null}case"zone":return e.person&&e.zone?{condition:"zone",entity_id:e.person,zone:e.zone}:null;case"time":return e.after&&e.before?{condition:"time",after:e.after,before:e.before}:null}}var nn;function ln(e){return window.clearTimeout(nn),new Promise(t=>{nn=window.setTimeout(async()=>{let n=e.condDraft,s=e.person,i=n?rn(n):null;if(!n||!s||!i){n&&(e.condDraft={...n,check:null}),t();return}try{let o=(await e.hass?.callWS({type:"wakeup/conditions/check",person:s.id,conditions:{condition:"and",conditions:[i]}}))?.items[0],l=o?.result,c=l==null?"unknown (left out)":l?"true":"false";e.condDraft===n&&(e.condDraft={...n,check:`Right now: ${o?.text??ge(e,i)}: ${c}.`})}catch(a){let o=a&&typeof a=="object"&&"message"in a?String(a.message):"";e.condDraft===n&&(e.condDraft={...n,check:`Home Assistant refuses it: ${o}`})}t()},$s)})}function E(e,t){e.condDraft&&(e.condDraft={...e.condDraft,...t},ln(e))}function sn(e,t){let n=e.hass?.states?.[t];if(!n)return["on","off"];let s=t.split(".")[0],i=n.attributes,a;return s==="climate"&&Array.isArray(i.hvac_modes)?a=i.hvac_modes.map(b):(s==="input_select"||s==="select")&&Array.isArray(i.options)?a=i.options.map(b):s==="person"||s==="device_tracker"?a=["home","not_home"]:s==="media_player"?a=["playing","paused","idle","off"]:s==="cover"?a=["open","closed"]:s==="lock"?a=["locked","unlocked"]:a=["on","off"],!en.has(n.state)&&!a.includes(n.state)&&(a=[...a,n.state]),a.filter(o=>o&&!en.has(o))}var As=(e,t,n)=>!Number.isNaN(Number(n))||typeof t.unit_of_measurement=="string";async function an(e,t=!1){let n=e.condDraft,s=e.person;if(!n||!s)return;let i=t?null:rn(n);if(!t&&!i){e.toast("Fill in the condition first");return}let a=o=>{let l=[...o.conditions];return n.index===null?i&&l.push(i):i?l[n.index]=i:l.splice(n.index,1),{...o,conditions:l}};n.where==="alarm"&&e.draft?(e.draft={...e.draft,conditions:a(Q(s,e.draft.conditions))},e.closeSheet()):n.where==="person"&&await rt(e,s,a(ot(ve(s))))&&e.closeSheet()}function _s(e){e.closeSheet()}function cn(e){let t=e.condDraft;if(!t)return r``;let n=e.person,s=[{value:"state",label:"Entity state"},{value:"numeric",label:"Number"},{value:"zone",label:"At a place (zone)"},{value:"time",label:"Time window"}],i;if(t.kind==="state")i=r`<span class="lbl">Entity</span>
+    ${l.map(c=>o`<div class="s">${c}</div>`)}
+  </div>`}function fn(e,t,n,s){let i=e.person,a={where:t,index:s,kind:"state",entity:"",negate:!1,states:[],other:null,known:null,forMinutes:0,above:"",below:"",person:i?.person??"",zone:e.snapshot?.hub.home_zone??"zone.home",after:"21:00",before:"12:00",check:null,foreign:null};if(n){let r=n.condition==="not"?n.conditions?.[0]??n:n;r.condition==="state"?Object.assign(a,{kind:"state",entity:H(r),negate:n.condition==="not",states:ut(r),forMinutes:dt(r)}):n.condition==="numeric_state"?Object.assign(a,{kind:"numeric",entity:H(n),above:x(n.above),below:x(n.below)}):n.condition==="zone"?Object.assign(a,{kind:"zone",person:H(n),zone:x(n.zone)}):n.condition==="time"?Object.assign(a,{kind:"time",after:x(n.after).slice(0,5)||"00:00",before:x(n.before).slice(0,5)||"23:59"}):a.foreign=Ae(e,n)}e.condDraft=a,e.sheet="condition",bn(e),a.entity&&a.kind==="state"&&wn(e,a.entity)}var ft=new Map;async function wn(e,t){let n=ft.get(t);if(!n)try{n=(await e.hass?.callWS({type:"wakeup/entity/states",entity_id:t}))?.states??[],ft.set(t,n)}catch{n=$n(e,t)}let s=e.condDraft;s&&s.entity===t&&(e.condDraft={...s,known:n})}function Hs(e){let t=e.other?.trim();return[...new Set([...e.states,...t?[t]:[]])]}function kn(e){switch(e.kind){case"state":{let t=Hs(e);if(!e.entity||!t.length)return null;let n={condition:"state",entity_id:e.entity,state:t.length===1?t[0]:t};return e.forMinutes>0&&(n.for={minutes:e.forMinutes}),e.negate?{condition:"not",conditions:[n]}:n}case"numeric":{if(!e.entity||e.above===""&&e.below==="")return null;let t={condition:"numeric_state",entity_id:e.entity};return e.above!==""&&!Number.isNaN(Number(e.above))&&(t.above=Number(e.above)),e.below!==""&&!Number.isNaN(Number(e.below))&&(t.below=Number(e.below)),"above"in t||"below"in t?t:null}case"zone":return e.person&&e.zone?{condition:"zone",entity_id:e.person,zone:e.zone}:null;case"time":return e.after&&e.before&&e.after!==e.before?{condition:"time",after:e.after,before:e.before}:null}}var gn;function bn(e){return window.clearTimeout(gn),new Promise(t=>{gn=window.setTimeout(async()=>{let n=e.condDraft,s=e.person,i=n?kn(n):null;if(!n||!s||!i){n&&(e.condDraft={...n,check:null}),t();return}try{let r=(await e.hass?.callWS({type:"wakeup/conditions/check",person:s.id,conditions:{condition:"and",conditions:[i]}}))?.items[0],l=r?.result,c=l==null?"unknown (left out)":l?"true":"false";e.condDraft===n&&(e.condDraft={...n,check:`Right now: ${r?.text??Ae(e,i)}: ${c}.`})}catch(a){let r=a&&typeof a=="object"&&"message"in a?String(a.message):"";e.condDraft===n&&(e.condDraft={...n,check:`Home Assistant refuses it: ${r}`})}t()},Is)})}function T(e,t){e.condDraft&&(e.condDraft={...e.condDraft,...t},bn(e))}function $n(e,t){let n=e.hass?.states?.[t];if(!n)return["on","off"];let s=t.split(".")[0],i=n.attributes,a;return s==="climate"&&Array.isArray(i.hvac_modes)?a=i.hvac_modes.map(x):(s==="input_select"||s==="select")&&Array.isArray(i.options)?a=i.options.map(x):s==="person"||s==="device_tracker"?a=["home","not_home"]:s==="media_player"?a=["playing","paused","idle","off"]:s==="cover"?a=["open","closed"]:s==="lock"?a=["locked","unlocked"]:a=["on","off"],!pn.has(n.state)&&!a.includes(n.state)&&(a=[...a,n.state]),a.filter(r=>r&&!pn.has(r))}var Os=(e,t,n)=>!Number.isNaN(Number(n))||typeof t.unit_of_measurement=="string";async function mn(e,t=!1){let n=e.condDraft,s=e.person;if(!n||!s)return;let i=t?null:kn(n);if(!t&&!i){e.toast("Fill in the condition first");return}let a=r=>{let l=[...r.conditions];return n.index===null?i&&l.push(i):i?l[n.index]=i:l.splice(n.index,1),{...r,conditions:l}};n.where==="alarm"&&e.draft?(e.draft={...e.draft,conditions:a(re(s,e.draft.conditions))},e.closeSheet()):n.where==="person"&&await gt(e,s,a(pt(_e(s))))&&e.closeSheet()}function Fs(e){e.closeSheet()}function yn(e){let t=e.condDraft;if(!t)return o``;let n=e.person,s=[{value:"state",label:"Entity state"},{value:"numeric",label:"Number"},{value:"zone",label:"At a place (zone)"},{value:"time",label:"Time window"}],i;if(t.kind==="state"){let a=t.entity?t.known??$n(e,t.entity):[],r=[...new Set([...a,...t.states])],l=p=>T(e,{states:t.states.includes(p)?t.states.filter(h=>h!==p):[...t.states,p]}),c=e.hass?.states?.[t.entity],u=!!c&&typeof c.attributes.unit_of_measurement=="string"&&!Number.isNaN(Number(c.state));i=o`<span class="lbl">Entity</span>
       <wk-entity-picker
         label="Entity"
         .source=${e.states}
         .filter=${null}
         .value=${t.entity}
-        @picked=${a=>{let o=sn(e,a.detail.value);E(e,{entity:a.detail.value,state:o.includes(t.state)?t.state:o[0]??"on"})}}
+        @picked=${p=>{let h=p.detail.value;T(e,{entity:h,states:[],other:null,known:ft.get(h)??null}),wn(e,h)}}
       ></wk-entity-picker>
+      ${u?o`<div class="s">${R(e.hass,t.entity)} is a number:
+            <button class="lnk inl" @click=${()=>T(e,{kind:"numeric"})}>compare it as a Number</button>.</div>`:d}
       <span class="lbl">Is</span>
-      ${$([{value:"is",label:"is"},{value:"not",label:"is not"}],t.negate?"not":"is",a=>E(e,{negate:a==="not"}),"Is or is not")}
-      <div class="chips" role="radiogroup" aria-label="State">
-        ${sn(e,t.entity).map(a=>r`<button
-              class="rep ${t.state===a?"on":""}"
-              role="radio"
-              aria-checked=${t.state===a?"true":"false"}
-              @click=${()=>E(e,{state:a})}
-            >
-              ${a}
-            </button>`)}
-      </div>
+      ${y([{value:"is",label:"is"},{value:"not",label:"is not"}],t.negate?"not":"is",p=>T(e,{negate:p==="not"}),"Is or is not")}
+      ${t.entity?o`<div class="chips" role="group" aria-label="States">
+              ${r.map(p=>{let h=t.states.includes(p);return o`<button class="rep ${h?"on":""}" aria-pressed=${h?"true":"false"} data-state=${p} @click=${()=>l(p)}>
+                  ${ht(e,t.entity,p)}
+                </button>`})}
+              <button
+                class="rep dash ${t.other!==null?"on":""}"
+                aria-pressed=${t.other!==null?"true":"false"}
+                data-action="other-value"
+                @click=${()=>T(e,{other:t.other===null?"":null})}
+              >
+                Other value
+              </button>
+            </div>
+            ${t.other!==null?o`<input class="in" aria-label="Other value" placeholder="The state as Home Assistant stores it" .value=${t.other}
+                  @input=${p=>T(e,{other:p.target.value})} />`:d}
+            <div class="s">
+              ${t.known===null?"Reading the entity's states\u2026 ":""}States from the entity's own list and the last 10 days. Pick more than
+              one for "any of these".
+            </div>`:o`<div class="s">Choose an entity: its states show here.</div>`}
       <span class="lbl">For at least</span>
-      ${x(t.forMinutes,"For at least, minutes",0,240,1,a=>E(e,{forMinutes:a}),"min")}`;else if(t.kind==="numeric")i=r`<span class="lbl">Entity</span>
+      ${A(t.forMinutes,"For at least, minutes",0,240,1,p=>T(e,{forMinutes:p}),"min")}`}else if(t.kind==="numeric")i=o`<span class="lbl">Entity</span>
       <wk-entity-picker
         label="Entity with a number"
         .source=${e.states}
-        .filter=${As}
+        .filter=${Os}
         .value=${t.entity}
-        @picked=${a=>E(e,{entity:a.detail.value})}
+        @picked=${a=>T(e,{entity:a.detail.value})}
       ></wk-entity-picker>
       <div class="grid2">
         <label class="f"
           ><span class="lbl">Above</span
-          ><input class="in" inputmode="decimal" .value=${t.above} @input=${a=>E(e,{above:a.target.value.trim()})}
+          ><input class="in" inputmode="decimal" .value=${t.above} @input=${a=>T(e,{above:a.target.value.trim()})}
         /></label>
         <label class="f"
           ><span class="lbl">Below</span
-          ><input class="in" inputmode="decimal" .value=${t.below} @input=${a=>E(e,{below:a.target.value.trim()})}
+          ><input class="in" inputmode="decimal" .value=${t.below} @input=${a=>T(e,{below:a.target.value.trim()})}
         /></label>
       </div>
-      <div class="s">Fill in one or both.</div>`;else if(t.kind==="zone")i=r`<span class="lbl">Person</span>
+      <div class="s">Fill in one or both.</div>`;else if(t.kind==="zone")i=o`<span class="lbl">Person</span>
       <wk-entity-picker
         label="Person"
         .source=${e.states}
         .filter=${a=>a.startsWith("person.")||a.startsWith("device_tracker.")}
         .value=${t.person}
-        @picked=${a=>E(e,{person:a.detail.value})}
+        @picked=${a=>T(e,{person:a.detail.value})}
       ></wk-entity-picker>
       <span class="lbl">Zone</span>
       <wk-entity-picker
@@ -1917,403 +2034,100 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
         .source=${e.states}
         .filter=${a=>a.startsWith("zone.")}
         .value=${t.zone}
-        @picked=${a=>E(e,{zone:a.detail.value})}
+        @picked=${a=>T(e,{zone:a.detail.value})}
       ></wk-entity-picker>
-      <div class="s">For example ${n?y(n.name):"the person's"} phone at Home: away means no ring.</div>`;else{let a=t.before<t.after;i=r`<div class="grid2">
-        <label class="f"
-          ><span class="lbl">From</span
-          ><input class="in num" type="time" .value=${t.after} @change=${o=>E(e,{after:o.target.value})}
-        /></label>
-        <label class="f"
-          ><span class="lbl">Until</span
-          ><input class="in num" type="time" .value=${t.before} @change=${o=>E(e,{before:o.target.value})}
-        /></label>
-      </div>
+      <div class="s">For example ${n?$(n.name):"the person's"} phone at Home: away means no ring.</div>`;else{let a=t.before<t.after;i=o`${se("From",t.after,r=>T(e,{after:r}))} ${se("Until",t.before,r=>T(e,{before:r}))}
       <div class="s">
-        ${a?`Crosses midnight: from ${t.after} in the evening until ${t.before} the next day.`:`From ${t.after} until ${t.before} the same day.`}
-      </div>`}return r`<div class="ebar sh">
-      <button class="lnk" @click=${()=>_s(e)}>Cancel</button>
+        ${t.after===t.before?"From and Until must differ.":a?`Crosses midnight: from ${t.after} in the evening until ${t.before} the next day.`:`From ${t.after} until ${t.before} the same day.`}
+      </div>`}return o`<div class="ebar sh">
+      <button class="lnk" @click=${()=>Fs(e)}>Cancel</button>
       <h2>${t.index===null?"Add condition":"Change condition"}</h2>
-      <button class="lnk strong" data-action="save-condition" @click=${()=>{an(e)}}>${t.index===null?"Add":"Save"}</button>
+      <button class="lnk strong" data-action="save-condition" @click=${()=>{mn(e)}}>${t.index===null?"Add":"Save"}</button>
     </div>
     <div class="form-sheet">
       <span class="lbl">Kind</span>
       <div class="chips" role="radiogroup" aria-label="Kind">
-        ${s.map(a=>r`<button
+        ${s.map(a=>o`<button
               class="rep ${t.kind===a.value?"on":""}"
               role="radio"
               aria-checked=${t.kind===a.value?"true":"false"}
-              @click=${()=>E(e,{kind:a.value})}
+              @click=${()=>T(e,{kind:a.value})}
             >
               ${a.label}
             </button>`)}
       </div>
-      ${t.foreign?r`<div class="hint warnbox">"${t.foreign}" was made outside this view and cannot be shown here. Saving replaces it with the condition below; Cancel keeps it.</div>`:d}
+      ${t.foreign?o`<div class="hint warnbox">"${t.foreign}" was made outside this view and cannot be shown here. Saving replaces it with the condition below; Cancel keeps it.</div>`:d}
       ${i}
-      ${t.check?r`<div class="s now">${t.check}</div>`:d}
-      ${t.index!==null?r`<button class="danger" @click=${()=>{an(e,!0)}}>${m("trash")} Remove condition</button>`:d}
-    </div>`}var Ss={phone:"phone",media:"speaker",tts:"voice",siren:"siren",alexa:"speaker",script:"script"},un="Good morning {name}. It is {time}.",V=[{id:"amzn_sfx_church_bell_1x_02",label:"Church bell"},{id:"amzn_sfx_doorbell_chime_01",label:"Doorbell chime"},{id:"amzn_sfx_bell_short_chime_02",label:"Short chime"},{id:"amzn_sfx_trumpet_bugle_04",label:"Bugle"},{id:"amzn_sfx_rooster_crow_01",label:"Rooster"},{id:"amzn_sfx_birds_chirping_01",label:"Birds"},{id:"amzn_sfx_buzzer_small_01",label:"Buzzer"},{id:"amzn_sfx_clock_ticking_01",label:"Clock ticking"}];function we(e){return e.config.way==="alexa"&&e.config.alexa_type==="sound"}function Ts(e){return V.find(t=>t.id===e)?.label??e}function pn(e){return e.config.way==="phone"&&e.os==="android"}function hn(e){let t=e.config.way;return t==="media"||t==="script"||t==="phone"&&e.os!=="android"}function fn(e){let t=e.config.way;return t==="media"||t==="tts"||t==="siren"||t==="phone"&&e.os==="ios"}function Es(e){switch(e.config.way){case"phone":return e.os==="ios"?"iPhone critical alert":e.os==="android"?e.config.open_view==="sound"?"Android alarm":"Android alarm, opens this view":e.target==="person"?"Every Companion phone of the person":"Phone notification";case"media":return"Media player plays a sound";case"tts":return"Speaks a message";case"siren":return"Siren";case"alexa":return e.config.alexa_type==="sound"?"Alexa sound":e.config.alexa_type==="tts"?"Alexa speaks":"Alexa announcement";case"script":return"Runs a script"}}function Cs(e,t){let n=[];pn(t)&&n.push("Sound set on the device");let s=e.val(`ring_sound:${t.key}`,t.sound);hn(t)&&n.push(s==="random"?"Random sound":N(s));let i=e.val(`volume:${t.key}`,t.volume);return fn(t)&&i!==null&&n.push(`volume ${Math.round(i*100)} %`),t.config.way==="siren"&&t.config.tone&&n.push(`Tone: ${t.config.tone}`),we(t)?n.push(Ts(t.config.sounds?.[0]??V[0].id)):(t.config.way==="tts"||t.config.way==="alexa")&&n.push(`"${t.config.message??un}"`),n.join(" \xB7 ")}async function Ie(e,t,n){return!!await e.call("wakeup/devices/set",{person:t.id,devices:n})}function ee(e,t,n,s){let i=t.devices.map(a=>a.id===n.id?{...a.config,...s}:a.config);Ie(e,t,i)}async function Ps(e,t,n){let s=t.devices.map(a=>a.config),i=t.devices.filter(a=>a.id!==n.id).map(a=>a.config);await Ie(e,t,i)&&(e.setUi("device",null),e.undo(`Removed ${n.label}`,()=>{Ie(e,t,s)}))}function Rs(e,t,n){let s=e.admin,i=e.val(`volume:${n.key}`,n.volume),a=i===null?100:Math.round(i*100),o=e.snapshot?.hub,l=[{value:"random",label:"Random"},...(o?.sounds??[]).map(h=>({value:h,label:N(h)}))],c=e.val(`ring_sound:${n.key}`,n.sound),p=e.targets?.sirens.find(h=>h.entity===n.config.entity)?.tones??[];return r`<div class="exp" id="dev-${n.id}">
-    ${pn(n)&&s?r`<span class="lbl">When it rings</span>
-          ${$([{value:"sound",label:"Sound only"},{value:"sound_view",label:"Sound and open the view"}],n.config.open_view??"sound_view",h=>ee(e,t,n,{open_view:h}),"When it rings")}
-          <div class="f row0 tight">
-            <span class="s">Alarm volume to full before it rings</span>
-            ${S(n.config.alarm_stream_max??!0,"Alarm volume to full",h=>ee(e,t,n,{alarm_stream_max:h}))}
-          </div>`:d}
-    ${fn(n)?r`<label class="lbl" for="vol-${n.id}">Volume <span class="num">${a} %</span></label>
-          <input
-            id="vol-${n.id}"
-            class="slider"
-            type="range"
-            min="0"
-            max="100"
-            step="5"
-            .value=${String(a)}
-            style="--val: ${a}%"
-            @input=${h=>{let u=h.target;u.style.setProperty("--val",`${u.value}%`)}}
-            @change=${h=>{let u=parseInt(h.target.value,10)/100;e.setSettings({volume:{[n.key]:u}},`volume:${n.key}`,u)}}
-          />`:d}
-    ${hn(n)?r`<span class="lbl">Sound</span>
-          ${C(c,l,h=>{e.setSettings({ring_sound:{[n.key]:h}},`ring_sound:${n.key}`,h)},"Sound")}`:d}
-    ${s&&(n.config.way==="tts"||n.config.way==="alexa"&&!we(n))?r`<label class="lbl" for="msg-${n.id}">Message</label>
-          <input
-            id="msg-${n.id}"
-            class="in"
-            .value=${n.config.message??un}
-            @change=${h=>ee(e,t,n,{message:h.target.value})}
-          />
-          <div class="s">{name}, {alarm} and {time} are filled in.</div>`:d}
-    ${s&&n.config.way==="alexa"?r`<span class="lbl">Alexa</span>
-          ${$([{value:"announce",label:"Announce"},{value:"tts",label:"Speak"},{value:"sound",label:"Alexa sound"}],n.config.alexa_type??"announce",h=>ee(e,t,n,{alexa_type:h}),"Alexa")}
-          ${we(n)?r`<span class="lbl">Sound</span>
-                ${C(n.config.sounds?.[0]??V[0].id,[...V.map(h=>({value:h.id,label:h.label})),...n.config.sounds?.[0]&&!V.some(h=>h.id===n.config.sounds?.[0])?[{value:n.config.sounds[0],label:n.config.sounds[0]}]:[]],h=>ee(e,t,n,{sounds:[h]}),"Alexa sound")}
-                <div class="s">An Echo plays Alexa's own sounds (Amazon's built-in ones), not the sounds you upload. Each alarm can pick another.</div>`:r`<div class="s">An Echo cannot play uploaded sounds; choose Alexa sound for one of Amazon's built-in sounds.</div>`}`:d}
-    ${s&&n.config.way==="siren"&&p.length?r`<span class="lbl">Tone</span>
-          ${C(n.config.tone??"",[{value:"",label:"The siren's default"},...p.map(h=>({value:h,label:h}))],h=>ee(e,t,n,{tone:h||void 0}),"Tone")}`:d}
-    <div class="exp-btns">
-      <button class="btn" data-action="test-device" @click=${()=>{e.testRing(n.id)}}>Test this device</button>
-      ${s?r`<button class="btn ghost" @click=${()=>{Ps(e,t,n)}}>Remove</button>`:d}
-    </div>
-  </div>`}function Ms(e,t,n){let s=`ring_on:${n.key}`,i=e.val(s,n.on),a=e.ui.device===n.id,o=n.result&&n.result!=="ok"?n.result:null;return r`<div class="row dev ${i?"":"off"} ${a?"open":""}">
-      <button
-        class="rowbtn devbtn"
-        data-device=${n.id}
-        aria-expanded=${a?"true":"false"}
-        aria-controls="dev-${n.id}"
-        @click=${()=>{e.setUi("device",a?null:n.id),!a&&e.admin&&e.loadTargets()}}
-      >
-        <span class="dk">${m(Ss[n.config.way])}</span>
-        <span class="rl">
-          <span class="pn">${n.label}</span>
-          <span class="s">${Es(n)}</span>
-          <span class="s2">${Cs(e,n)}</span>
-          ${o?r`<span class="s2 warn">Last ring: ${o}</span>`:d}
-        </span>
-      </button>
-      ${S(i,`${n.label} rings`,l=>{e.setSettings({ring_on:{[n.key]:l}},s,l)})}
-    </div>
-    ${a?Rs(e,t,n):d}`}function mn(e,t){return r`
-    ${k(`Ring devices for ${t.name}`)}
-    ${t.devices.length?r`<div class="card">${t.devices.map(n=>Ms(e,t,n))}</div>`:r`<div class="card pad s">
-          No ring device chosen: Wake-up rings ${y(t.name)} Companion phones.
-        </div>`}
-    ${e.admin?r`<button
-          class="addrow"
-          data-action="add-device"
-          @click=${()=>{e.sheet="add-device",e.loadTargets(!0)}}
-        >
-          ${m("plus")} Add a device <span class="s">phone, speaker, TTS, siren, Alexa, script</span>
-        </button>`:d}
-    <div class="hint">These are the devices an alarm can ring. Each alarm picks which ones, and a sound for each.</div>
-    <div class="hint">If nothing can ring, Wake-up shows a notification in Home Assistant.</div>
-  `}var dn=[{value:"phone",label:"Phone"},{value:"speaker",label:"Speaker"},{value:"tts",label:"TTS"},{value:"siren",label:"Siren"},{value:"alexa",label:"Alexa"},{value:"script",label:"Script"}];function gn(e){let t=e.person,n=e.targets;if(!t)return r``;if(!n)return r`<div class="hint">Loading the home's devices…</div>`;let s=e.ui.addKind??"phone",i=t.devices.map(u=>u.config),a=u=>i.some(f=>f.way===u.way&&(u.device_id?f.device_id===u.device_id:f.entity===u.entity)),o=e.snapshot?.hub.tts_engine??null,l;if(s==="phone")l=[{label:`All of ${y(t.name)} phones`,config:{entity:t.person,way:"phone"}},...n.phones.map(u=>({label:`${u.name}${u.os==="ios"?" (iPhone)":u.os==="android"?" (Android)":""}`,config:{device_id:u.device_id,way:"phone"}}))];else if(s==="speaker")l=n.media_players.filter(u=>!u.alexa).map(u=>({label:u.name,config:{entity:u.entity,way:"media"}}));else if(s==="tts"){let u=o??n.tts[0]?.entity;l=n.media_players.filter(f=>!f.alexa).map(f=>({label:f.name,config:{entity:f.entity,way:"tts",...u&&!o?{tts_engine:u}:{}}}))}else s==="alexa"?l=n.media_players.filter(u=>u.alexa).map(u=>({label:u.name,config:{entity:u.entity,way:"alexa"}})):s==="siren"?l=n.sirens.map(u=>({label:u.name,config:{entity:u.entity,way:"siren"}})):l=n.scripts.map(u=>({label:u.name,config:{entity:u.entity,way:"script",script:u.entity}}));let c=l.filter(u=>!a(u.config)),p=async u=>{await Ie(e,t,[...i,u.config])&&(e.sheet=null,e.toast(`Added ${u.label}`))},h=c.map((u,f)=>({value:String(f),name:u.label,detail:u.config.entity??(u.config.device_id?"Phone with the Companion app":""),words:u.config.entity??""}));return r`
-    ${$(dn,s,u=>e.setUi("addKind",u),"Kind of device")}
-    ${s==="tts"&&!o&&!n.tts.length?r`<div class="hint warnbox">Home Assistant has no text-to-speech engine yet.</div>`:d}
-    ${s==="alexa"?r`<div class="hint">An Echo announces, speaks a message, or plays one of Alexa's own sounds (not uploads).</div>`:d}
-    ${c.length?r`<wk-entity-picker
-          label="Device to add"
-          placeholder="Search ${dn.find(u=>u.value===s)?.label.toLowerCase()??"devices"}"
-          .items=${h}
-          .value=${""}
-          always
-          @picked=${u=>{let f=c[parseInt(u.detail.value,10)];f&&p(f)}}
-        ></wk-entity-picker>
-        <div class="s pad-v">${c.length} to choose from: type to search, then tap one to add it.</div>`:r`<div class="card flat pad s">Nothing of this kind to add.</div>`}
-  `}var zs=24,Ds=1500,bn=720,Ws=[5,10,15,20,25,30,35,40,45,50,55,60,"indefinite"],q={part:null,startY:0,startValue:0},ke={text:"",at:0};function v(e,t){e.draft&&(e.draft={...e.draft,...t})}function vn(e,t){return(e%t+t)%t}function $n(e,t,n){let s=n?t.alarms.find(p=>p.config.id===n):void 0;if(n&&!s)return null;if(!s)return{id:null,name:"",whenKind:"clock",hour:7,minute:0,trigger:null,offset:0,before:!1,repeat:"once",days:[],window:null,conditions:null,devices:null,ring_minutes:null,snooze:null,actions:[],sound:"random",enabled:!0};let i=s.config,a=i.when.kind==="clock"?s.time||i.when.time:"07:00",[o,l]=a.split(":").map(p=>parseInt(p,10)),c=i.when.kind==="trigger"?s.offset:0;return{id:i.id,name:i.name,whenKind:i.when.kind,hour:o||0,minute:l||0,trigger:i.when.kind==="trigger"?i.when.trigger:null,offset:Math.abs(c),before:c<0,repeat:s.repeat,days:s.repeat==="custom"?Me(i.days):[],window:i.window,conditions:i.conditions,devices:i.devices,ring_minutes:i.ring_minutes,snooze:i.snooze,actions:i.actions.map(p=>({...p})),sound:s.sound,enabled:s.enabled}}function wn(e,t,n,s){let i=t==="hour"?"Hour":"Minute",a=u=>v(e,{[t]:vn(u,s)}),o=u=>{let f=t==="minute"?5:3,w={ArrowUp:1,ArrowDown:-1,PageUp:f,PageDown:-f};if(u.key in w)u.preventDefault(),a(n+w[u.key]);else if(u.key==="Home"||u.key==="End")u.preventDefault(),a(u.key==="Home"?0:s-1);else if(/^[0-9]$/.test(u.key)){u.preventDefault();let X=Date.now()-ke.at>Ds;ke.text=X?u.key:(ke.text+u.key).slice(-2),ke.at=Date.now();let pt=parseInt(ke.text,10);pt<s&&a(pt)}},l=u=>{q.part=t,q.startY=u.clientY,q.startValue=n,u.currentTarget.setPointerCapture(u.pointerId)},c=u=>{if(q.part!==t)return;let f=vn(q.startValue+Math.round((q.startY-u.clientY)/zs),s);f!==n&&v(e,{[t]:f})},p=()=>{q.part=null},h=u=>{u.preventDefault(),a(n+(u.deltaY<0?1:-1))};return r`<span
-    class="tbox num"
-    role="spinbutton"
-    tabindex="0"
-    data-part=${t}
-    aria-label=${i}
-    aria-valuemin="0"
-    aria-valuemax=${s-1}
-    aria-valuenow=${n}
-    aria-valuetext=${K(n)}
-    @keydown=${o}
-    @pointerdown=${l}
-    @pointermove=${c}
-    @pointerup=${p}
-    @pointercancel=${p}
-    @wheel=${h}
-    >${K(n)}</span
-  >`}function Ns(e,t){return r`<div class="tboxes" role="group" aria-label="Time">
-      ${wn(e,"hour",t.hour,24)}<span class="tsep num" aria-hidden="true">:</span>${wn(e,"minute",t.minute,60)}
-    </div>
-    <div class="s c">Swipe up or down, or use the arrow keys, to change it.</div>`}function Is(e,t,n){let s=_(e,n.trigger);if(!s)return d;if(s.config.kind==="event")return r`<div class="s">Rings ${n.offset?`${z(n.offset)} after`:"when"} ${s.name} happens; its time is not known ahead.</div>`;if(!s.next)return r`<div class="s warn">${s.name} has no time now${s.error?`: ${s.error}`:""}.</div>`;let i=n.before?-n.offset:n.offset,a=n.id?t.alarms.find(w=>w.config.id===n.id):void 0,l=a&&a.config.when.kind==="trigger"&&a.config.when.trigger===n.trigger&&a.offset===i&&a.next?Date.parse(a.next):Date.parse(s.next)+i*6e4;for(;l<e.now;)l+=864e5;let c=new Date(l).toISOString(),p=Ce(c,e.now,e.zone),h=i<0?"\u2212":"+",u=s.config.label,f=s.config.place?" Follows your place.":"";return r`<div class="s">
-    Rings at <b class="acc">${A(l,e.zone)} ${p}, ${Ft(l,e.zone)}</b>
-    (${u} ${A(s.next,e.zone)}${i?` ${h} ${z(i)}`:""}).${f}
-  </div>`}function Ls(e,t,n){let s=I(e),i=s.map(l=>({value:l.config.id,name:l.name,detail:l.config.kind==="event"?"When something happens":l.error?l.error:`Time from ${l.config.entity}`,aside:l.config.kind==="event"?"On event":l.next?he(l.next,e.now,e.zone):""})),a=_(e,n.trigger),o=a?.config.kind==="event";return s.length?r`<wk-entity-picker
-      label="Trigger"
-      placeholder="Search triggers"
-      .items=${i}
-      .value=${n.trigger??""}
-      @picked=${l=>{let p=_(e,l.detail.value)?.config.kind==="event";v(e,{trigger:l.detail.value,before:p?!1:n.before,window:p?n.window:null})}}
-    ></wk-entity-picker>
-    ${n.trigger&&!a?r`<div class="s warn">The chosen trigger was deleted: choose another one.</div>`:d}
-    <div class="offrow">
-      ${x(n.offset,"Minutes from the trigger",0,bn,5,l=>v(e,{offset:l}),"min")}
-      ${$([{value:"before",label:"Before",disabled:o},{value:"after",label:"After"}],n.before&&!o?"before":"after",l=>v(e,{before:l==="before"}),"Before or after")}
-    </div>
-    ${Is(e,t,n)}
-    ${o?r`<div class="f row0 tight">
-            <span class="s">Only when it happens between</span>
-            ${S(!!n.window,"Only within a time window",l=>v(e,{window:l?{after:"05:00",before:"10:00"}:null}))}
-          </div>
-          ${n.window?r`<div class="grid2">
-                <input class="in num" type="time" aria-label="From" .value=${n.window.after}
-                  @change=${l=>v(e,{window:{...n.window,after:l.target.value}})} />
-                <input class="in num" type="time" aria-label="Until" .value=${n.window.before}
-                  @change=${l=>v(e,{window:{...n.window,before:l.target.value}})} />
-              </div>`:d}`:d}`:r`<div class="s">
-      No triggers yet. ${e.admin?r`Add one in <button class="lnk inl" @click=${()=>{e.draft=null,e.openTab("triggers")}}>Triggers</button>.`:"An admin adds them in Triggers."}
-    </div>`}function Us(e){if(!e.length)return{repeat:"once",days:[]};let t=new Set(e),n=pe.find(s=>s.days.length===t.size&&s.days.every(i=>t.has(i)));return n?{repeat:n.repeat,days:[]}:{repeat:"custom",days:e}}function Hs(e,t){let n=new Set(nt(t.repeat,t.days));return r`<div class="chips" role="radiogroup" aria-label="Repeat">
-      ${[...pe,{repeat:"custom",label:"Custom",days:[]}].map(s=>r`<button
-            class="rep ${t.repeat===s.repeat?"on":""}"
-            role="radio"
-            aria-checked=${t.repeat===s.repeat?"true":"false"}
-            @click=${()=>v(e,s.repeat==="custom"?{repeat:"custom",days:nt(t.repeat,t.days)}:{repeat:s.repeat,days:[]})}
-          >
-            ${s.label}
-          </button>`)}
-    </div>
-    <div class="days" role="group" aria-label="Days">
-      ${Pe.map(s=>r`<button
-            class="day ${n.has(s.day)?"on":""}"
-            aria-pressed=${n.has(s.day)?"true":"false"}
-            aria-label=${s.short}
-            @click=${()=>{let i=new Set(n);i.has(s.day)?i.delete(s.day):i.add(s.day),v(e,Us(Pe.map(a=>a.day).filter(a=>i.has(a))))}}
-          >
-            <span>${s.letter}</span>
-          </button>`)}
-    </div>`}function Os(e,t){return t.devices.filter(n=>e.val(`ring_on:${n.key}`,n.on)).map(n=>({device:n.id,sound:null,volume:null}))}function Fs(e,t){if(we(t))return[{value:"",label:"Its own sound"},...V.map(a=>({value:a.id,label:a.label}))];let n=t.config.way;if(!(n==="media"||n==="script"||n==="phone"&&t.os!=="android"))return null;let i=e.snapshot?.hub;return[{value:"",label:"Its own sound"},{value:"random",label:"Random"},...(i?.sounds??[]).map(a=>({value:a,label:N(a)}))]}function js(e,t,n){if(!t.devices.length)return r`<div class="card pad s">No ring device chosen: this alarm rings ${y(t.name)} Companion phones.</div>`;let s=n.devices===null,i=n.devices??Os(e,t),a=(c,p)=>{let h=p?[...i,{device:c.id,sound:null,volume:null}]:i.filter(f=>f.device!==c.id),u=t.devices.map(f=>f.id);v(e,{devices:h.sort((f,w)=>u.indexOf(f.device)-u.indexOf(w.device))})},o=i.map(c=>t.devices.find(p=>p.id===c.device)?.label).filter(c=>!!c),l=o.length?o.length<=2?`Rings on ${st(o)}.`:`Rings on ${o.length} devices: ${st(o)}.`:"Rings on no device: choose at least one.";return r`<div class="card form">
-    ${t.devices.map(c=>{let p=i.find(u=>u.device===c.id),h=Fs(e,c);return r`<div class="f row0 devpick ${p?"":"off"}">
-        <button
-          class="chk"
-          role="checkbox"
-          aria-checked=${p?"true":"false"}
-          aria-label="${c.label} rings for this alarm"
-          @click=${()=>a(c,!p)}
-        >
-          ${m(p?"check":"box",p?"acc":"")}<span class="pn">${c.label}</span>
-        </button>
-        ${p?h?C(p.sound??"",p.sound&&!h.some(u=>u.value===p.sound)?[...h,{value:p.sound,label:`${N(p.sound)} (missing)`}]:h,u=>v(e,{devices:i.map(f=>f.device===c.id?{...f,sound:u||null}:f)}),`Sound on ${c.label}`):r`<span class="s">Sound set on the device</span>`:r`<span class="s">not for this alarm</span>`}
-      </div>`})}
-    <div class="f s">
-      ${l}
-      ${s?r`<span class="tag">Default</span> ${y(t.name)} devices that are on.`:r`<button class="lnk inl" @click=${()=>v(e,{devices:null})}>Use ${y(t.name)} devices</button>`}
-    </div>
-  </div>`}function kn(e){return e?r`<span class="tag">Default</span>`:d}function Bs(e,t,n){let s=t.defaults,i=s.ring_duration==="indefinite"?"indefinite":parseInt(s.ring_duration,10),a=n.ring_minutes??i,o=n.snooze??{enabled:s.snooze_on,minutes:s.snooze_minutes,count:s.snooze_limit},l=f=>v(e,{snooze:{...o,...f}}),c=f=>f==="indefinite"?"Indefinite":`${f} min`,p=e.snapshot?.hub,h=new Set(p?.typed??[]),u=[{value:"random",label:"Random"},...(p?.sounds??[]).map(f=>({value:f,label:h.has(f)?`${f} (on the phones)`:N(f)}))];return u.some(f=>f.value===n.sound)||u.push({value:n.sound,label:`${N(n.sound)} (missing)`}),r`<div class="card form">
-    <div class="f row0">
-      <span class="pn">Ring for ${kn(n.ring_minutes===null)}</span>
-      ${C(n.ring_minutes===null?"":String(a),[{value:"",label:`${c(i)} (default)`},...Ws.map(f=>({value:String(f),label:c(f)}))],f=>v(e,{ring_minutes:f===""?null:f==="indefinite"?"indefinite":parseInt(f,10)}),"Ring for")}
-    </div>
-    <div class="f row0">
-      <span class="pn">Snooze ${kn(n.snooze===null)}</span>
-      ${S(o.enabled,"Snooze",f=>l({enabled:f}))}
-    </div>
-    ${o.enabled?r`<div class="f row0">
-            <span class="pn">Snooze length</span>
-            ${x(o.minutes,"Snooze length",1,30,1,f=>l({minutes:f}),"min")}
-          </div>
-          <div class="f row0">
-            <span class="pn">Snooze times</span>
-            ${x(o.count,"Snooze times",0,10,1,f=>l({count:f}))}
-          </div>`:d}
-    ${n.snooze!==null?r`<div class="f"><button class="lnk inl" @click=${()=>v(e,{snooze:null})}>Use ${y(t.name)} snooze defaults</button></div>`:d}
-    <div class="f row0">
-      <span class="pn">Sound</span>
-      ${C(n.sound,u,f=>v(e,{sound:f}),"Sound")}
-    </div>
-    <div class="f s">Devices given their own sound above keep it.</div>
-  </div>`}function Ks(e,t,n){let s=e.ui.alarmAction,i=n.actions.map(l=>({a:l,view:t.actions.find(c=>c.config.id===l.action)})).filter(l=>l.view),a=(l,c)=>v(e,{actions:n.actions.map(p=>p.action===l?{...p,...c}:p)}),o=t.actions.filter(l=>e.val(`action_on:${l.config.id}`,l.on));return r`${k("Actions",t.actions.length?r`<button class="lnk" data-action="add-alarm-action" @click=${()=>e.sheet="pick-action"}>+ Add action</button>`:d)}
-    <div class="card">
-      ${i.map(({a:l,view:c})=>{let p=c.config,h=l.offset,u=l.when??(h>0?"always":"asleep"),f=s===l.action;return r`<button
-            class="row rowbtn arow"
-            aria-expanded=${f?"true":"false"}
-            @click=${()=>e.setUi("alarmAction",f?null:l.action)}
-          >
-            ${m(me(p),"acc")}
-            <span class="pn grow">${p.name}</span>
-            <span class="s">${We(h)}</span>
-          </button>
-          ${f?r`<div class="exp inline wrap">
-                ${x(Math.abs(h),`${p.name}: minutes`,0,bn,5,w=>a(l.action,{offset:h<0?-w:w}),"min")}
-                ${$([{value:"before",label:"Before"},{value:"after",label:"After"}],h<0?"before":"after",w=>a(l.action,{offset:w==="before"?-Math.abs(h):Math.abs(h)}),"Before or after the alarm")}
-                <span class="pn">Only when asleep</span>
-                ${S(u==="asleep",`${p.name}: only when asleep`,w=>a(l.action,{when:w?"asleep":"always"}))}
-                <span class="links">
-                  <button
-                    class="lnk danger-text"
-                    @click=${()=>{e.setUi("alarmAction",null),v(e,{actions:n.actions.filter(w=>w.action!==l.action)})}}
-                  >
-                    Remove from this alarm
-                  </button>
-                </span>
-              </div>`:d}`})}
-      ${i.length?d:r`<div class="row s">
-            ${t.actions.length?r`No actions for this alarm.
-                  ${o.length?r`<button
-                        class="lnk inl"
-                        data-action="usual-actions"
-                        @click=${()=>v(e,{actions:o.map(l=>({action:l.config.id,offset:0,when:null,conditions:null}))})}
-                      >
-                        Add the usual actions (${o.length})
-                      </button>`:d}`:"No actions yet: add them in Actions (lights, covers, heating)."}
-          </div>`}
-    </div>`}function Vs(e,t){let n=_(e,t.trigger)?.config.kind==="event",s=t.before?-t.offset:t.offset;return{name:t.name.trim(),when:t.whenKind==="clock"?{kind:"clock",time:`${K(t.hour)}:${K(t.minute)}`}:{kind:"trigger",trigger:t.trigger??"",offset:s},repeat:t.repeat,days:t.repeat==="custom"?Ot(t.days):[],window:t.whenKind==="trigger"&&n?t.window:null,conditions:t.conditions,devices:t.devices,ring_minutes:t.ring_minutes,snooze:t.snooze,actions:t.actions,sound:t.sound}}async function qs(e,t,n){if(n.whenKind==="trigger"&&!_(e,n.trigger)){e.toast("Choose a trigger first");return}if(n.devices&&!n.devices.length){e.toast("Choose at least one device, or use the person's devices");return}let s=Vs(e,n);!(s.name??"")&&n.whenKind==="trigger"&&(s.name=_(e,n.trigger)?.config.label??"Alarm");let a;if(n.id)a=await e.call("wakeup/alarm/update",{person:t.id,alarm:n.id,changes:s});else{let o={...s,name:s.name??"",when:s.when,enabled:!0};a=await e.call("wakeup/alarm/add",{person:t.id,alarm:o})}a&&(e.draft=null,e.setUi("alarmAction",null),e.toast(n.id?"Alarm saved":n.whenKind==="clock"?`Alarm set for ${K(n.hour)}:${K(n.minute)}`:"Alarm added"))}async function Gs(e,t,n){if(!n.id)return;let s=await e.call("wakeup/alarm/delete",{person:t.id,alarm:n.id});if(!s)return;e.draft=null;let i=typeof s.alarm=="string"?s.alarm:n.id,a=n.name.trim()||"the alarm";e.undo(`Deleted ${a}`,()=>{e.call("wakeup/alarm/restore",{person:t.id,alarm:i})})}function yn(e,t,n){let s=()=>{e.draft=null,e.setUi("alarmAction",null)},i=n.id?t.alarms.find(p=>p.config.id===n.id):void 0,a=Q(t,n.conditions),o=n.conditions&&"set"in n.conditions?n.conditions.set:null,l=o?t.condition_sets.find(p=>p.config.id===o):void 0,c=n.actions.map(p=>p.action);return r`<div
-    class="app editor"
-    role="dialog"
-    aria-label=${n.id?"Edit alarm":"New alarm"}
-    @keydown=${p=>p.key==="Escape"&&!e.sheet&&s()}
-  >
-    <header class="ebar">
-      <button class="lnk" @click=${s}>Cancel</button>
-      <h2>${n.id?"Edit alarm":"New alarm"}</h2>
-      <button class="lnk strong" data-action="save" @click=${()=>{qs(e,t,n)}}>Save</button>
-    </header>
-    <div class="form-wrap">
-      ${i?.error?r`<div class="hint warnbox">${i.error}</div>`:d}
-      <div class="card form">
-        <div class="f">
-          <label class="lbl" for="wk-name">Name</label>
-          <input
-            id="wk-name"
-            class="in"
-            .value=${n.name}
-            placeholder=${n.whenKind==="trigger"?_(e,n.trigger)?.config.label??"Alarm":"Alarm"}
-            maxlength="40"
-            @input=${p=>v(e,{name:p.target.value})}
-          />
-        </div>
-        <div class="f">
-          <span class="lbl">When</span>
-          ${$([{value:"clock",label:"Clock time"},{value:"trigger",label:"Trigger"}],n.whenKind,p=>v(e,{whenKind:p}),"When")}
-          ${n.whenKind==="clock"?Ns(e,n):Ls(e,t,n)}
-        </div>
-        <div class="f">
-          <span class="lbl">Repeat</span>
-          ${Hs(e,n)}
-          ${n.whenKind==="trigger"?r`<div class="s">Repeat days count the day it rings.</div>`:d}
-        </div>
-      </div>
-      ${k("Asleep when",n.conditions===null?r`<button class="lnk" data-action="customise" @click=${()=>v(e,{conditions:structuredClone(Q(t,null))})}>Customise</button>`:r`<button class="lnk" @click=${()=>v(e,{conditions:null})}>Use ${y(t.name)} default</button>`)}
-      <div class="card pad">
-        ${n.conditions===null?r`<div class="s">${y(t.name)} default:</div>`:d}
-        ${l?r`<div class="s">The set "${l.config.name}" (a change here makes it this alarm's own):</div>`:d}
-        ${Ne(e,t,a,"alarm",n.conditions===null?null:p=>v(e,{conditions:p}),c)}
-        <div class="s">Not asleep at the alarm time: it does not ring.</div>
-      </div>
-      ${k("Rings on")} ${js(e,t,n)}
-      ${k("Ring and snooze")} ${Bs(e,t,n)}
-      ${Ks(e,t,n)}
-      ${n.id?r`<button class="danger" data-action="delete" @click=${()=>{Gs(e,t,n)}}>
-              ${m("trash")} Delete alarm
-            </button>
-            <div class="hint c">Deleted alarms can be restored from the list.</div>`:d}
-    </div>
-  </div>`}function xn(e,t){return`${e} ${t}${e===1?"":"s"}`}function An(e,t){let n=t.ring;if(!n)return r``;let s=t.state==="snoozed",i=n.snoozes_left,a=s?`Snoozed until ${n.snoozed_until?A(n.snoozed_until,e.zone):"later"} \xB7 ${xn(i,"snooze")} left`:`Ringing for ${Ut(n.started,e.now)} min${n.snooze_on===!1?"":` \xB7 ${xn(i,"snooze")} left`}`,o=n.snooze_on!==!1,l=o&&!s&&i>0,c=()=>{e.call("wakeup/ring/stop",{person:t.id})},p=async()=>{let h=await e.call("wakeup/ring/snooze",{person:t.id});h&&h.done===!1&&e.toast("No snoozes left")};return r`<div
-    class="ring ${e.layout==="bedside"?"wide":""} ${e.isPanel?"in-panel":""}"
-    role="alertdialog"
-    aria-label="${n.name} for ${t.name}"
-  >
-    <div class="r-top">${m("alarm")} <span>${t.name} · ${n.name}</span></div>
-    <div class="r-time num">${A(e.now,e.zone)}</div>
-    <div class="r-sub">${a}</div>
-    <div class="r-btns">
-      ${o&&i>0||s?r`<button class="r-snz" data-action="snooze" ?disabled=${!l} @click=${p}>
-            ${s?"Snoozed":"Snooze"}
-            <small>${s?"Stop ends the alarm":`${n.snooze_minutes} min`}</small>
-          </button>`:d}
-      <button class="r-stop ${o&&i>0||s?"":"big"}" data-action="stop" @click=${c}>Stop</button>
-    </div>
-    <div class="r-foot">${n.devices.length?`Ringing on: ${n.devices.join(", ")}`:d}</div>
-  </div>`}var lt="/api/media_source/local_source/upload",Xs=20*1024*1024;function be(e){if(typeof e=="string")return r`<p>${e}</p>`;if(Array.isArray(e))return r`<ol>
-      ${e.filter(t=>typeof t=="string").map(t=>r`<li>${t}</li>`)}
-    </ol>`;if(e&&typeof e=="object"){let t=Object.entries(e),n=t.filter(([i,a])=>i==="steps"&&Array.isArray(a)),s=t.filter(([,i])=>typeof i=="string");return r`${n.map(([,i])=>be(i))}${s.map(([,i])=>be(i))}`}return d}async function Ys(e,t){let n=e.hass;if(!n)throw new Error("Not connected");if(n.fetchWithAuth)return n.fetchWithAuth(lt,{method:"POST",body:t});let s=n.hassUrl?n.hassUrl(lt):lt,i=n.auth?.data?.access_token??"";return fetch(s,{method:"POST",body:t,headers:{Authorization:`Bearer ${i}`}})}async function Zs(e,t,n){if(!t.folder_id)return;for(let i of n){let a=i.name.lastIndexOf("."),o=a>=0?t.types[i.name.slice(a).toLowerCase()]:void 0;if(!o){e.toast(`${i.name} is not a sound file Wake-up knows`);continue}if(i.size>Xs){e.toast(`${i.name} is larger than 20 MB`);continue}e.setUi("uploading",i.name);let l=new FormData;l.append("media_content_id",t.folder_id),l.append("file",new File([i],i.name,{type:o}));try{let c=await Ys(e,l);c.ok?e.toast(`Uploaded ${i.name}`):e.toast(`Upload of ${i.name} failed (${c.status})`)}catch(c){e.toast(`Upload of ${i.name} failed: ${te(c)}`)}}e.setUi("uploading",null),await e.loadSounds();let s=e.sounds;if(s?.ffmpeg_ok)for(let i of n){let a=s.files.find(o=>o.name===i.name);a&&(!a.iphone_ok||a.too_long)&&await Tn(e,a,!0)}}async function Tn(e,t,n=!1){e.setUi("copying",t.name);let s=await e.call("wakeup/sounds/iphone_copy",{name:t.name});e.setUi("copying",null),s&&e.toast(`${n?"Uploaded; made":"Made"} ${typeof s.name=="string"?s.name:"an iPhone copy"}`),await e.loadSounds()}async function Js(e,t){e.setUi("confirm",null);try{await e.hass?.callWS({type:"media_source/local_source/remove",media_content_id:t.media_id}),e.toast(`Deleted ${t.name}`)}catch(n){e.toast(te(n))}await e.loadSounds()}async function _n(e,t,n){let s=n.trim();if(!s||s===t.name){e.setUi("rename",null);return}let i=await e.call("wakeup/sounds/rename",{name:t.name,new_name:s});i&&(e.setUi("rename",null),e.toast(`Renamed to ${typeof i.name=="string"?i.name:s}`),await e.loadSounds())}function Qs(e,t){let n=[r`${jt(e.seconds)}`,r`${Bt(e.size)}`];return e.too_long?n.push(r`<span class="warn">Too long for iPhone (${t.iphone_max_seconds} s)</span>`):e.iphone_ok&&n.push(r`iPhone ready`),e.playable?e.iphone_ok||n.push(r`Speakers only`):n.push(r`Phones only`),r`${n.map((s,i)=>r`${i?" \xB7 ":""}${s}`)}`}function ei(e,t){let n=t.name.replace(/\.[^.]+$/,"");return e.files.some(s=>s.name===`${n} iPhone.wav`)}function ti(e,t,n){let s=e.admin,i=e.ui.playing===n.name,a=e.ui.help===n.name,o=e.ui.rename===n.name,l=e.ui.confirm===n.name,c=t.help.iphone;return r`<div class="item"><div class="row snd">
+      ${t.check?o`<div class="s now">${t.check}</div>`:d}
+      ${t.index!==null?o`<button class="danger" @click=${()=>{mn(e,!0)}}>${g("trash")} Remove condition</button>`:d}
+    </div>`}var mt="/api/media_source/local_source/upload",js=20*1024*1024;function Se(e){if(typeof e=="string")return o`<p>${e}</p>`;if(Array.isArray(e))return o`<ol>
+      ${e.filter(t=>typeof t=="string").map(t=>o`<li>${t}</li>`)}
+    </ol>`;if(e&&typeof e=="object"){let t=Object.entries(e),n=t.filter(([i,a])=>i==="steps"&&Array.isArray(a)),s=t.filter(([,i])=>typeof i=="string");return o`${n.map(([,i])=>Se(i))}${s.map(([,i])=>Se(i))}`}return d}async function Bs(e,t){let n=e.hass;if(!n)throw new Error("Not connected");if(n.fetchWithAuth)return n.fetchWithAuth(mt,{method:"POST",body:t});let s=n.hassUrl?n.hassUrl(mt):mt,i=n.auth?.data?.access_token??"";return fetch(s,{method:"POST",body:t,headers:{Authorization:`Bearer ${i}`}})}async function Vs(e,t,n){if(!t.folder_id)return;for(let i of n){let a=i.name.lastIndexOf("."),r=a>=0?t.types[i.name.slice(a).toLowerCase()]:void 0;if(!r){e.toast(`${i.name} is not a sound file Wake-up knows`);continue}if(i.size>js){e.toast(`${i.name} is larger than 20 MB`);continue}e.setUi("uploading",i.name);let l=new FormData;l.append("media_content_id",t.folder_id),l.append("file",new File([i],i.name,{type:r}));try{let c=await Bs(e,l);c.ok?e.toast(`Uploaded ${i.name}`):e.toast(`Upload of ${i.name} failed (${c.status})`)}catch(c){e.toast(`Upload of ${i.name} failed: ${oe(c)}`)}}e.setUi("uploading",null),await e.loadSounds();let s=e.sounds;if(s?.ffmpeg_ok)for(let i of n){let a=s.files.find(r=>r.name===i.name);a&&(!a.iphone_ok||a.too_long)&&await _n(e,a,!0)}}async function _n(e,t,n=!1){e.setUi("copying",t.name);let s=await e.call("wakeup/sounds/iphone_copy",{name:t.name});e.setUi("copying",null),s&&e.toast(`${n?"Uploaded; made":"Made"} ${typeof s.name=="string"?s.name:"an iPhone copy"}`),await e.loadSounds()}async function Ks(e,t){e.setUi("confirm",null);try{await e.hass?.callWS({type:"media_source/local_source/remove",media_content_id:t.media_id}),e.toast(`Deleted ${t.name}`)}catch(n){e.toast(oe(n))}await e.loadSounds()}async function xn(e,t,n){let s=n.trim();if(!s||s===t.name){e.setUi("rename",null);return}let i=await e.call("wakeup/sounds/rename",{name:t.name,new_name:s});i&&(e.setUi("rename",null),e.toast(`Renamed to ${typeof i.name=="string"?i.name:s}`),await e.loadSounds())}function qs(e,t){let n=[o`${tn(e.seconds)}`,o`${nn(e.size)}`];return e.too_long?n.push(o`<span class="warn">Too long for iPhone (${t.iphone_max_seconds} s)</span>`):e.iphone_ok&&n.push(o`iPhone ready`),e.playable?e.iphone_ok||n.push(o`Speakers only`):n.push(o`Phones only`),o`${n.map((s,i)=>o`${i?" \xB7 ":""}${s}`)}`}function Gs(e,t){let n=t.name.replace(/\.[^.]+$/,"");return e.files.some(s=>s.name===`${n} iPhone.wav`)}function Xs(e,t,n){let s=e.admin,i=e.ui.playing===n.name,a=e.ui.help===n.name,r=e.ui.rename===n.name,l=e.ui.confirm===n.name,c=t.help.iphone;return o`<div class="item"><div class="row snd">
       <button
         class="pl"
         aria-label="${i?"Stop":"Play"} ${n.name}"
         ?disabled=${!n.url}
         @click=${()=>e.play(n.name,n.url)}
       >
-        ${m(i?"pause":"play")}
+        ${g(i?"pause":"play")}
       </button>
       <div class="rl">
-        ${o?r`<input
+        ${r?o`<input
               class="in"
               aria-label="New name for ${n.name}"
               .value=${n.name}
-              @keydown=${p=>{p.key==="Enter"&&_n(e,n,p.target.value),p.key==="Escape"&&e.setUi("rename",null)}}
+              @keydown=${u=>{u.key==="Enter"&&xn(e,n,u.target.value),u.key==="Escape"&&e.setUi("rename",null)}}
             />
             <div class="exp-btns">
               <button
                 class="btn"
-                @click=${p=>{let h=p.target.closest(".rl")?.querySelector("input");_n(e,n,h?.value??"")}}
+                @click=${u=>{let p=u.target.closest(".rl")?.querySelector("input");xn(e,n,p?.value??"")}}
               >
                 Rename
               </button>
               <button class="btn ghost" @click=${()=>e.setUi("rename",null)}>Cancel</button>
             </div>
-            ${c?r`<div class="s">${be(c.rename_note)}</div>`:d}`:r`<span class="pn">${n.name}</span>
-              <span class="s">${Qs(n,t)}</span>
-              ${s&&(!n.iphone_ok||n.too_long)&&!ei(t,n)?t.ffmpeg_ok?r`<button
+            ${c?o`<div class="s">${Se(c.rename_note)}</div>`:d}`:o`<span class="pn">${n.name}</span>
+              <span class="s">${qs(n,t)}</span>
+              ${s&&(!n.iphone_ok||n.too_long)&&!Gs(t,n)?t.ffmpeg_ok?o`<button
                       class="lnk small-lnk"
                       data-action="iphone-copy"
                       ?disabled=${e.ui.copying===n.name}
-                      @click=${()=>{Tn(e,n)}}
+                      @click=${()=>{_n(e,n)}}
                     >
-                      ${m("copy")} ${e.ui.copying===n.name?"Making an iPhone copy\u2026":"Make an iPhone copy"}
-                    </button>`:r`<span class="s">No ffmpeg in Home Assistant: convert it on a computer for an iPhone.</span>`:d}`}
-        ${l?r`<div class="exp-btns">
-              <button class="btn danger-btn" @click=${()=>{Js(e,n)}}>Delete the file</button>
+                      ${g("copy")} ${e.ui.copying===n.name?"Making an iPhone copy\u2026":"Make an iPhone copy"}
+                    </button>`:o`<span class="s">No ffmpeg in Home Assistant: convert it on a computer for an iPhone.</span>`:d}`}
+        ${l?o`<div class="exp-btns">
+              <button class="btn danger-btn" @click=${()=>{Ks(e,n)}}>Delete the file</button>
               <button class="btn ghost" @click=${()=>e.setUi("confirm",null)}>Keep</button>
             </div>`:d}
-        ${c&&!o?r`<button
+        ${c&&!r?o`<button
               class="lnk small"
               aria-expanded=${a?"true":"false"}
               @click=${()=>e.setUi("help",a?null:n.name)}
             >
-              Put it on an iPhone ${m(a?"up":"down")}
+              Put it on an iPhone ${g(a?"up":"down")}
             </button>`:d}
       </div>
-      ${s&&!o?r`<button class="ib" aria-label="Rename ${n.name}" @click=${()=>e.setUi("rename",n.name)}>
-              ${m("edit")}
+      ${s&&!r?o`<button class="ib" aria-label="Rename ${n.name}" @click=${()=>e.setUi("rename",n.name)}>
+              ${g("edit")}
             </button>
             <button class="ib" aria-label="Delete ${n.name}" @click=${()=>e.setUi("confirm",n.name)}>
-              ${m("trash")}
+              ${g("trash")}
             </button>`:d}
     </div>
-    ${a&&c&&!o?r`<div class="help">
+    ${a&&c&&!r?o`<div class="help">
           <b>Put it on an iPhone</b>
-          ${n.iphone_ok?d:r`<p class="warn">This format plays the default sound on an iPhone.</p>`}
-          <a class="btn small" href=${n.url} download=${n.name}>${m("download")} Download</a>
-          ${be(c)}
-        </div>`:d}</div>`}function ni(e,t){let n=Object.keys(t.types).map(o=>o.replace(".","")),s=[...Object.keys(t.types),"audio/*"].join(","),i=typeof e.ui.uploading=="string",a=o=>{o?.length&&Zs(e,t,[...o])};return r`<label
+          ${n.iphone_ok?d:o`<p class="warn">This format plays the default sound on an iPhone.</p>`}
+          <a class="btn small" href=${n.url} download=${n.name}>${g("download")} Download</a>
+          ${Se(c)}
+        </div>`:d}</div>`}function Ys(e,t){let n=Object.keys(t.types).map(r=>r.replace(".","")),s=[...Object.keys(t.types),"audio/*"].join(","),i=typeof e.ui.uploading=="string",a=r=>{r?.length&&Vs(e,t,[...r])};return o`<label
     class="up ${e.ui.drag?"drag":""}"
-    @dragover=${o=>{o.preventDefault(),e.ui.drag||e.setUi("drag",!0)}}
+    @dragover=${r=>{r.preventDefault(),e.ui.drag||e.setUi("drag",!0)}}
     @dragleave=${()=>e.setUi("drag",!1)}
-    @drop=${o=>{o.preventDefault(),e.setUi("drag",!1),a(o.dataTransfer?.files)}}
+    @drop=${r=>{r.preventDefault(),e.setUi("drag",!1),a(r.dataTransfer?.files)}}
   >
-    ${m("upload")}
+    ${g("upload")}
     <span class="rl">
       <b>${i?`Uploading ${e.ui.uploading}\u2026`:"Upload a sound"}</b>
       <span class="s">${n.join(", ")} · up to 20 MB</span>
@@ -2324,252 +2138,612 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
       accept=${s}
       multiple
       ?disabled=${i}
-      @change=${o=>{let l=o.target;a(l.files),l.value=""}}
+      @change=${r=>{let l=r.target;a(l.files),l.value=""}}
     />
-  </label>`}async function Sn(e,t){await e.call("wakeup/hub/update",{changes:{typed:t}})}function si(e,t){let n=e.snapshot?.hub.typed??t.typed,s=e.ui.addTyped===!0,i=o=>{let l=o?.value.trim();l&&!n.includes(l)&&Sn(e,[...n,l]),e.setUi("addTyped",!1)},a=Object.entries(t.help).filter(([o])=>o==="android");return r`${k("Sounds already on the phones",e.admin?r`<button class="lnk" @click=${()=>e.setUi("addTyped",!s)}>${m("plus")} Add name</button>`:d)}
+  </label>`}async function An(e,t){await e.call("wakeup/hub/update",{changes:{typed:t}})}function Zs(e,t){let n=e.snapshot?.hub.typed??t.typed,s=e.ui.addTyped===!0,i=r=>{let l=r?.value.trim();l&&!n.includes(l)&&An(e,[...n,l]),e.setUi("addTyped",!1)},a=Object.entries(t.help).filter(([r])=>r==="android");return o`${w("Sounds already on the phones",e.admin?o`<button class="lnk" @click=${()=>e.setUi("addTyped",!s)}>${g("plus")} Add name</button>`:d)}
     <div class="card pad">
       <div class="chips">
-        ${n.map(o=>r`<span class="rep">
-              ${o}
-              ${e.admin?r`<button
+        ${n.map(r=>o`<span class="rep">
+              ${r}
+              ${e.admin?o`<button
                     class="x"
-                    aria-label="Remove ${o}"
-                    @click=${()=>{Sn(e,n.filter(l=>l!==o))}}
+                    aria-label="Remove ${r}"
+                    @click=${()=>{An(e,n.filter(l=>l!==r))}}
                   >
-                    ${m("close")}
+                    ${g("close")}
                   </button>`:d}
             </span>`)}
-        ${n.length?d:r`<span class="s">None yet.</span>`}
+        ${n.length?d:o`<span class="s">None yet.</span>`}
       </div>
-      ${s?r`<div class="addline">
+      ${s?o`<div class="addline">
             <input
               class="in"
               aria-label="Name of a sound on the phones"
               placeholder="Name as on the phone"
-              @keydown=${o=>{o.key==="Enter"&&i(o.target),o.key==="Escape"&&e.setUi("addTyped",!1)}}
+              @keydown=${r=>{r.key==="Enter"&&i(r.target),r.key==="Escape"&&e.setUi("addTyped",!1)}}
             />
             <button
               class="btn"
-              @click=${o=>i(o.target.parentElement?.querySelector("input"))}
+              @click=${r=>i(r.target.parentElement?.querySelector("input"))}
             >
               Add
             </button>
           </div>`:d}
-      <div class="s helptext">${a.map(([,o])=>be(o))}</div>
-    </div>`}function En(e,t){let n=e.sounds;return n?r`
-    ${n.reason_text?r`<div class="hint warnbox">${n.reason_text}</div>`:d}
-    ${e.admin&&n.media_ok&&n.folder_id?ni(e,n):d}
-    ${n.media_ok?r`${k("In the Wake-up folder",r`<span class="links"
-              ><span class="lnk plain">${n.files.length} ${n.files.length===1?"sound":"sounds"}</span>
-              <button class="ib acc" data-action="sounds-help" aria-label="About sounds" @click=${()=>e.sheet="sounds-help"}>
-                ${m("help")}
-              </button></span
-            >`)}
-          <div class="card">
-            ${n.files.map(s=>ti(e,n,s))}
-            ${n.files.length?d:r`<div class="row s">No sounds in the folder yet.</div>`}
-          </div>`:d}
-    ${si(e,n)}
-  `:r`<div class="empty">Loading sounds…</div>`}function Cn(e){let t=e.sounds,n=t?.help??{},s=n.iphone??{},i=Array.isArray(s.formats)?s.formats.map(String).join(", "):".wav, .caf or .aiff",a=typeof s.max_seconds=="number"?s.max_seconds:t?.iphone_max_seconds??30,o=typeof n.not_converted=="string"?n.not_converted:"Uploads are stored as they are: Wake-up does not convert them, except the iPhone copy.";return r`<div class="helpsheet">
-    <p><b>${o}</b>${t?.ffmpeg_ok?" Home Assistant has ffmpeg, so a sound an iPhone cannot play gets an iPhone copy.":" Home Assistant has no ffmpeg now, so convert sounds for an iPhone on a computer."}</p>
+      <div class="s helptext">${a.map(([,r])=>Se(r))}</div>
+    </div>`}function Sn(e,t){let n=e.sounds,s=o`<div id="wk-sounds">
+    ${w("Sounds",o`<span class="links"
+        >${n?.media_ok?o`<span class="lnk plain">${n.files.length} ${n.files.length===1?"file":"files"}</span>`:d}
+        <button
+          class="ib acc"
+          data-action="sounds-help"
+          aria-label="About sounds"
+          ?disabled=${!n}
+          @click=${()=>e.sheet="sounds-help"}
+        >
+          ${g("help")}
+        </button></span
+      >`)}
+  </div>`;return n?o`
+    ${s}
+    ${n.reason_text?o`<div class="hint warnbox">${n.reason_text}</div>`:d}
+    ${e.admin&&n.media_ok&&n.folder_id?Ys(e,n):d}
+    ${n.media_ok?o`<div class="card">
+          ${n.files.map(i=>Xs(e,n,i))}
+          ${n.files.length?d:o`<div class="row s">No sounds in the Wake-up folder yet.</div>`}
+        </div>`:d}
+    ${Zs(e,n)}
+  `:o`${s}<div class="card pad s">Loading sounds…</div>`}function Tn(e){let t=e.sounds,n=t?.help??{},s=n.iphone??{},i=Array.isArray(s.formats)?s.formats.map(String).join(", "):".wav, .caf or .aiff",a=typeof s.max_seconds=="number"?s.max_seconds:t?.iphone_max_seconds??30,r=typeof n.not_converted=="string"?n.not_converted:"Uploads are stored as they are: Wake-up does not convert them, except the iPhone copy.";return o`<div class="helpsheet">
+    <p><b>${r}</b>${t?.ffmpeg_ok?" Home Assistant has ffmpeg, so a sound an iPhone cannot play gets an iPhone copy.":" Home Assistant has no ffmpeg now, so convert sounds for an iPhone on a computer."}</p>
     <p><b>iPhone</b> plays ${i}, up to ${a} s, for critical alerts. Import the file in the Companion app, under Notifications, Sounds.</p>
     <p>${typeof n.android=="string"?n.android:"Android phones play the sound chosen for the alarm channel on the phone."}</p>
     <p><b>Speakers</b> play the uploaded file as it is (mp3, wav, ogg, flac, m4a).</p>
     <p><b>Echo</b> plays Alexa's own sounds, not uploads (Devices, Alexa sound).</p>
     <button class="btn wide" @click=${()=>e.closeSheet()}>Got it</button>
-  </div>`}var ii=500,ai=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^\d{2}:\d{2}(:\d{2})?$/,oi=(e,t)=>{let n=e.split(".")[0];return n==="sun"||n==="input_datetime"||n==="time"?!0:n==="sensor"&&t.device_class==="timestamp"};function ri(e,t){let n=e.hass?.states?.[t]?.attributes??{};return Object.entries(n).filter(([,s])=>typeof s=="string"&&ai.test(s)).map(([s])=>s)}function li(e,t){let n=t.used_by.length?`Used by ${fe(t.used_by.length,"alarm")}`:"Not used";return t.config.kind==="event"?r`<span class="acc">When it happens</span> · ${n}`:t.error?r`<span class="warn">${t.error}</span> · ${n}`:t.next?r`<span class="acc">${t.estimated?"About ":""}${he(t.next,e.now,e.zone)}</span> · ${n}`:r`No time yet · ${n}`}function zn(e,t){let n=I(e),s=e.admin;return r`
-    ${k("Triggers for the home",s?r`<button class="lnk" data-action="add-trigger" @click=${()=>Pn(e,null)}>+ Add trigger</button>`:d)}
-    <div class="card">
-      ${n.map((i,a)=>r`<button class="row rowbtn trow" data-trigger=${i.config.id} ?disabled=${!s} @click=${()=>Pn(e,a)}>
-            <span class="dk">${m(qt(i.config))}</span>
-            <span class="rl">
-              <span class="pn">${i.name}</span>
-              <span class="s">${Gt(e,i.config)}</span>
-              <span class="s2">${li(e,i)}</span>
-            </span>
-            ${s?m("chev"):d}
+  </div>`}var Js={phone:"phone",media:"speaker",tts:"voice",siren:"siren",alexa:"speaker",script:"script"},Pn="Good morning {name}. It is {time}.",O=[{id:"amzn_sfx_church_bell_1x_02",label:"Church bell"},{id:"amzn_sfx_doorbell_chime_01",label:"Doorbell chime"},{id:"amzn_sfx_bell_short_chime_02",label:"Short chime"},{id:"amzn_sfx_trumpet_bugle_04",label:"Bugle"},{id:"amzn_sfx_rooster_crow_01",label:"Rooster"},{id:"amzn_sfx_birds_chirping_01",label:"Birds"},{id:"amzn_sfx_buzzer_small_01",label:"Buzzer"},{id:"amzn_sfx_clock_ticking_01",label:"Clock ticking"}];function ce(e){return e.config.way==="alexa"&&e.config.alexa_type==="sound"}function vt(e){return O.find(t=>t.id===e)?.label??e}function Cn(e){return e.config.way==="phone"&&e.os==="android"}function Rn(e){let t=e.config.way;return t==="media"||t==="script"||t==="phone"&&e.os!=="android"}function Mn(e){let t=e.config.way;return t==="media"||t==="tts"||t==="siren"||t==="phone"&&e.os==="ios"}function Qs(e){switch(e.config.way){case"phone":return e.os==="ios"?"iPhone critical alert":e.os==="android"?e.config.open_view==="sound"?"Android alarm":"Android alarm, opens this view":e.target==="person"?"Every Companion phone of the person":"Phone notification";case"media":return"Media player plays a sound";case"tts":return"Speaks a message";case"siren":return"Siren";case"alexa":return e.config.alexa_type==="sound"?"Alexa sound":e.config.alexa_type==="tts"?"Alexa speaks":"Alexa announcement";case"script":return"Runs a script"}}function ei(e,t){let n=[];Cn(t)&&n.push("Sound set on the device");let s=e.val(`ring_sound:${t.key}`,t.sound);Rn(t)&&n.push(s==="random"?"Random sound":I(s));let i=e.val(`volume:${t.key}`,t.volume);return Mn(t)&&i!==null&&n.push(`volume ${Math.round(i*100)} %`),t.config.way==="siren"&&t.config.tone&&n.push(`Tone: ${t.config.tone}`),ce(t)?n.push(vt(t.config.sounds?.[0]??O[0].id)):(t.config.way==="tts"||t.config.way==="alexa")&&n.push(`"${t.config.message??Pn}"`),n.join(" \xB7 ")}async function je(e,t,n){return!!await e.call("wakeup/devices/set",{person:t.id,devices:n})}function le(e,t,n,s){let i=t.devices.map(a=>a.id===n.id?{...a.config,...s}:a.config);je(e,t,i)}async function ti(e,t,n){let s=t.devices.map(a=>a.config),i=t.devices.filter(a=>a.id!==n.id).map(a=>a.config);await je(e,t,i)&&(e.setUi("device",null),e.undo(`Removed ${n.label}`,()=>{je(e,t,s)}))}function ni(e,t,n){let s=e.admin,i=e.val(`volume:${n.key}`,n.volume),a=i===null?100:Math.round(i*100),r=e.snapshot?.hub,l=[{value:"random",label:"Random"},...(r?.sounds??[]).map(p=>({value:p,label:I(p)}))],c=e.val(`ring_sound:${n.key}`,n.sound),u=e.targets?.sirens.find(p=>p.entity===n.config.entity)?.tones??[];return o`<div class="exp" id="dev-${n.id}">
+    ${Cn(n)&&s?o`<span class="lbl">When it rings</span>
+          ${y([{value:"sound",label:"Sound only"},{value:"sound_view",label:"Sound and open the view"}],n.config.open_view??"sound_view",p=>le(e,t,n,{open_view:p}),"When it rings")}
+          <div class="f row0 tight">
+            <span class="s">Alarm volume to full before it rings</span>
+            ${E(n.config.alarm_stream_max??!0,"Alarm volume to full",p=>le(e,t,n,{alarm_stream_max:p}))}
+          </div>`:d}
+    ${Mn(n)?o`<label class="lbl" for="vol-${n.id}">Volume <span class="num">${a} %</span></label>
+          <input
+            id="vol-${n.id}"
+            class="slider"
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            .value=${String(a)}
+            style="--val: ${a}%"
+            @input=${p=>{let h=p.target;h.style.setProperty("--val",`${h.value}%`)}}
+            @change=${p=>{let h=parseInt(p.target.value,10)/100;e.setSettings({volume:{[n.key]:h}},`volume:${n.key}`,h)}}
+          />`:d}
+    ${Rn(n)?o`<span class="lbl">Sound</span>
+          ${M(c,l,p=>{e.setSettings({ring_sound:{[n.key]:p}},`ring_sound:${n.key}`,p)},"Sound")}`:d}
+    ${s&&(n.config.way==="tts"||n.config.way==="alexa"&&!ce(n))?o`<label class="lbl" for="msg-${n.id}">Message</label>
+          <input
+            id="msg-${n.id}"
+            class="in"
+            .value=${n.config.message??Pn}
+            @change=${p=>le(e,t,n,{message:p.target.value})}
+          />
+          <div class="s">{name}, {alarm} and {time} are filled in.</div>`:d}
+    ${s&&n.config.way==="alexa"?o`<span class="lbl">Alexa</span>
+          ${y([{value:"announce",label:"Announce"},{value:"tts",label:"Speak"},{value:"sound",label:"Alexa sound"}],n.config.alexa_type??"announce",p=>le(e,t,n,{alexa_type:p}),"Alexa")}
+          ${ce(n)?o`<span class="lbl">Sound</span>
+                ${M(n.config.sounds?.[0]??O[0].id,[...O.map(p=>({value:p.id,label:p.label})),...n.config.sounds?.[0]&&!O.some(p=>p.id===n.config.sounds?.[0])?[{value:n.config.sounds[0],label:n.config.sounds[0]}]:[]],p=>le(e,t,n,{sounds:[p]}),"Alexa sound")}
+                <div class="s">An Echo plays Alexa's own sounds (Amazon's built-in ones), not the sounds you upload. Each alarm can pick another.</div>`:o`<div class="s">An Echo cannot play uploaded sounds; choose Alexa sound for one of Amazon's built-in sounds.</div>`}`:d}
+    ${s&&n.config.way==="siren"&&u.length?o`<span class="lbl">Tone</span>
+          ${M(n.config.tone??"",[{value:"",label:"The siren's default"},...u.map(p=>({value:p,label:p}))],p=>le(e,t,n,{tone:p||void 0}),"Tone")}`:d}
+    <div class="exp-btns">
+      <button class="btn" data-action="test-device" @click=${()=>{e.testRing(n.id)}}>Test this device</button>
+      ${s?o`<button class="btn ghost" @click=${()=>{ti(e,t,n)}}>Remove</button>`:d}
+    </div>
+  </div>`}function si(e,t,n){let s=`ring_on:${n.key}`,i=e.val(s,n.on),a=e.ui.device===n.id,r=n.result&&n.result!=="ok"?n.result:null;return o`<div class="row dev ${i?"":"off"} ${a?"open":""}">
+      <button
+        class="rowbtn devbtn"
+        data-device=${n.id}
+        aria-expanded=${a?"true":"false"}
+        aria-controls="dev-${n.id}"
+        @click=${()=>{e.setUi("device",a?null:n.id),!a&&e.admin&&e.loadTargets()}}
+      >
+        <span class="dk">${g(Js[n.config.way])}</span>
+        <span class="rl">
+          <span class="pn">${n.label}</span>
+          <span class="s">${Qs(n)}</span>
+          <span class="s2">${ei(e,n)}</span>
+          ${r?o`<span class="s2 warn">Last ring: ${r}</span>`:d}
+        </span>
+      </button>
+      ${E(i,`${n.label} rings`,l=>{e.setSettings({ring_on:{[n.key]:l}},s,l)})}
+    </div>
+    ${a?ni(e,t,n):d}`}function zn(e,t){let n=()=>{e.sheet="add-device",e.loadTargets(!0)};return o`
+    ${w(`Ring devices for ${t.name}`,e.admin?o`<button class="lnk" data-action="add-device" @click=${n}>+ Add a device</button>`:d)}
+    ${t.devices.length?o`<div class="card">${t.devices.map(s=>si(e,t,s))}</div>`:o`<div class="card pad s">
+          No ring device chosen: Wake-up rings ${$(t.name)} Companion phones.
+          ${e.admin?o`<button class="lnk inl" @click=${n}>Add a phone, speaker, TTS, siren, Alexa or script.</button>`:d}
+        </div>`}
+    <div class="hint">These are the devices an alarm can ring. Each alarm picks which ones, and a sound for each.
+      If nothing can ring, Wake-up shows a notification in Home Assistant.</div>
+    ${Sn(e,t)}
+  `}var En=[{value:"phone",label:"Phone"},{value:"speaker",label:"Speaker"},{value:"tts",label:"TTS"},{value:"siren",label:"Siren"},{value:"alexa",label:"Alexa"},{value:"script",label:"Script"}];function Dn(e){let t=e.person,n=e.targets;if(!t)return o``;if(!n)return o`<div class="hint">Loading the home's devices…</div>`;let s=e.ui.addKind??"phone",i=t.devices.map(h=>h.config),a=h=>i.some(f=>f.way===h.way&&(h.device_id?f.device_id===h.device_id:f.entity===h.entity)),r=e.snapshot?.hub.tts_engine??null,l;if(s==="phone")l=[{label:`All of ${$(t.name)} phones`,config:{entity:t.person,way:"phone"}},...n.phones.map(h=>({label:`${h.name}${h.os==="ios"?" (iPhone)":h.os==="android"?" (Android)":""}`,config:{device_id:h.device_id,way:"phone"}}))];else if(s==="speaker")l=n.media_players.filter(h=>!h.alexa).map(h=>({label:h.name,config:{entity:h.entity,way:"media"}}));else if(s==="tts"){let h=r??n.tts[0]?.entity;l=n.media_players.filter(f=>!f.alexa).map(f=>({label:f.name,config:{entity:f.entity,way:"tts",...h&&!r?{tts_engine:h}:{}}}))}else s==="alexa"?l=n.media_players.filter(h=>h.alexa).map(h=>({label:h.name,config:{entity:h.entity,way:"alexa"}})):s==="siren"?l=n.sirens.map(h=>({label:h.name,config:{entity:h.entity,way:"siren"}})):l=n.scripts.map(h=>({label:h.name,config:{entity:h.entity,way:"script",script:h.entity}}));let c=l.filter(h=>!a(h.config)),u=async h=>{await je(e,t,[...i,h.config])&&(e.sheet=null,e.toast(`Added ${h.label}`))},p=c.map((h,f)=>({value:String(f),name:h.label,detail:h.config.entity??(h.config.device_id?"Phone with the Companion app":""),words:h.config.entity??""}));return o`
+    <div class="chips" role="radiogroup" aria-label="Kind of device">
+      ${En.map(h=>o`<button class="rep ${h.value===s?"on":""}" role="radio" aria-checked=${h.value===s?"true":"false"}
+            @click=${()=>e.setUi("addKind",h.value)}>${h.label}</button>`)}
+    </div>
+    ${s==="tts"&&!r&&!n.tts.length?o`<div class="hint warnbox">Home Assistant has no text-to-speech engine yet.</div>`:d}
+    ${s==="alexa"?o`<div class="hint">An Echo announces, speaks a message, or plays one of Alexa's own sounds (not uploads).</div>`:d}
+    ${c.length?o`<wk-entity-picker
+          label="Device to add"
+          placeholder="Search ${En.find(h=>h.value===s)?.label.toLowerCase()??"devices"}"
+          .items=${p}
+          .value=${""}
+          always
+          @picked=${h=>{let f=c[parseInt(h.detail.value,10)];f&&u(f)}}
+        ></wk-entity-picker>
+        <div class="s pad-v">${c.length} to choose from: type to search, then tap one to add it.</div>`:o`<div class="card flat pad s">Nothing of this kind to add.</div>`}
+  `}var Wn=720,ii=[5,10,15,20,25,30,35,40,45,50,55,60,"indefinite"];function v(e,t){e.draft&&(e.draft={...e.draft,...t})}function Nn(e,t,n){let s=n?t.alarms.find(u=>u.config.id===n):void 0;if(n&&!s)return null;if(!s)return{id:null,name:"",whenKind:"clock",hour:7,minute:0,trigger:null,offset:0,before:!1,repeat:"once",days:[],window:null,conditions:null,devices:null,ring_minutes:null,snooze:null,actions:[],sound:"random",enabled:!0};let i=s.config,a=i.when.kind==="clock"?s.time||i.when.time:"07:00",[r,l]=a.split(":").map(u=>parseInt(u,10)),c=i.when.kind==="trigger"?s.offset:0;return{id:i.id,name:i.name,whenKind:i.when.kind,hour:r||0,minute:l||0,trigger:i.when.kind==="trigger"?i.when.trigger:null,offset:Math.abs(c),before:c<0,repeat:s.repeat,days:s.repeat==="custom"?Le(i.days):[],window:i.window,conditions:i.conditions,devices:i.devices,ring_minutes:i.ring_minutes,snooze:i.snooze,actions:i.actions.map(u=>({...u})),sound:s.sound,enabled:s.enabled}}function ai(e,t){return o`<div class="tboxes" role="group" aria-label="Time">
+      ${we(t.hour,24,"Hour",n=>v(e,{hour:n}))}<span class="tsep num" aria-hidden="true">:</span>${we(t.minute,60,"Minute",n=>v(e,{minute:n}))}
+    </div>
+    <div class="s c">Swipe up or down, or use the arrow keys, to change it.</div>`}function ri(e,t,n){let{trigger:s,held:i}=Oe(e,t,n.trigger);if(i)return d;if(!s)return d;if(s.config.kind==="event")return o`<div class="s">Rings ${n.offset?`${N(n.offset)} after`:"when"} ${s.name} happens; its time is not known ahead.</div>`;if(!s.next)return o`<div class="s warn">${s.name} has no time now${s.error?`: ${s.error}`:""}.</div>`;let a=n.before?-n.offset:n.offset,r=n.id?t.alarms.find(f=>f.config.id===n.id):void 0,c=r&&r.config.when.kind==="trigger"&&r.config.when.trigger===n.trigger&&r.offset===a&&r.next?Date.parse(r.next):Date.parse(s.next)+a*6e4;for(;c<e.now;)c+=864e5;let u=new Date(c).toISOString(),p=We(u,e.now,e.zone),h=a<0?"\u2212":"+";return o`<div class="s">
+    Rings at <b class="acc">${_(c,e.zone)} ${p}, ${en(c,e.zone)}</b>
+    (${s.config.label} ${_(s.next,e.zone)}${a?` ${h} ${N(a)}`:""}).
+  </div>`}function oi(e,t,n){let s=b(e,n.trigger);if(n.trigger&&!s)return o`<div class="s warn">The chosen trigger was deleted: choose another one.</div>`;if(!s)return d;let{trigger:i,held:a}=Oe(e,t,n.trigger);if(a)return o`<div class="s warn">${g("info")} ${a}. It rings again when ${$(t.name)} place changes back, or when
+      that trigger is added there.</div>`;if(!i||i===s)return d;let r=i.next?`, ${ie(i.next,e.now,e.zone).replace(/^(Tonight|Today|Tomorrow)/,l=>l.toLowerCase())}`:"";return o`<div class="s">Follows your place: <b>${i.name}</b>${r}.</div>`}function li(e,t){let n=S(e),s=i=>!i.config.place||!t.place||i.config.place===t.place;return[...n.filter(s),...n.filter(i=>!s(i))].map(i=>({value:i.config.id,name:i.name,detail:`${s(i)?"":"Other place \xB7 "}${i.config.kind==="event"?"When something happens":i.error?i.error:`Time from ${i.config.entity}`}`,aside:i.config.kind==="event"?"On event":i.next?ie(i.next,e.now,e.zone):""}))}function ci(e,t,n){let s=S(e),a=b(e,n.trigger)?.config.kind==="event";return s.length?o`<div class="f">
+      <span class="lbl">Trigger</span>
+      <wk-entity-picker
+        label="Trigger"
+        placeholder="Search triggers"
+        .items=${li(e,t)}
+        .value=${n.trigger??""}
+        @picked=${r=>{let c=b(e,r.detail.value)?.config.kind==="event";v(e,{trigger:r.detail.value,before:c?!1:n.before,window:c?n.window:null})}}
+      ></wk-entity-picker>
+      ${oi(e,t,n)}
+    </div>
+    <div class="f">
+      <span class="lbl">Offset</span>
+      ${A(n.offset,"Minutes from the trigger",0,Wn,5,r=>v(e,{offset:r}),"min")}
+      ${y([{value:"before",label:"Before",disabled:a},{value:"after",label:"After"}],n.before&&!a?"before":"after",r=>v(e,{before:r==="before"}),"Before or after")}
+      ${ri(e,t,n)}
+    </div>
+    ${a?o`<div class="f">
+          <div class="row0 tight">
+            <span class="pn">Only between</span>
+            ${E(!!n.window,"Only within a time window",r=>v(e,{window:r?{after:"05:00",before:"10:00"}:null}))}
+          </div>
+          ${n.window?o`${se("From",n.window.after,r=>v(e,{window:{...n.window,after:r}}))}
+                ${se("Until",n.window.before,r=>v(e,{window:{...n.window,before:r}}))}
+                <div class="s">It rings only when the trigger happens in this window.</div>`:o`<div class="s">Off: it rings whenever the trigger happens.</div>`}
+        </div>`:d}`:o`<div class="f s">
+      No triggers yet. Add one in <button class="lnk inl" @click=${()=>{e.draft=null,e.openTab("triggers")}}>Triggers</button>.
+    </div>`}function di(e){if(!e.length)return{repeat:"once",days:[]};let t=new Set(e),n=be.find(s=>s.days.length===t.size&&s.days.every(i=>t.has(i)));return n?{repeat:n.repeat,days:[]}:{repeat:"custom",days:e}}function ui(e,t){let n=new Set(lt(t.repeat,t.days));return o`<div class="chips" role="radiogroup" aria-label="Repeat">
+      ${[...be,{repeat:"custom",label:"Custom",days:[]}].map(s=>o`<button
+            class="rep ${t.repeat===s.repeat?"on":""}"
+            role="radio"
+            aria-checked=${t.repeat===s.repeat?"true":"false"}
+            @click=${()=>v(e,s.repeat==="custom"?{repeat:"custom",days:lt(t.repeat,t.days)}:{repeat:s.repeat,days:[]})}
+          >
+            ${s.label}
           </button>`)}
-      ${n.length?d:r`<div class="row s">No triggers yet. A trigger is a time from an entity, such as a prayer time or sunrise, or something that happens.</div>`}
     </div>
-    <div class="hint">
-      A trigger with a place follows each person's place: an alarm on "Fajr - City A" rings at City B's Fajr while that
-      person's place is City B.${s?"":" An admin adds and changes triggers."}
+    <div class="days" role="group" aria-label="Days">
+      ${Ne.map(s=>o`<button
+            class="day ${n.has(s.day)?"on":""}"
+            aria-pressed=${n.has(s.day)?"true":"false"}
+            aria-label=${s.short}
+            @click=${()=>{let i=new Set(n);i.has(s.day)?i.delete(s.day):i.add(s.day),v(e,di(Ne.map(a=>a.day).filter(a=>i.has(a))))}}
+          >
+            <span>${s.letter}</span>
+          </button>`)}
+    </div>`}function hi(e,t){return t.devices.filter(n=>e.val(`ring_on:${n.key}`,n.on)).map(n=>({device:n.id,sound:null,volume:null}))}function pi(e,t){if(ce(t))return vt(t.config.sounds?.[0]??O[0].id);let n=e.val(`ring_sound:${t.key}`,t.sound);return n?n==="random"?"Random":I(n):null}function fi(e,t){let n=pi(e,t),s={value:"",label:n?`Device's usual sound (${n})`:"Device's usual sound"};if(ce(t))return[s,...O.map(l=>({value:l.id,label:l.label}))];let i=t.config.way;if(!(i==="media"||i==="script"||i==="phone"&&t.os!=="android"))return null;let r=e.snapshot?.hub;return[s,{value:"random",label:"Random"},...(r?.sounds??[]).map(l=>({value:l,label:I(l)}))]}function gi(e,t,n){if(!t.devices.length)return o`<div class="card pad s">No ring device chosen: this alarm rings ${$(t.name)} Companion phones.</div>`;let s=n.devices===null,i=n.devices??hi(e,t),a=(c,u)=>{let p=u?[...i,{device:c.id,sound:null,volume:null}]:i.filter(f=>f.device!==c.id),h=t.devices.map(f=>f.id);v(e,{devices:p.sort((f,k)=>h.indexOf(f.device)-h.indexOf(k.device))})},r=i.map(c=>t.devices.find(u=>u.id===c.device)?.label).filter(c=>!!c),l=r.length?r.length<=2?`Rings on ${C(r)}.`:`Rings on ${r.length} devices: ${C(r)}.`:"Rings on no device: choose at least one.";return o`<div class="card form">
+    ${t.devices.map(c=>{let u=i.find(h=>h.device===c.id),p=fi(e,c);return o`<div class="f devpick ${u?"":"off"}">
+        <div class="row0">
+          <button
+            class="chk"
+            role="checkbox"
+            aria-checked=${u?"true":"false"}
+            aria-label="${c.label} rings for this alarm"
+            @click=${()=>a(c,!u)}
+          >
+            ${g(u?"check":"box",u?"acc":"")}<span class="pn">${c.label}</span>
+          </button>
+          ${u?d:o`<span class="s">not for this alarm</span>`}
+        </div>
+        ${u?p?M(u.sound??"",u.sound&&!p.some(h=>h.value===u.sound)?[...p,{value:u.sound,label:`${I(u.sound)} (missing)`}]:p,h=>v(e,{devices:i.map(f=>f.device===c.id?{...f,sound:h||null}:f)}),`Sound on ${c.label}`):o`<span class="s">Plays the sound set on the device.</span>`:d}
+      </div>`})}
+    <div class="f s">
+      ${l}
+      ${s?o`<span class="tag">Default</span> ${$(t.name)} devices that are on.`:o`<button class="lnk inl" @click=${()=>v(e,{devices:null})}>Use ${$(t.name)} devices</button>`}
     </div>
-  `}function Pn(e,t){if(!e.admin)return;let n=t===null?void 0:I(e)[t],s={index:t,label:"",place:"",kind:"entity_time",entity:"",attribute:"",op:"to",value:"on",forMinutes:0,preview:null},i=n?.config;if(i)if(s.id=i.id,s.label=i.label,s.place=Kt(e,i.place)??"",s.kind=i.kind,i.kind==="entity_time")s.entity=i.entity,s.attribute=i.attribute??"";else{let a=i.trigger;s.orig=a,s.entity=(Array.isArray(a.entity_id)?a.entity_id[0]:a.entity_id)??"",s.forMinutes=(a.for?.hours??0)*60+(a.for?.minutes??0),a.platform==="numeric_state"?(s.op=a.above!==void 0?"above":"below",s.value=String(a.above??a.below??"")):(s.op="to",s.value=String((Array.isArray(a.to)?a.to[0]:a.to)??""))}e.trigDraft=s,e.sheet="trigger",Wn(e)}function Dn(e,t){let n=e.label.trim();if(!n||!e.entity)return null;let s={...e.id?{id:e.id}:{},label:n,place:t};if(e.kind==="entity_time")return{...s,kind:"entity_time",entity:e.entity,attribute:e.attribute||null};let i,o=(e.orig?Array.isArray(e.orig.entity_id)?e.orig.entity_id[0]:e.orig.entity_id:void 0)===e.entity?e.orig:void 0,l=o?.for?(o.for.hours??0)*60+(o.for.minutes??0):0,c=e.forMinutes===l&&o?.for?{for:o.for}:e.forMinutes>0?{for:{minutes:e.forMinutes}}:{},p=o&&Array.isArray(o.entity_id)&&o.entity_id[0]===e.entity?o.entity_id:e.entity;if(e.op==="to"){if(!e.value)return null;let h=o?.platform==="state"?o:void 0,u=h&&Array.isArray(h.to)&&h.to[0]===e.value?h.to:e.value;i={...h??{},platform:"state",entity_id:p,to:u,...c},"for"in c||delete i.for}else{let h=Number(e.value);if(e.value===""||Number.isNaN(h))return null;let u=o?.platform==="numeric_state"?o:void 0,f=e.op==="above"?"below":"above";i={platform:"numeric_state",entity_id:p,[e.op]:h,...u&&u[e.op]!==void 0&&u[f]!==void 0?{[f]:u[f]}:{},...c}}return{...s,kind:"event",trigger:i}}var Rn;function Wn(e){window.clearTimeout(Rn),Rn=window.setTimeout(async()=>{let t=e.trigDraft;if(!t)return;let n=Dn({...t,label:t.label||"Preview"},null);if(!n||n.kind==="event"){e.trigDraft={...t,preview:null};return}try{let s=await e.hass?.callWS({type:"wakeup/trigger/preview",trigger:n}),i;!s?.ok||!s.next?i=`No time: ${s?.error??"unknown"}`:i=`Reads ${he(s.next,e.now,e.zone).replace(/^(Tonight|Today|Tomorrow)/,a=>a.toLowerCase())}. Alarms add their own offset.`,e.trigDraft===t&&(e.trigDraft={...t,preview:i})}catch(s){let i=s&&typeof s=="object"&&"message"in s?String(s.message):String(s);e.trigDraft===t&&(e.trigDraft={...t,preview:`No time: ${i}`})}},ii)}function U(e,t){e.trigDraft&&(e.trigDraft={...e.trigDraft,...t},Wn(e))}async function Mn(e,t=!1){let n=e.trigDraft;if(!n)return;let s=I(e).map(o=>o.config),i=t?null:Dn(n,null);if(!t&&!i){e.toast("Give it a name, an entity and a value first");return}if(i&&n.place.trim()){let o=n.place.trim(),l=Vt(e,o)?.id;if(!l){let c=await e.call("wakeup/places/add",{name:o});if(!c||typeof c.place!="string")return;l=c.place}i={...i,place:l}}let a=[...s];n.index===null?i&&a.push(i):i?a[n.index]=i:a.splice(n.index,1),await e.call("wakeup/triggers/set",{triggers:a})&&(e.closeSheet(),e.toast(t?`Deleted ${n.label}`:n.index===null?`Added ${n.label}`:"Trigger saved"))}function Nn(e){let t=e.trigDraft;if(!t)return r``;let n=e.snapshot?.hub.places??[],s=t.kind==="entity_time"&&t.entity?ri(e,t.entity):[],i=e.hass?.states?.[t.entity]?.attributes.unit_of_measurement,a=t.index===null?0:I(e)[t.index]?.used_by.length??0;return r`<div class="ebar sh">
+  </div>`}function mi(e){return e?o`<span class="tag">Default</span>`:d}function vi(e,t,n){let s=t.defaults,i=s.ring_duration==="indefinite"?"indefinite":parseInt(s.ring_duration,10),a=n.ring_minutes??i,r=n.snooze??{enabled:s.snooze_on,minutes:s.snooze_minutes,count:s.snooze_limit},l=f=>v(e,{snooze:{...r,...f}}),c=f=>f==="indefinite"?"Indefinite":`${f} min`,u=e.snapshot?.hub,p=new Set(u?.typed??[]),h=[{value:"random",label:"Random"},...(u?.sounds??[]).map(f=>({value:f,label:p.has(f)?`${f} (on the phones)`:I(f)}))];return h.some(f=>f.value===n.sound)||h.push({value:n.sound,label:`${I(n.sound)} (missing)`}),o`<div class="card form">
+    <div class="f row0">
+      <span class="pn">Ring for</span>
+      ${M(n.ring_minutes===null?"":String(a),[{value:"",label:`${c(i)} (default)`},...ii.map(f=>({value:String(f),label:c(f)}))],f=>v(e,{ring_minutes:f===""?null:f==="indefinite"?"indefinite":parseInt(f,10)}),"Ring for")}
+    </div>
+    <div class="f row0">
+      <span class="pn">Snooze ${mi(n.snooze===null)}</span>
+      ${E(r.enabled,"Snooze",f=>l({enabled:f}))}
+    </div>
+    ${r.enabled?o`<div class="f row0">
+            <span class="pn">Snooze length</span>
+            ${A(r.minutes,"Snooze length",1,30,1,f=>l({minutes:f}),"min")}
+          </div>
+          <div class="f row0">
+            <span class="pn">Snooze times</span>
+            ${A(r.count,"Snooze times",0,10,1,f=>l({count:f}))}
+          </div>`:d}
+    ${n.snooze!==null?o`<div class="f"><button class="lnk inl" @click=${()=>v(e,{snooze:null})}>Use ${$(t.name)} snooze defaults</button></div>`:d}
+    <div class="f row0">
+      <span class="pn">Sound</span>
+      ${M(n.sound,h,f=>v(e,{sound:f}),"Sound")}
+    </div>
+    <div class="f s">Devices given their own sound above keep it.</div>
+  </div>`}function wi(e,t,n){let s=e.ui.alarmAction,i=n.actions.map(l=>({a:l,view:t.actions.find(c=>c.config.id===l.action)})).filter(l=>l.view),a=(l,c)=>v(e,{actions:n.actions.map(u=>u.action===l?{...u,...c}:u)}),r=t.actions.filter(l=>e.val(`action_on:${l.config.id}`,l.on));return o`${w("Actions",t.actions.length?o`<button class="lnk" data-action="add-alarm-action" @click=${()=>e.sheet="pick-action"}>+ Add action</button>`:d)}
+    <div class="card">
+      ${i.map(({a:l,view:c})=>{let u=c.config,p=l.offset,h=l.when??(p>0?"always":"asleep"),f=s===l.action;return o`<button
+            class="row rowbtn arow"
+            aria-expanded=${f?"true":"false"}
+            @click=${()=>e.setUi("alarmAction",f?null:l.action)}
+          >
+            ${g(xe(u),"acc")}
+            <span class="pn grow">${u.name}</span>
+            <span class="s">${He(p)}</span>
+          </button>
+          ${f?o`<div class="exp inline wrap">
+                ${A(Math.abs(p),`${u.name}: minutes`,0,Wn,5,k=>a(l.action,{offset:p<0?-k:k}),"min")}
+                ${y([{value:"before",label:"Before"},{value:"after",label:"After"}],p<0?"before":"after",k=>a(l.action,{offset:k==="before"?-Math.abs(p):Math.abs(p)}),"Before or after the alarm")}
+                <span class="pn">Only when asleep</span>
+                ${E(h==="asleep",`${u.name}: only when asleep`,k=>a(l.action,{when:k?"asleep":"always"}))}
+                <span class="links">
+                  <button
+                    class="lnk danger-text"
+                    @click=${()=>{e.setUi("alarmAction",null),v(e,{actions:n.actions.filter(k=>k.action!==l.action)})}}
+                  >
+                    Remove from this alarm
+                  </button>
+                </span>
+              </div>`:d}`})}
+      ${i.length?d:o`<div class="row s">
+            ${t.actions.length?o`No actions for this alarm.
+                  ${r.length?o`<button
+                        class="lnk inl"
+                        data-action="usual-actions"
+                        @click=${()=>v(e,{actions:r.map(l=>({action:l.config.id,offset:0,when:null,conditions:null}))})}
+                      >
+                        Add the usual actions (${r.length})
+                      </button>`:d}`:"No actions yet: add them in Actions (lights, covers, heating)."}
+          </div>`}
+    </div>`}function ki(e,t){let n=b(e,t.trigger)?.config.kind==="event",s=t.before?-t.offset:t.offset;return{name:t.name.trim(),when:t.whenKind==="clock"?{kind:"clock",time:`${ye(t.hour)}:${ye(t.minute)}`}:{kind:"trigger",trigger:t.trigger??"",offset:s},repeat:t.repeat,days:t.repeat==="custom"?Qt(t.days):[],window:t.whenKind==="trigger"&&n?t.window:null,conditions:t.conditions,devices:t.devices,ring_minutes:t.ring_minutes,snooze:t.snooze,actions:t.actions,sound:t.sound}}async function bi(e,t,n){if(n.whenKind==="trigger"&&!b(e,n.trigger)){e.toast("Choose a trigger first");return}if(n.devices&&!n.devices.length){e.toast("Choose at least one device, or use the person's devices");return}let s=ki(e,n);!(s.name??"")&&n.whenKind==="trigger"&&(s.name=b(e,n.trigger)?.config.label??"Alarm");let a;if(n.id)a=await e.call("wakeup/alarm/update",{person:t.id,alarm:n.id,changes:s});else{let r={...s,name:s.name??"",when:s.when,enabled:!0};a=await e.call("wakeup/alarm/add",{person:t.id,alarm:r})}a&&(e.draft=null,e.setUi("alarmAction",null),e.toast(n.id?"Alarm saved":n.whenKind==="clock"?`Alarm set for ${ye(n.hour)}:${ye(n.minute)}`:"Alarm added"))}async function $i(e,t,n){if(!n.id)return;let s=await e.call("wakeup/alarm/delete",{person:t.id,alarm:n.id});if(!s)return;e.draft=null;let i=typeof s.alarm=="string"?s.alarm:n.id,a=n.name.trim()||"the alarm";e.undo(`Deleted ${a}`,()=>{e.call("wakeup/alarm/restore",{person:t.id,alarm:i})})}function In(e,t,n){let s=()=>{e.draft=null,e.setUi("alarmAction",null)},i=n.id?t.alarms.find(u=>u.config.id===n.id):void 0,a=re(t,n.conditions),r=n.conditions&&"set"in n.conditions?n.conditions.set:null,l=r?t.condition_sets.find(u=>u.config.id===r):void 0,c=n.actions.map(u=>u.action);return o`<div
+    class="app editor"
+    role="dialog"
+    aria-label=${n.id?"Edit alarm":"New alarm"}
+    @keydown=${u=>u.key==="Escape"&&!e.sheet&&s()}
+  >
+    <header class="ebar">
+      <button class="lnk" @click=${s}>Cancel</button>
+      <h2>${n.id?"Edit alarm":"New alarm"}</h2>
+      <button class="lnk strong" data-action="save" @click=${()=>{bi(e,t,n)}}>Save</button>
+    </header>
+    <div class="form-wrap">
+      ${i?.error?o`<div class="hint warnbox">${i.error}</div>`:d}
+      <div class="card form">
+        <div class="f">
+          <label class="lbl" for="wk-name">Name</label>
+          <input
+            id="wk-name"
+            class="in"
+            .value=${n.name}
+            placeholder=${n.whenKind==="trigger"?b(e,n.trigger)?.config.label??"Alarm":"Alarm"}
+            maxlength="40"
+            @input=${u=>v(e,{name:u.target.value})}
+          />
+        </div>
+        <div class="f">
+          <span class="lbl">When</span>
+          ${y([{value:"clock",label:"Time"},{value:"trigger",label:"Trigger"}],n.whenKind,u=>v(e,{whenKind:u}),"When")}
+          ${n.whenKind==="clock"?ai(e,n):d}
+        </div>
+        ${n.whenKind==="trigger"?ci(e,t,n):d}
+        <div class="f">
+          <span class="lbl">Repeat</span>
+          ${ui(e,n)}
+          ${n.whenKind==="trigger"?o`<div class="s">Repeat days count the day it rings.</div>`:d}
+        </div>
+      </div>
+      ${w("Asleep when",n.conditions===null?o`<button class="lnk" data-action="customise" @click=${()=>v(e,{conditions:structuredClone(re(t,null))})}>Customise</button>`:o`<button class="lnk" @click=${()=>v(e,{conditions:null})}>Use ${$(t.name)} default</button>`)}
+      <div class="card pad">
+        ${n.conditions===null?o`<div class="s">${$(t.name)} default:</div>`:d}
+        ${l?o`<div class="s">The set "${l.config.name}" (a change here makes it this alarm's own):</div>`:d}
+        ${Fe(e,t,a,"alarm",n.conditions===null?null:u=>v(e,{conditions:u}),c)}
+        <div class="s">Not asleep at the alarm time: it does not ring.</div>
+      </div>
+      ${w("Rings on")} ${gi(e,t,n)}
+      ${w("Ring and snooze")} ${vi(e,t,n)}
+      ${wi(e,t,n)}
+      ${n.id?o`<button class="danger" data-action="delete" @click=${()=>{$i(e,t,n)}}>
+              ${g("trash")} Delete alarm
+            </button>
+            <div class="hint c">Deleted alarms can be restored from the list.</div>`:d}
+    </div>
+  </div>`}function Ln(e,t){return`${e} ${t}${e===1?"":"s"}`}function Un(e,t){let n=t.ring;if(!n)return o``;let s=t.state==="snoozed",i=n.snoozes_left,a=s?`Snoozed until ${n.snoozed_until?_(n.snoozed_until,e.zone):"later"} \xB7 ${Ln(i,"snooze")} left`:`Ringing for ${Zt(n.started,e.now)} min${n.snooze_on===!1?"":` \xB7 ${Ln(i,"snooze")} left`}`,r=n.snooze_on!==!1,l=r&&!s&&i>0,c=()=>{e.call("wakeup/ring/stop",{person:t.id})},u=async()=>{let p=await e.call("wakeup/ring/snooze",{person:t.id});p&&p.done===!1&&e.toast("No snoozes left")};return o`<div
+    class="ring ${e.layout==="bedside"?"wide":""} ${e.isPanel?"in-panel":""}"
+    role="alertdialog"
+    aria-label="${n.name} for ${t.name}"
+  >
+    <div class="r-top">${g("alarm")} <span>${t.name} · ${n.name}</span></div>
+    <div class="r-time num">${_(e.now,e.zone)}</div>
+    <div class="r-sub">${a}</div>
+    <div class="r-btns">
+      ${r&&i>0||s?o`<button class="r-snz" data-action="snooze" ?disabled=${!l} @click=${u}>
+            ${s?"Snoozed":"Snooze"}
+            <small>${s?"Stop ends the alarm":`${n.snooze_minutes} min`}</small>
+          </button>`:d}
+      <button class="r-stop ${r&&i>0||s?"":"big"}" data-action="stop" @click=${c}>Stop</button>
+    </div>
+    <div class="r-foot">${n.devices.length?`Ringing on: ${n.devices.join(", ")}`:d}</div>
+  </div>`}var yi=500,xi=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^\d{2}:\d{2}(:\d{2})?$/,Ai=(e,t)=>{let n=e.split(".")[0];return n==="sun"||n==="input_datetime"||n==="time"?!0:n==="sensor"&&t.device_class==="timestamp"};function _i(e,t){let n=e.hass?.states?.[t]?.attributes??{};return Object.entries(n).filter(([,s])=>typeof s=="string"&&xi.test(s)).map(([s])=>s)}function Si(e,t){let n=t.used_by.length?`Used by ${ae(t.used_by.length,"alarm")}`:"Not used";return t.config.kind==="event"?o`<span class="acc">When it happens</span> · ${n}`:t.error?o`<span class="warn">${t.error}</span> · ${n}`:t.next?o`<span class="acc">${t.estimated?"About ":""}${ie(t.next,e.now,e.zone)}</span> · ${n}`:o`No time yet · ${n}`}function wt(e,t,n){let s=e.admin,i=S(e).indexOf(t);return o`<button class="row rowbtn trow" data-trigger=${t.config.id} ?disabled=${!s} @click=${()=>kt(e,i)}>
+    <span class="dk">${g(sn(t.config))}</span>
+    <span class="rl">
+      <span class="pn">${n?t.config.label:t.name}</span>
+      <span class="s">${an(e,t.config)}</span>
+      <span class="s2">${Si(e,t)}</span>
+    </span>
+    ${s?g("chev"):d}
+  </button>`}function Ti(e,t,n){let s=n.trim().toLowerCase();return e.people.flatMap(i=>i.place!==t.id?[]:i.alarms.filter(a=>{let r=a.config.when;return!!a.held&&r.kind==="trigger"&&b(e,r.trigger)?.config.label.trim().toLowerCase()===s}).map(a=>({alarm:a.config.name||"Alarm",person:i.name})))}function Ei(e,t,n){let s=Ti(e,t,n),i=[...new Set(s.map(r=>r.person))],a=s.length?`${C(s.map(r=>r.alarm))} ${s.length===1?"is":"are"} off while ${C(i)} ${i.length===1?"is":"are"} here.`:`Alarms on ${n} are off while their person is here.`;return o`<div class="row mrow" data-missing=${n}>
+    <span class="mi">${g("info","warn")}</span>
+    <span class="rl">
+      <span class="pn">Not in ${t.name} yet: ${n}</span>
+      <span class="s">${a}</span>
+    </span>
+    <button class="lnk" aria-label="Add ${n} in ${t.name}" @click=${()=>kt(e,null,{place:t.id,label:n})}>+ Add</button>
+  </div>`}function Hn(e,t,n){return o`${w("Places")}
+    <div class="card pad">
+      <div class="chips" role="list" aria-label="Places">
+        ${n.map(s=>{let i=s.id===t.place;return o`<button role="listitem" class="rep ${i?"on":""}" data-place=${s.id} @click=${()=>On(e,s.id)}>
+            ${s.name} · ${s.triggers}${i?` \xB7 ${t.name}`:""}
+          </button>`})}
+        <button class="rep dash" data-action="add-place" @click=${()=>On(e,null)}>${g("plus")} Add place</button>
+      </div>
+      <div class="s">
+        ${e.admin?"Tap a place to rename it. ":""}A person's place swaps each alarm to the trigger with the same name there.
+      </div>
+    </div>`}function Vn(e,t){let n=S(e),s=e.snapshot?.hub.places??[],i=(l,c)=>o`<button class="lnk" data-action="add-trigger" aria-label=${c} @click=${()=>kt(e,null,{place:l??""})}>+ Add trigger</button>`;if(!s.length)return o`
+      ${Hn(e,t,s)}
+      ${w("Triggers",i(null,"Add trigger"))}
+      <div class="card">
+        ${n.map(l=>wt(e,l,!1))}
+        ${n.length?d:o`<div class="row s">No triggers yet. A trigger is a time from an entity, such as a prayer time or sunrise, or something that happens.</div>`}
+      </div>
+      <div class="hint">Make a place for each city whose times differ; its triggers then follow each person's place.</div>
+    `;let a=[...s].sort((l,c)=>+(c.id===t.place)-+(l.id===t.place)),r=n.filter(l=>!l.config.place||!s.some(c=>c.id===l.config.place));return o`
+    ${Hn(e,t,s)}
+    ${a.map(l=>{let c=n.filter(p=>p.config.place===l.id),u=l.people.length?` (${C(l.people)} ${l.people.length===1?"is":"are"} here)`:"";return o`<section class="place" data-place-section=${l.id}>
+        ${w(`${l.name}${u}`,i(l.id,`Add trigger in ${l.name}`))}
+        <div class="card">
+          ${c.map(p=>wt(e,p,!0))} ${l.missing.map(p=>Ei(e,l,p))}
+          ${c.length||l.missing.length?d:o`<div class="row s">No triggers here yet.</div>`}
+        </div>
+      </section>`})}
+    ${w("Every place",i(null,"Add trigger for every place"))}
+    <div class="card">
+      ${r.map(l=>wt(e,l,!1))}
+      ${r.length?d:o`<div class="row s">None. A trigger without a place, such as sunrise, is the same wherever a person is.</div>`}
+    </div>
+    ${e.admin?d:o`<div class="hint">An admin changes and deletes triggers and places; anyone can add them.</div>`}
+  `}function On(e,t){let n=t?e.snapshot?.hub.places.find(s=>s.id===t):void 0;e.placeDraft={id:n?.id??null,name:n?.name??""},e.sheet="place"}async function Fn(e,t=!1){let n=e.placeDraft,s=e.snapshot?.hub.places??[];if(!n)return;let i=n.name.trim();if(!t&&!i){e.toast("Give the place a name first");return}if(n.id===null){await e.call("wakeup/places/add",{name:i})&&(e.closeSheet(),e.toast(`Added ${i}`));return}let a=s.find(l=>l.id===n.id),r=t?s.filter(l=>l.id!==n.id).map(l=>({id:l.id,name:l.name})):s.map(l=>({id:l.id,name:l.id===n.id?i:l.name}));await e.call("wakeup/places/set",{places:r})&&(e.closeSheet(),e.toast(t?`Deleted ${a?.name??"the place"}`:"Place saved"))}function Kn(e){let t=e.placeDraft;if(!t)return o``;let n=e.snapshot?.hub.places??[],s=t.id?n.find(u=>u.id===t.id):void 0,i=t.id===null,a=i||e.admin,r=s?S(e).filter(u=>u.config.place===s.id):[],l=s?.missing??[],c=n.filter(u=>u.id!==t.id&&S(e).some(p=>p.config.place===u.id&&l.includes(p.config.label)));return o`<div class="ebar sh">
+      <button class="lnk" @click=${()=>e.closeSheet()}>${a?"Cancel":"Close"}</button>
+      <h2>${i?"Add place":"Place"}</h2>
+      ${a?o`<button class="lnk strong" data-action="save-place" @click=${()=>{Fn(e)}}>${i?"Add":"Save"}</button>`:o`<span></span>`}
+    </div>
+    <div class="form-sheet">
+      <label class="lbl" for="wk-pname">Name</label>
+      <input id="wk-pname" class="in" maxlength="40" placeholder="City A" .value=${t.name} ?disabled=${!a}
+        @input=${u=>e.placeDraft={...t,name:u.target.value}} />
+      ${i?o`<div class="s">Then add its triggers with the same names as in the other places, such as Fajr, so alarms find them.</div>`:o`<span class="lbl">Triggers here</span>
+            <div class="pn plain">${r.length?r.map(u=>u.config.label).join(" \xB7 "):"None yet"}</div>
+            ${l.length?o`<div class="s">
+                  Missing compared with ${c.length?C(c.map(u=>u.name)):"the other places"}:
+                  <b>${C(l)}</b>. Alarms on a missing one are off while a person is here.
+                </div>`:d}
+            <span class="lbl">People here</span>
+            <div class="pn plain">${s?.people.length?C(s.people):"Nobody"}</div>
+            ${e.admin?o`<button class="danger" data-action="delete-place" ?disabled=${r.length>0} @click=${()=>{Fn(e,!0)}}>
+                    ${g("trash")} Delete place
+                  </button>
+                  ${r.length?o`<div class="hint c">Move or delete its ${ae(r.length,"trigger")} first.</div>`:d}`:o`<div class="hint c">An admin renames and deletes places.</div>`}`}
+    </div>`}function kt(e,t,n={}){if(t!==null&&!e.admin)return;let s=t===null?void 0:S(e)[t],i=n.label?S(e).find(l=>l.config.label===n.label&&l.config.place):void 0,a={index:t,label:n.label??"",place:n.place??"",newPlace:null,kind:i?.config.kind??"entity_time",entity:"",attribute:"",op:"to",value:"on",forMinutes:0,preview:null},r=s?.config;if(r)if(a.id=r.id,a.label=r.label,a.place=r.place&&X(e,r.place)?r.place:"",a.kind=r.kind,r.kind==="entity_time")a.entity=r.entity,a.attribute=r.attribute??"";else{let l=r.trigger;a.orig=l,a.entity=(Array.isArray(l.entity_id)?l.entity_id[0]:l.entity_id)??"",a.forMinutes=(l.for?.hours??0)*60+(l.for?.minutes??0),l.platform==="numeric_state"?(a.op=l.above!==void 0?"above":"below",a.value=String(l.above??l.below??"")):(a.op="to",a.value=String((Array.isArray(l.to)?l.to[0]:l.to)??""))}e.trigDraft=a,e.sheet="trigger",Gn(e)}function qn(e,t){let n=e.label.trim();if(!n||!e.entity)return null;let s={...e.id?{id:e.id}:{},label:n,place:t};if(e.kind==="entity_time")return{...s,kind:"entity_time",entity:e.entity,attribute:e.attribute||null};let i,r=(e.orig?Array.isArray(e.orig.entity_id)?e.orig.entity_id[0]:e.orig.entity_id:void 0)===e.entity?e.orig:void 0,l=r?.for?(r.for.hours??0)*60+(r.for.minutes??0):0,c=e.forMinutes===l&&r?.for?{for:r.for}:e.forMinutes>0?{for:{minutes:e.forMinutes}}:{},u=r&&Array.isArray(r.entity_id)&&r.entity_id[0]===e.entity?r.entity_id:e.entity;if(e.op==="to"){if(!e.value)return null;let p=r?.platform==="state"?r:void 0,h=p&&Array.isArray(p.to)&&p.to[0]===e.value?p.to:e.value;i={...p??{},platform:"state",entity_id:u,to:h,...c},"for"in c||delete i.for}else{let p=Number(e.value);if(e.value===""||Number.isNaN(p))return null;let h=r?.platform==="numeric_state"?r:void 0,f=e.op==="above"?"below":"above";i={platform:"numeric_state",entity_id:u,[e.op]:p,...h&&h[e.op]!==void 0&&h[f]!==void 0?{[f]:h[f]}:{},...c}}return{...s,kind:"event",trigger:i}}var jn;function Gn(e){window.clearTimeout(jn),jn=window.setTimeout(async()=>{let t=e.trigDraft;if(!t)return;let n=qn({...t,label:t.label||"Preview"},null);if(!n||n.kind==="event"){e.trigDraft={...t,preview:null};return}try{let s=await e.hass?.callWS({type:"wakeup/trigger/preview",trigger:n}),i;!s?.ok||!s.next?i=`No time: ${s?.error??"unknown"}`:i=`Reads ${ie(s.next,e.now,e.zone).replace(/^(Tonight|Today|Tomorrow)/,a=>a.toLowerCase())}.`,e.trigDraft===t&&(e.trigDraft={...t,preview:i})}catch(s){let i=s&&typeof s=="object"&&"message"in s?String(s.message):String(s);e.trigDraft===t&&(e.trigDraft={...t,preview:`No time: ${i}`})}},yi)}function D(e,t){e.trigDraft&&(e.trigDraft={...e.trigDraft,...t},Gn(e))}async function Bn(e,t=!1){let n=e.trigDraft;if(!n)return;let s=t?null:qn(n,n.place||null);if(!t&&!s){e.toast("Give it a name, an entity and a value first");return}let i=n.newPlace?.trim();if(s&&n.newPlace!==null){if(!i){e.toast("Give the new place a name first");return}let r=await e.call("wakeup/places/add",{name:i});if(!r||typeof r.place!="string")return;s={...s,place:r.place},e.trigDraft={...n,place:r.place,newPlace:null}}let a;if(n.index===null&&s)a=await e.call("wakeup/triggers/add",{trigger:s});else{let r=S(e).map(l=>l.config);s&&n.index!==null?r[n.index]=s:n.index!==null&&r.splice(n.index,1),a=await e.call("wakeup/triggers/set",{triggers:r})}a&&(e.closeSheet(),e.toast(t?`Deleted ${n.label}`:n.index===null?`Added ${n.label}`:"Trigger saved"))}function Pi(e,t){let n=e.snapshot?.hub.places??[],s=i=>D(e,{place:i,newPlace:null});return o`<div class="chips" role="radiogroup" aria-label="Place">
+      ${[{id:"",name:"No place"},...n].map(i=>{let a=t.newPlace===null&&t.place===i.id;return o`<button class="rep ${a?"on":""}" role="radio" aria-checked=${a?"true":"false"} @click=${()=>s(i.id)}>
+          ${i.name}
+        </button>`})}
+      <button
+        class="rep dash ${t.newPlace!==null?"on":""}"
+        role="radio"
+        aria-checked=${t.newPlace!==null?"true":"false"}
+        data-action="new-place"
+        @click=${()=>D(e,{newPlace:t.newPlace??""})}
+      >
+        ${g("plus")} New place
+      </button>
+    </div>
+    ${t.newPlace!==null?o`<input class="in" aria-label="New place name" maxlength="40" placeholder="City C" .value=${t.newPlace}
+          @input=${i=>D(e,{newPlace:i.target.value})} />`:d}`}function Ci(e,t){let n=t.label.trim()||"this name",s=t.newPlace!==null?t.newPlace.trim()||"the new place":X(e,t.place),i=t.index===null?void 0:S(e)[t.index],a=i?.used_by.length?` Chosen by ${C([...new Set(i.used_by.map(r=>r.name))])}.`:"";return s?`Alarms on ${n} use this one while their person is in ${s}.${a}`:`The same wherever a person is.${a}`}function Xn(e){let t=e.trigDraft;if(!t)return o``;let n=t.kind==="entity_time"&&t.entity?_i(e,t.entity):[],s=e.hass?.states?.[t.entity]?.attributes.unit_of_measurement,i=t.index===null?0:S(e)[t.index]?.used_by.length??0;return o`<div class="ebar sh">
       <button class="lnk" @click=${()=>e.closeSheet()}>Cancel</button>
       <h2>${t.index===null?"Add trigger":"Change trigger"}</h2>
-      <button class="lnk strong" data-action="save-trigger" @click=${()=>{Mn(e)}}>${t.index===null?"Add":"Save"}</button>
+      <button class="lnk strong" data-action="save-trigger" @click=${()=>{Bn(e)}}>${t.index===null?"Add":"Save"}</button>
     </div>
     <div class="form-sheet">
       <label class="lbl" for="wk-tname">Name</label>
       <input id="wk-tname" class="in" maxlength="40" placeholder="Fajr, Sunrise, Door opened" .value=${t.label}
-        @input=${o=>U(e,{label:o.target.value})} />
+        @input=${a=>D(e,{label:a.target.value})} />
       <span class="lbl">Kind</span>
-      ${$([{value:"entity_time",label:"Time from an entity"},{value:"event",label:"When something happens"}],t.kind,o=>U(e,{kind:o,entity:"",attribute:"",preview:null}),"Kind")}
+      ${y([{value:"entity_time",label:"Time from an entity"},{value:"event",label:"When something happens"}],t.kind,a=>D(e,{kind:a,entity:"",attribute:"",preview:null}),"Kind")}
       <span class="lbl">Entity</span>
       <wk-entity-picker
         label="Entity"
         .source=${e.states}
-        .filter=${t.kind==="entity_time"?oi:null}
+        .filter=${t.kind==="entity_time"?Ai:null}
         .value=${t.entity}
-        @picked=${o=>{let l=o.detail.value,c={entity:l,attribute:""};l.startsWith("sun.")&&t.kind==="entity_time"&&(c.attribute="next_rising"),t.label.trim()||(c.label=P(e.hass,l)),U(e,c)}}
+        @picked=${a=>{let r=a.detail.value,l={entity:r,attribute:""};r.startsWith("sun.")&&t.kind==="entity_time"&&(l.attribute="next_rising"),t.label.trim()||(l.label=R(e.hass,r)),D(e,l)}}
       ></wk-entity-picker>
-      ${t.kind==="entity_time"?r`<label class="lbl" for="wk-tattr">Use an attribute (optional)</label>
+      ${t.kind==="entity_time"?o`<label class="lbl" for="wk-tattr">Use an attribute (optional)</label>
             <div class="selwrap">
-              <select id="wk-tattr" @change=${o=>U(e,{attribute:o.target.value})}>
+              <select id="wk-tattr" @change=${a=>D(e,{attribute:a.target.value})}>
                 <option value="" ?selected=${!t.attribute}>The state</option>
-                ${[...new Set([...s,...t.attribute?[t.attribute]:[]])].map(o=>r`<option value=${o} ?selected=${o===t.attribute}>${o}</option>`)}
+                ${[...new Set([...n,...t.attribute?[t.attribute]:[]])].map(a=>o`<option value=${a} ?selected=${a===t.attribute}>${a}</option>`)}
               </select>
-              ${m("down")}
-            </div>`:r`<span class="lbl">When it</span>
-            ${$([{value:"to",label:"changes to"},{value:"above",label:"goes above"},{value:"below",label:"goes below"}],t.op,o=>U(e,{op:o,value:o==="to"?"on":""}),"When it")}
+              ${g("down")}
+            </div>`:o`<span class="lbl">When it</span>
+            ${y([{value:"to",label:"changes to"},{value:"above",label:"goes above"},{value:"below",label:"goes below"}],t.op,a=>D(e,{op:a,value:a==="to"?"on":""}),"When it")}
             <input class="in" aria-label="Value" inputmode=${t.op==="to"?"text":"decimal"}
-              placeholder=${t.op==="to"?"on":typeof i=="string"?`a number in ${i}`:"a number"}
-              .value=${t.value} @input=${o=>U(e,{value:o.target.value.trim()})} />
+              placeholder=${t.op==="to"?"on":typeof s=="string"?`a number in ${s}`:"a number"}
+              .value=${t.value} @input=${a=>D(e,{value:a.target.value.trim()})} />
             <span class="lbl">For at least</span>
-            ${x(t.forMinutes,"For at least, minutes",0,240,1,o=>U(e,{forMinutes:o}),"min")}
+            ${A(t.forMinutes,"For at least, minutes",0,240,1,a=>D(e,{forMinutes:a}),"min")}
             <div class="s">Its time is not known ahead: alarms on it ring after it happens, inside their own time window.</div>`}
-      <label class="lbl" for="wk-tplace">Place (optional)</label>
-      <input id="wk-tplace" class="in" list="wk-places" maxlength="40" placeholder="City A" .value=${t.place}
-        @input=${o=>U(e,{place:o.target.value})} />
-      <datalist id="wk-places">${n.map(o=>r`<option value=${o.name}></option>`)}</datalist>
-      ${t.preview?r`<div class="s now">${t.preview}</div>`:d}
-      ${t.index!==null?r`<button class="danger" ?disabled=${a>0} @click=${()=>{Mn(e,!0)}}>${m("trash")} Delete trigger</button>
-            ${a?r`<div class="hint c">Used by ${fe(a,"alarm")}: change those alarms first.</div>`:d}`:d}
-    </div>`}var ci=new Set(["light","cover","climate","button","input_button","script","scene","switch","fan","input_boolean","media_player","humidifier","siren","valve","water_heater","vacuum"]),di=e=>ci.has(e.split(".")[0]),ui={minutes:null,start_pct:1,end_pct:100,start_kelvin:2200,end_kelvin:5e3};function Un(e,t){let n=e.admin;return r`
-    ${k(`${y(t.name)} actions`,n?r`<button class="lnk" data-action="add-action" @click=${()=>In(e,null)}>+ Add action</button>`:d)}
+      <span class="lbl">Place</span>
+      ${Pi(e,t)}
+      <div class="s now">${t.preview?`${t.preview} `:""}${Ci(e,t)}</div>
+      ${t.index!==null?o`<button class="danger" ?disabled=${i>0} @click=${()=>{Bn(e,!0)}}>${g("trash")} Delete trigger</button>
+            ${i?o`<div class="hint c">Used by ${ae(i,"alarm")}: change those alarms first.</div>`:d}`:d}
+    </div>`}var Ri=new Set(["light","cover","climate","button","input_button","script","scene","switch","fan","input_boolean","media_player","humidifier","siren","valve","water_heater","vacuum"]),Mi=e=>Ri.has(e.split(".")[0]),zi={minutes:null,start_pct:1,end_pct:100,start_kelvin:2200,end_kelvin:5e3};function Jn(e,t){let n=e.admin;return o`
+    ${w(`${$(t.name)} actions`,n?o`<button class="lnk" data-action="add-action" @click=${()=>Yn(e,null)}>+ Add action</button>`:d)}
     <div class="card">
-      ${t.actions.map((s,i)=>{let a=`action_on:${s.config.id}`,o=e.val(a,s.on),l=s.last&&s.last.result!=="ok"&&!s.last.result.startsWith("skipped")?s.last.result:null;return r`<div class="row dev ${o?"":"off"}">
-          <button class="rowbtn devbtn" data-actionrow=${s.config.id} ?disabled=${!n} @click=${()=>In(e,i)}>
-            <span class="dk">${m(me(s.config))}</span>
+      ${t.actions.map((s,i)=>{let a=`action_on:${s.config.id}`,r=e.val(a,s.on),l=s.last&&s.last.result!=="ok"&&!s.last.result.startsWith("skipped")?s.last.result:null;return o`<div class="row dev ${r?"":"off"}">
+          <button class="rowbtn devbtn" data-actionrow=${s.config.id} ?disabled=${!n} @click=${()=>Yn(e,i)}>
+            <span class="dk">${g(xe(s.config))}</span>
             <span class="rl">
               <span class="pn">${s.config.name}</span>
               <span class="s">${s.summary}</span>
-              <span class="s2">${pi(s.used_by)}</span>
-              ${l?r`<span class="s2 warn">Last run: ${l}</span>`:d}
+              <span class="s2">${Di(s.used_by)}</span>
+              ${l?o`<span class="s2 warn">Last run: ${l}</span>`:d}
             </span>
           </button>
-          ${S(o,`${s.config.name} on for every alarm`,c=>{e.setSettings({action_on:{[s.config.id]:c}},a,c)})}
+          ${E(r,`${s.config.name} on for every alarm`,c=>{e.setSettings({action_on:{[s.config.id]:c}},a,c)})}
         </div>`})}
-      ${t.actions.length?d:r`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating or runs a script, before or after an alarm.</div>`}
+      ${t.actions.length?d:o`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating or runs a script, before or after an alarm.</div>`}
     </div>
     <div class="hint">Each alarm picks its own actions and sets their times. The switch turns an action off for every alarm.</div>
-  `}function pi(e){return e.length?`In ${e.map(t=>`${t.name} (${We(t.offset)})`).join(", ")}`:"Not in an alarm yet"}function In(e,t){if(!e.admin)return;let n=e.person,s=t===null?void 0:n?.actions[t],i=s?structuredClone(s.config):{name:"",kind:"on",entities:[],areas:[]};e.actDraft={index:t,config:i},e.sheet="action"}function T(e,t){let n=e.actDraft;n&&(e.actDraft={...n,config:{...n.config,...t}})}function hi(e,t,n){let s={brightness_pct:void 0,color_temp_kelvin:void 0,transition:void 0,fade:void 0,hvac_mode:void 0,temperature:void 0,position:void 0,ramp_minutes:void 0};if(e==="light")return{...s,kind:e,brightness_pct:100};if(e==="cover")return{...s,kind:e,position:100,ramp_minutes:0};if(e==="climate"){let i=n.hass?.states?.[t]?.attributes.hvac_modes,a=Array.isArray(i)?String(i.find(o=>o!=="off")??i[0]??"heat"):"heat";return{...s,kind:e,hvac_mode:a,temperature:null}}return{...s,kind:e}}function fi(e,t){let n=t.config,s=n.entities[0]??"",i=(a,o,l)=>r`<button class="rep ${o?"on":""}" role="radio" aria-checked=${o?"true":"false"} @click=${l}>${a}</button>`;switch(De(s||"switch.x")){case"light":return r`<div class="chips" role="radiogroup" aria-label="Do">
-          ${i("On",!n.fade,()=>T(e,{fade:null,brightness_pct:n.brightness_pct??100}))}
-          ${i("Fade like a sunrise",!!n.fade,()=>T(e,{fade:{...ui}}))}
+  `}function Di(e){return e.length?`In ${e.map(t=>`${t.name} (${He(t.offset)})`).join(", ")}`:"Not in an alarm yet"}function Yn(e,t){if(!e.admin)return;let n=e.person,s=t===null?void 0:n?.actions[t],i=s?structuredClone(s.config):{name:"",kind:"on",entities:[],areas:[]};e.actDraft={index:t,config:i},e.sheet="action"}function P(e,t){let n=e.actDraft;n&&(e.actDraft={...n,config:{...n.config,...t}})}function Wi(e,t,n){let s={brightness_pct:void 0,color_temp_kelvin:void 0,transition:void 0,fade:void 0,hvac_mode:void 0,temperature:void 0,position:void 0,ramp_minutes:void 0};if(e==="light")return{...s,kind:e,brightness_pct:100};if(e==="cover")return{...s,kind:e,position:100,ramp_minutes:0};if(e==="climate"){let i=n.hass?.states?.[t]?.attributes.hvac_modes,a=Array.isArray(i)?String(i.find(r=>r!=="off")??i[0]??"heat"):"heat";return{...s,kind:e,hvac_mode:a,temperature:null}}return{...s,kind:e}}function Ni(e,t){let n=t.config,s=n.entities[0]??"",i=(a,r,l)=>o`<button class="rep ${r?"on":""}" role="radio" aria-checked=${r?"true":"false"} @click=${l}>${a}</button>`;switch(Ue(s||"switch.x")){case"light":return o`<div class="chips" role="radiogroup" aria-label="Do">
+          ${i("On",!n.fade,()=>P(e,{fade:null,brightness_pct:n.brightness_pct??100}))}
+          ${i("Fade like a sunrise",!!n.fade,()=>P(e,{fade:{...zi}}))}
         </div>
-        ${n.fade?r`<div class="s">From ${n.fade.start_pct} % to ${n.fade.end_pct} %, warm to cool white, over the minutes before the alarm (15 min when it runs at or after the alarm).</div>`:r`<div class="f row0 tight"><span class="pn">Brightness</span>
-              ${x(n.brightness_pct??100,"Brightness",1,100,5,a=>T(e,{brightness_pct:a}),"%")}</div>`}`;case"cover":{let a=n.position??100,o=a===100?"open":a===0?"close":"set";return r`<div class="chips" role="radiogroup" aria-label="Do">
-          ${i("Open",o==="open",()=>T(e,{position:100}))}
-          ${i("Close",o==="close",()=>T(e,{position:0}))}
-          ${i("Set position",o==="set",()=>T(e,{position:50}))}
+        ${n.fade?o`<div class="s">From ${n.fade.start_pct} % to ${n.fade.end_pct} %, warm to cool white, over the minutes before the alarm (15 min when it runs at or after the alarm).</div>`:o`<div class="f row0 tight"><span class="pn">Brightness</span>
+              ${A(n.brightness_pct??100,"Brightness",1,100,5,a=>P(e,{brightness_pct:a}),"%")}</div>`}`;case"cover":{let a=n.position??100,r=a===100?"open":a===0?"close":"set";return o`<div class="chips" role="radiogroup" aria-label="Do">
+          ${i("Open",r==="open",()=>P(e,{position:100}))}
+          ${i("Close",r==="close",()=>P(e,{position:0}))}
+          ${i("Set position",r==="set",()=>P(e,{position:50}))}
         </div>
-        ${o==="set"?r`<div class="f row0 tight"><span class="pn">Position</span>
-              ${x(a,"Position",5,95,5,l=>T(e,{position:l}),"%")}</div>`:d}
+        ${r==="set"?o`<div class="f row0 tight"><span class="pn">Position</span>
+              ${A(a,"Position",5,95,5,l=>P(e,{position:l}),"%")}</div>`:d}
         <div class="f row0 tight"><span class="pn">Slowly over</span>
-          ${x(n.ramp_minutes??0,"Slowly over, minutes",0,120,1,l=>T(e,{ramp_minutes:l}),"min")}</div>
-        <div class="s">0 min: at once.</div>`}case"climate":{let a=e.hass?.states?.[s]?.attributes.hvac_modes,o=Array.isArray(a)?a.map(String):["heat","cool","auto","off"];return r`<div class="chips" role="radiogroup" aria-label="Do">
-          ${o.map(l=>i(l,n.hvac_mode===l,()=>T(e,{hvac_mode:l})))}
+          ${A(n.ramp_minutes??0,"Slowly over, minutes",0,120,1,l=>P(e,{ramp_minutes:l}),"min")}</div>
+        <div class="s">0 min: at once.</div>`}case"climate":{let a=e.hass?.states?.[s]?.attributes.hvac_modes,r=Array.isArray(a)?a.map(String):["heat","cool","auto","off"];return o`<div class="chips" role="radiogroup" aria-label="Do">
+          ${r.map(l=>i(l,n.hvac_mode===l,()=>P(e,{hvac_mode:l})))}
         </div>
         <label class="f row0 tight"><span class="pn">Temperature (optional)</span>
           <input class="in short num" inputmode="decimal" .value=${n.temperature===null||n.temperature===void 0?"":String(n.temperature)}
-            @change=${l=>{let c=l.target.value.trim();T(e,{temperature:c===""||Number.isNaN(Number(c))?null:Number(c)})}} /></label>`}case"press":return r`<div class="chips">${i("Press",!0,()=>{})}</div>`;case"script":case"scene":return r`<div class="chips">${i("Run",!0,()=>{})}</div>`;default:return r`<div class="chips" role="radiogroup" aria-label="Do">
-        ${i("Turn on",n.kind==="on",()=>T(e,{kind:"on"}))}
-        ${i("Turn off",n.kind==="off",()=>T(e,{kind:"off"}))}
-      </div>`}}async function Ln(e,t=!1){let n=e.actDraft,s=e.person;if(!n||!s)return;let i=n.config;if(!t&&(!i.name.trim()||!i.entities.length)){e.toast("Give it a name and an entity first");return}let a=s.actions.map(l=>l.config),o=JSON.parse(JSON.stringify({...i,name:i.name.trim()}));n.index===null?a.push(o):t?a.splice(n.index,1):a[n.index]=o,await e.call("wakeup/actions/set",{person:s.id,actions:a})&&(e.closeSheet(),e.toast(t?`Deleted ${i.name}`:n.index===null?`Added ${i.name}`:"Action saved"))}async function mi(e){let t=e.actDraft,n=e.person;if(!t?.config.id||!n)return;let s=await e.call("wakeup/action/test",{person:n.id,action:t.config.id});s&&e.toast(`Test: ${typeof s.result=="string"?s.result:"sent"}`)}function Hn(e){let t=e.actDraft,n=e.person;if(!t||!n)return r``;let s=t.config,i=s.entities[0]??"",a=t.index===null?0:n.actions[t.index]?.used_by.length??0;return r`<div class="ebar sh">
+            @change=${l=>{let c=l.target.value.trim();P(e,{temperature:c===""||Number.isNaN(Number(c))?null:Number(c)})}} /></label>`}case"press":return o`<div class="chips">${i("Press",!0,()=>{})}</div>`;case"script":case"scene":return o`<div class="chips">${i("Run",!0,()=>{})}</div>`;default:return o`<div class="chips" role="radiogroup" aria-label="Do">
+        ${i("Turn on",n.kind==="on",()=>P(e,{kind:"on"}))}
+        ${i("Turn off",n.kind==="off",()=>P(e,{kind:"off"}))}
+      </div>`}}async function Zn(e,t=!1){let n=e.actDraft,s=e.person;if(!n||!s)return;let i=n.config;if(!t&&(!i.name.trim()||!i.entities.length)){e.toast("Give it a name and an entity first");return}let a=s.actions.map(l=>l.config),r=JSON.parse(JSON.stringify({...i,name:i.name.trim()}));n.index===null?a.push(r):t?a.splice(n.index,1):a[n.index]=r,await e.call("wakeup/actions/set",{person:s.id,actions:a})&&(e.closeSheet(),e.toast(t?`Deleted ${i.name}`:n.index===null?`Added ${i.name}`:"Action saved"))}async function Ii(e){let t=e.actDraft,n=e.person;if(!t?.config.id||!n)return;let s=await e.call("wakeup/action/test",{person:n.id,action:t.config.id});s&&e.toast(`Test: ${typeof s.result=="string"?s.result:"sent"}`)}function Qn(e){let t=e.actDraft,n=e.person;if(!t||!n)return o``;let s=t.config,i=s.entities[0]??"",a=t.index===null?0:n.actions[t.index]?.used_by.length??0;return o`<div class="ebar sh">
       <button class="lnk" @click=${()=>e.closeSheet()}>Cancel</button>
       <h2>${t.index===null?"Add action":"Change action"}</h2>
-      <button class="lnk strong" data-action="save-action" @click=${()=>{Ln(e)}}>${t.index===null?"Add":"Save"}</button>
+      <button class="lnk strong" data-action="save-action" @click=${()=>{Zn(e)}}>${t.index===null?"Add":"Save"}</button>
     </div>
     <div class="form-sheet">
       <label class="lbl" for="wk-aname">Name</label>
       <input id="wk-aname" class="in" maxlength="40" placeholder="Bedside lamp, Open shades" .value=${s.name}
-        @input=${o=>T(e,{name:o.target.value})} />
+        @input=${r=>P(e,{name:r.target.value})} />
       <span class="lbl">Entity</span>
       <wk-entity-picker
         label="Entity"
         .source=${e.states}
-        .filter=${di}
+        .filter=${Mi}
         .value=${i}
-        @picked=${o=>{let l=o.detail.value,c=De(l),p=De(i||"x.x")===c&&i;T(e,{entities:[l],areas:c==="light"?s.areas:[],...p?{}:hi(c,l,e),...s.name.trim()?{}:{name:P(e.hass,l)}})}}
+        @picked=${r=>{let l=r.detail.value,c=Ue(l),u=Ue(i||"x.x")===c&&i;P(e,{entities:[l],areas:c==="light"?s.areas:[],...u?{}:Wi(c,l,e),...s.name.trim()?{}:{name:R(e.hass,l)}})}}
       ></wk-entity-picker>
-      ${s.entities.length>1||s.areas.length?r`<div class="s">Also: ${[...s.entities.slice(1).map(o=>P(e.hass,o)),...s.areas.map(o=>e.hass?.areas?.[o]?.name??o)].join(", ")}</div>`:d}
-      ${i?r`<span class="lbl">Do</span>${fi(e,t)}`:d}
+      ${s.entities.length>1||s.areas.length?o`<div class="s">Also: ${[...s.entities.slice(1).map(r=>R(e.hass,r)),...s.areas.map(r=>e.hass?.areas?.[r]?.name??r)].join(", ")}</div>`:d}
+      ${i?o`<span class="lbl">Do</span>${Ni(e,t)}`:d}
       <div class="s">Each alarm that picks it sets its time (before or after the alarm) and when it runs.</div>
-      ${t.index!==null?r`<div class="exp-btns">
-              <button class="btn" data-action="test-action" @click=${()=>{mi(e)}}>Test now</button>
+      ${t.index!==null?o`<div class="exp-btns">
+              <button class="btn" data-action="test-action" @click=${()=>{Ii(e)}}>Test now</button>
             </div>
-            <button class="danger" @click=${()=>{Ln(e,!0)}}>${m("trash")} Delete action</button>
-            ${a?r`<div class="hint c">Deleting it removes it from ${a} alarm${a===1?"":"s"}.</div>`:d}`:d}
-    </div>`}function On(e){let t=e.person,n=e.draft;if(!t||!n)return r``;let s=new Set(n.actions.map(a=>a.action)),i=t.actions.filter(a=>!s.has(a.config.id));return r`<div class="card flat picklist">
-      ${i.map(a=>r`<button
+            <button class="danger" @click=${()=>{Zn(e,!0)}}>${g("trash")} Delete action</button>
+            ${a?o`<div class="hint c">Deleting it removes it from ${a} alarm${a===1?"":"s"}.</div>`:d}`:d}
+    </div>`}function es(e){let t=e.person,n=e.draft;if(!t||!n)return o``;let s=new Set(n.actions.map(a=>a.action)),i=t.actions.filter(a=>!s.has(a.config.id));return o`<div class="card flat picklist">
+      ${i.map(a=>o`<button
             class="row rowbtn"
             @click=${()=>{e.draft&&(e.draft={...e.draft,actions:[...e.draft.actions,{action:a.config.id,offset:0,when:null,conditions:null}]}),e.closeSheet()}}
           >
-            <span class="dk">${m(me(a.config))}</span>
+            <span class="dk">${g(xe(a.config))}</span>
             <span class="rl"><span class="pn">${a.config.name}</span><span class="s">${a.summary}</span></span>
-            ${m("plus")}
+            ${g("plus")}
           </button>`)}
-      ${i.length?d:r`<div class="row s">Every action is in this alarm already.</div>`}
+      ${i.length?d:o`<div class="row s">Every action is in this alarm already.</div>`}
     </div>
-    ${e.admin?r`<div class="hint">New actions are made in the Actions tab.</div>`:d}`}var gi=[...Array.from({length:12},(e,t)=>String((t+1)*5)).map(e=>({value:e,label:`${e} min`})),{value:"indefinite",label:"Indefinite"}];function Le(e,t,n){return e.val(n,t.defaults[n])}function ct(e,t,n,s,i=""){let a=Le(e,t,n);return r`<div class="f row0">
-    <span class="rl"><span class="pn">${s}</span>${i?r`<span class="s">${i}</span>`:d}</span>
-    ${S(a,s,o=>{e.setSettings({[n]:o},n,o)})}
-  </div>`}function Fn(e,t,n,s,i,a,o){let l=Le(e,t,n);return r`<div class="f row0">
+    ${e.admin?o`<div class="hint">New actions are made in the Actions tab.</div>`:d}`}var Li=[...Array.from({length:12},(e,t)=>String((t+1)*5)).map(e=>({value:e,label:`${e} min`})),{value:"indefinite",label:"Indefinite"}];function Be(e,t,n){return e.val(n,t.defaults[n])}function bt(e,t,n,s,i=""){let a=Be(e,t,n);return o`<div class="f row0">
+    <span class="rl"><span class="pn">${s}</span>${i?o`<span class="s">${i}</span>`:d}</span>
+    ${E(a,s,r=>{e.setSettings({[n]:r},n,r)})}
+  </div>`}function ts(e,t,n,s,i,a,r){let l=Be(e,t,n);return o`<div class="f row0">
     <span class="pn">${s}</span>
-    ${x(l,s,i,a,1,c=>{e.setSettings({[n]:c},n,c)},o)}
-  </div>`}function vi(e){if(e.asleep===null)return"unknown";let t=e.asleep?"asleep":"not asleep";return e.asleep_assumed?`${t} (assumed: no condition could be read)`:t}function jn(e,t){let n=e.snapshot?.hub.places??[],s=e.val("place",t.defaults.place)??"",i=e.ui.removePerson===!0,a=ve(t),o=e.appearance,l=`${Te.find(c=>c.accent===o.accent)?.label??o.accent.toUpperCase()} \xB7 ${o.mode[0].toUpperCase()}${o.mode.slice(1)}`;return r`
-    ${k("Place")}
+    ${A(l,s,i,a,1,c=>{e.setSettings({[n]:c},n,c)},r)}
+  </div>`}function Ui(e){if(e.asleep===null)return"unknown";let t=e.asleep?"asleep":"not asleep";return e.asleep_assumed?`${t} (assumed: no condition could be read)`:t}function ns(e,t){let n=e.snapshot?.hub.places??[],s=e.val("place",t.defaults.place)??"",i=s?on(e,t,s):[],a=e.ui.removePerson===!0,r=_e(t),l=e.appearance,c=`${ze.find(u=>u.accent===l.accent)?.label??l.accent.toUpperCase()} \xB7 ${l.mode[0].toUpperCase()}${l.mode.slice(1)}`;return o`
+    ${w("Place")}
     <div class="card form">
       <div class="f">
-        ${C(s,[{value:"",label:n.length?"No place: alarms use their own trigger":"No places yet"},...n.map(c=>({value:c.id,label:c.name}))],c=>{e.setSettings({place:c||null},"place",c||null)},"Place",!n.length)}
+        ${M(s,[{value:"",label:n.length?"No place: alarms use their own trigger":"No places yet"},...n.map(u=>({value:u.id,label:u.name}))],u=>{e.setSettings({place:u||null},"place",u||null)},"Place",!n.length)}
         <div class="s">Alarms on a trigger with a place follow this. An automation can set it too (the Place select of ${t.name}).</div>
+        ${i.length?o`<div class="s warn">
+              ${g("info")} In ${X(e,s)}, ${C(i.map(u=>u.config.name||"Alarm"))}
+              ${i.length===1?"is":"are"} off: no trigger with ${i.length===1?"its":"their"} name there. Add it in Triggers.
+            </div>`:d}
       </div>
     </div>
-    ${k("Asleep when (default)")}
+    ${w("Asleep when (default)")}
     <div class="card pad">
-      ${Ne(e,t,Q(t,null),"person",c=>{rt(e,t,c)})}
-      ${a?.error?r`<div class="s warn">${a.error}</div>`:d}
-      <div class="s now">Right now: <b class="acc">${vi(t)}</b>${a?.config.conditions.length?r` (${a.text})`:d}</div>
+      ${Fe(e,t,re(t,null),"person",u=>{gt(e,t,u)})}
+      ${r?.error?o`<div class="s warn">${r.error}</div>`:d}
+      <div class="s now">Right now: <b class="acc">${Ui(t)}</b>${r?.config.conditions.length?o` (${r.text})`:d}</div>
     </div>
-    ${k("Defaults for alarms")}
+    ${w("Defaults for alarms")}
     <div class="card form">
       <div class="f row0">
         <span class="pn">Ring for</span>
-        ${C(Le(e,t,"ring_duration"),gi,c=>{e.setSettings({ring_duration:c},"ring_duration",c)},"Ring for")}
+        ${M(Be(e,t,"ring_duration"),Li,u=>{e.setSettings({ring_duration:u},"ring_duration",u)},"Ring for")}
       </div>
-      ${ct(e,t,"snooze_on","Snooze")}
-      ${Le(e,t,"snooze_on")?r`${Fn(e,t,"snooze_minutes","Snooze length",1,30,"min")}
-          ${Fn(e,t,"snooze_limit","Snooze times",0,10,"")}`:d}
-      ${ct(e,t,"ring_when_unknown","Ring when asleep is unknown","When no condition can be read")}
-      ${ct(e,t,"alarms_on",`All of ${y(t.name)} alarms`)}
+      ${bt(e,t,"snooze_on","Snooze")}
+      ${Be(e,t,"snooze_on")?o`${ts(e,t,"snooze_minutes","Snooze length",1,30,"min")}
+          ${ts(e,t,"snooze_limit","Snooze times",0,10,"")}`:d}
+      ${bt(e,t,"ring_when_unknown","Ring when asleep is unknown","When no condition can be read")}
+      ${bt(e,t,"alarms_on",`All of ${$(t.name)} alarms`)}
     </div>
     <div class="hint">Each alarm can use these or its own.</div>
     <div class="actions">
-      <button class="btn" data-action="test-ring" @click=${()=>{e.testRing()}}>${m("bell")} Test ring</button>
+      <button class="btn" data-action="test-ring" @click=${()=>{e.testRing()}}>${g("bell")} Test ring</button>
     </div>
     <div class="card">
       <button class="row rowbtn" data-action="look" @click=${()=>e.sheet="look"}>
         <span class="rl"><span class="pn">Look of the view</span></span>
-        <span class="s acc">${l}</span>${m("chev")}
+        <span class="s acc">${c}</span>${g("chev")}
       </button>
     </div>
-    ${e.admin?r`<div class="actions">
-          ${i?r`<button
+    ${e.admin?o`<div class="actions">
+          ${a?o`<button
                   class="btn danger-btn"
                   @click=${async()=>{await e.call("wakeup/person/remove",{person:t.id})&&(e.chosen=null,e.setUi("removePerson",!1),e.toast(`Removed ${t.name}`))}}
                 >
                   Remove ${t.name} and their alarms
                 </button>
-                <button class="btn ghost" @click=${()=>e.setUi("removePerson",!1)}>Keep</button>`:r`<button class="btn ghost danger-text" @click=${()=>e.setUi("removePerson",!0)}>
-                ${m("trash")} Remove ${t.name} from Wake-up
+                <button class="btn ghost" @click=${()=>e.setUi("removePerson",!1)}>Keep</button>`:o`<button class="btn ghost danger-text" @click=${()=>e.setUi("removePerson",!0)}>
+                ${g("trash")} Remove ${t.name} from Wake-up
               </button>`}
         </div>`:d}
-  `}function Bn(e){let t=e.snapshot;if(!t)return r``;let n=e.admin,s=e.ui.scope??(t.appearance.me||!n?"me":"home"),i=e.pending.appearance??(s==="me"?t.appearance.me??t.appearance.home:t.appearance.home),a=(c,p)=>{let h={accent:c,mode:p};(s==="me"||!t.appearance.me)&&(e.pending={...e.pending,appearance:h}),e.call("wakeup/appearance/set",{scope:s,accent:c,mode:p})},o=de.test(i.accent)&&!Te.some(c=>c.accent===i.accent),l=de.test(i.accent)?i.accent:zt;return r`<div class="card flat form">
+  `}function ss(e){let t=e.snapshot;if(!t)return o``;let n=e.admin,s=e.ui.scope??(t.appearance.me||!n?"me":"home"),i=e.pending.appearance??(s==="me"?t.appearance.me??t.appearance.home:t.appearance.home),a=(c,u)=>{let p={accent:c,mode:u};(s==="me"||!t.appearance.me)&&(e.pending={...e.pending,appearance:p}),e.call("wakeup/appearance/set",{scope:s,accent:c,mode:u})},r=ve.test(i.accent)&&!ze.some(c=>c.accent===i.accent),l=ve.test(i.accent)?i.accent:Bt;return o`<div class="card flat form">
       <div class="f">
         <span class="lbl">Colour</span>
         <div class="sws" role="radiogroup" aria-label="Colour">
-          ${Te.map(c=>r`<button
+          ${ze.map(c=>o`<button
                 class="sw ${c.accent===i.accent?"on":""}"
                 role="radio"
                 aria-checked=${c.accent===i.accent?"true":"false"}
@@ -2578,7 +2752,7 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
                 <i style="background: ${c.color}"></i><b>${c.label}</b>
               </button>`)}
         </div>
-        <div class="in custom ${o?"on":""}">
+        <div class="in custom ${r?"on":""}">
           <label for="wk-hex">Custom</label>
           <span class="grow"></span>
           <input
@@ -2588,7 +2762,7 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
             maxlength="7"
             spellcheck="false"
             aria-label="Custom colour, hex"
-            @change=${c=>{let p=c.target.value.trim(),h=p.startsWith("#")?p:`#${p}`;de.test(h)?a(h.toLowerCase(),i.mode):e.toast("Use a colour like #03A9F4")}}
+            @change=${c=>{let u=c.target.value.trim(),p=u.startsWith("#")?u:`#${u}`;ve.test(p)?a(p.toLowerCase(),i.mode):e.toast("Use a colour like #03A9F4")}}
           />
           <input
             type="color"
@@ -2602,9 +2776,9 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
       </div>
       <div class="f">
         <span class="lbl">Use it for</span>
-        ${$([{value:"home",label:"Everyone (home default)",disabled:!n},{value:"me",label:"Only me"}],s,c=>e.setUi("scope",c),"Use it for")}
+        ${y([{value:"home",label:"Everyone (home default)",disabled:!n},{value:"me",label:"Only me"}],s,c=>e.setUi("scope",c),"Use it for")}
         <div class="s">The home default is set by an admin; anyone can pick their own.</div>
-        ${t.appearance.me&&s==="me"?r`<button
+        ${t.appearance.me&&s==="me"?o`<button
               class="lnk"
               data-action="clear-look"
               @click=${()=>{e.pending={...e.pending,appearance:t.appearance.home},e.setUi("scope",null),e.call("wakeup/appearance/set",{scope:"me",clear:!0})}}
@@ -2614,88 +2788,88 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
       </div>
       <div class="f">
         <span class="lbl">Mode</span>
-        ${$([{value:"auto",label:"Auto"},{value:"light",label:"Light"},{value:"dark",label:"Dark"}],i.mode,c=>a(i.accent,c),"Mode")}
+        ${y([{value:"auto",label:"Auto"},{value:"light",label:"Light"},{value:"dark",label:"Dark"}],i.mode,c=>a(i.accent,c),"Mode")}
         <div class="s">Auto follows the device, like Home Assistant: light by day, dark when the phone or screen is dark.</div>
       </div>
     </div>
-    ${k("Preview")}
+    ${w("Preview")}
     <div class="card">
       <div class="row al">
         <span class="rl"><span class="t num sm">06:00</span><span class="s">Work · Sun to Thu</span></span>
-        ${S(!0,"Preview switch",()=>{})}
+        ${E(!0,"Preview switch",()=>{})}
       </div>
-    </div>`}function Kn(e){let t=e.person,n=(e.targets?.people??[]).filter(i=>!i.added),s=e.ui.addPerson===!0;return r`
+    </div>`}function is(e){let t=e.person,n=(e.targets?.people??[]).filter(i=>!i.added),s=e.ui.addPerson===!0;return o`
     <div class="plist" role="listbox" aria-label="People">
-      ${e.people.map(i=>{let a=i.id===t?.id,o=i.next?`Next: ${i.next.name} ${A(i.next.time,e.zone)}`:"Next: No alarm set";return r`<button
+      ${e.people.map(i=>{let a=i.id===t?.id,r=i.next?`Next: ${i.next.name} ${_(i.next.time,e.zone)}`:"Next: No alarm set";return o`<button
           class="prow2 ${a?"sel":""}"
           role="option"
           aria-selected=${a?"true":"false"}
           @click=${()=>e.pick(i.id)}
         >
-          ${J(i.name,i.picture,!0)}
-          <span class="rl"><span class="pn">${i.name}</span><span class="s">${o}</span></span>
-          ${a?r`<span class="dot" aria-hidden="true"></span>`:d}
+          ${ne(i.name,i.picture,!0)}
+          <span class="rl"><span class="pn">${i.name}</span><span class="s">${r}</span></span>
+          ${a?o`<span class="dot" aria-hidden="true"></span>`:d}
         </button>`})}
     </div>
-    ${e.admin?r`<button
+    ${e.admin?o`<button
             class="prow2 add"
             aria-expanded=${s?"true":"false"}
             @click=${()=>e.setUi("addPerson",!s)}
           >
-            <span class="av big ghost">${m("plus")}</span>
+            <span class="av big ghost">${g("plus")}</span>
             <span class="rl"><span class="pn">Add a person</span><span class="s">Admins only</span></span>
           </button>
-          ${s?n.length?r`<div class="chips pad-l">
-                  ${n.map(i=>r`<button
+          ${s?n.length?o`<div class="chips pad-l">
+                  ${n.map(i=>o`<button
                         class="rep"
                         @click=${async()=>{let a=await e.call("wakeup/person/add",{entity:i.entity});a&&typeof a.person=="string"&&(e.targets=null,e.pick(a.person))}}
                       >
                         ${i.name}
                       </button>`)}
-                </div>`:r`<div class="hint">Every person of Home Assistant has alarms already.</div>`:d}`:d}
+                </div>`:o`<div class="hint">Every person of Home Assistant has alarms already.</div>`:d}`:d}
     <div class="hint">Opened from a ringing phone or the bedside screen, the view picks the person who rings.</div>
-  `}function Vn(e){let t=e.person;if(!t)return r``;let n=[...t.trash].reverse();return r`<div class="card flat">
-      ${n.map(s=>{let i=s.config,a=i.when,o=a?.kind==="trigger"?ze(a.offset,_(e,a.trigger)?.name??"a trigger"):s.time,l=Re({repeat:s.repeat,days:Me(i.days??[])},e.now,e.zone);return r`<div class="row">
+  `}function as(e){let t=e.person;if(!t)return o``;let n=[...t.trash].reverse();return o`<div class="card flat">
+      ${n.map(s=>{let i=s.config,a=i.when,r=a?.kind==="trigger"?$e(a.offset,b(e,a.trigger)?.name??"a trigger"):s.time,l=Ie({repeat:s.repeat,days:Le(i.days??[])},e.now,e.zone);return o`<div class="row">
             <span class="rl">
-              <span class="t num sm ${a?.kind==="trigger"?"ev":""}">${o}</span>
+              <span class="t num sm ${a?.kind==="trigger"?"ev":""}">${r}</span>
               <span class="s">${i.name||"Alarm"} · ${l}</span>
             </span>
             <button
               class="btn ghost"
-              @click=${async()=>{await e.call("wakeup/alarm/restore",{person:t.id,alarm:i.id})&&(e.sheet=t.trash.length>1?"restore":null,e.toast(`Restored ${i.name||o}`))}}
+              @click=${async()=>{await e.call("wakeup/alarm/restore",{person:t.id,alarm:i.id})&&(e.sheet=t.trash.length>1?"restore":null,e.toast(`Restored ${i.name||r}`))}}
             >
-              ${m("restore")} Restore
+              ${g("restore")} Restore
             </button>
           </div>`})}
     </div>
-    ${n.length?d:r`<div class="hint">No deleted alarms.</div>`}`}var ne=[{tab:"alarms",label:"Alarms"},{tab:"triggers",label:"Triggers"},{tab:"actions",label:"Actions"},{tab:"devices",label:"Devices"},{tab:"sounds",label:"Sounds"},{tab:"settings",label:"Settings"}],wi=8e3,ki=5e3,bi=3e4,$i=600,yi=560,xi=380,G=class extends R{constructor(){super(...arguments);this.narrow=!1;this.isPanel=!1;this.config=null;this.snapshot=null;this.error=null;this.tab="alarms";this.chosen=null;this.sheet=null;this.draft=null;this.snack=null;this.layout="phone";this.now=Date.now();this.pending={};this.targets=null;this.sounds=null;this.ui={};this.condDraft=null;this.trigDraft=null;this.actDraft=null;this.onReady=()=>{this.unsubscribe||this.subscribe()};this.onWindowResize=()=>this.measure();this.onVisibility=()=>this.schedule();this.onLocation=()=>this.requestUpdate();this.audio=null;this.states=()=>this.hass}connectedCallback(){super.connectedCallback(),this.resize=new ResizeObserver(()=>this.measure()),this.resize.observe(this),window.addEventListener("resize",this.onWindowResize),window.addEventListener("location-changed",this.onLocation),window.addEventListener("popstate",this.onLocation),document.addEventListener("visibilitychange",this.onVisibility),this.subscribe(),this.schedule()}disconnectedCallback(){super.disconnectedCallback(),this.resize?.disconnect(),window.removeEventListener("resize",this.onWindowResize),window.removeEventListener("location-changed",this.onLocation),window.removeEventListener("popstate",this.onLocation),document.removeEventListener("visibilitychange",this.onVisibility),window.clearTimeout(this.timer),window.clearTimeout(this.snackTimer),this.unsubscribeAll(),this.stopAudio()}willUpdate(n){n.has("hass")&&this.hass&&this.hass.connection!==this.connection&&this.subscribe(),this.applyLook()}measure(){let n=this.getBoundingClientRect().width||window.innerWidth,s=window.innerHeight,i=n<$i?"phone":s<yi?"bedside":"wide";i!==this.layout&&(this.layout=i),this.setAttribute("layout",i),this.toggleAttribute("tight",n<xi)}schedule(){if(window.clearTimeout(this.timer),!this.isConnected||document.visibilityState==="hidden")return;this.now=Date.now();let n=6e4-this.now%6e4+50;this.timer=window.setTimeout(()=>this.schedule(),Math.min(bi,n))}subscribe(){if(!this.hass||!this.isConnected)return;let n=this.hass.connection;if(n===this.connection&&this.unsubscribe)return;this.unsubscribeAll(),this.connection=n,n.addEventListener("ready",this.onReady);let s=n.subscribeMessage(i=>this.onSnapshot(i),{type:"wakeup/subscribe"},{resubscribe:!0});this.unsubscribe=s,s.catch(i=>{this.unsubscribe===s&&(this.unsubscribe=void 0),this.error=`Wake-up is not available: ${te(i)}`})}unsubscribeAll(){let n=this.unsubscribe;this.unsubscribe=void 0,this.connection?.removeEventListener("ready",this.onReady),this.connection=void 0,n?.then(s=>s()).catch(()=>{})}onSnapshot(n){this.error=null,!(!n.loaded&&this.snapshot)&&(this.snapshot=n,this.pending={})}async call(n,s){if(!this.hass)return null;try{return await this.hass.callWS({type:n,...s})??{}}catch(i){return this.pending={},this.toast(te(i)),null}}async setSettings(n,s,i){let a=this.person;a&&(s&&(this.pending={...this.pending,[s]:i}),await this.call("wakeup/person/update",{person:a.id,changes:n}))}val(n,s){return n in this.pending?this.pending[n]:s}setUi(n,s){this.ui={...this.ui,[n]:s}}async loadTargets(n=!1){if(!this.snapshot?.admin)return null;if(this.targets&&!n)return this.targets;let s=await this.call("wakeup/targets",{});return s&&(this.targets=s),this.targets}async loadSounds(){let n=await this.call("wakeup/sounds/list",{});n&&(this.sounds=n)}toast(n,s,i=ki){window.clearTimeout(this.snackTimer),this.snack={text:n,action:s},this.snackTimer=window.setTimeout(()=>this.snack=null,i)}undo(n,s){this.toast(n,{label:"Undo",run:s},wi)}play(n,s){if(this.ui.playing===n){this.stopAudio();return}this.stopAudio();let i=new Audio(s);i.addEventListener("ended",()=>this.stopAudio()),i.play().catch(a=>{this.stopAudio(),this.toast(`Cannot play ${n}: ${te(a)}`)}),this.audio=i,this.setUi("playing",n)}stopAudio(){this.audio&&(this.audio.pause(),this.audio=null),this.ui.playing&&this.setUi("playing",null)}get people(){return this.snapshot?.people??[]}get person(){let n=this.people;if(!n.length)return;let s=new URLSearchParams(window.location.search).get("person");for(let i of[this.chosen,s,this.config?.person??null,this.snapshot?.me.person??null]){let a=i?n.find(o=>o.id===i):void 0;if(a)return a}return n[0]}get ringing(){let n=a=>!!a&&a.state!=="idle"&&!!a.ring;if(!this.isPanel&&!this.config?.person)return this.people.find(a=>n(a)&&a.state==="ringing")??this.people.find(a=>n(a));let i=this.person;return n(i)?i:void 0}get zone(){return this.snapshot?.hub.time_zone??Intl.DateTimeFormat().resolvedOptions().timeZone}get admin(){return!!this.snapshot?.admin}get appearance(){let n=this.snapshot?.appearance;return n?.me??n?.home??{accent:"theme",mode:"auto"}}applyLook(){let n=this.pending.appearance??this.appearance,s=n.mode==="auto"?!!this.hass?.themes?.darkMode:n.mode==="dark";this.setAttribute("scheme",s?"dark":"light"),this.toggleAttribute("fixed",n.mode!=="auto");let i=Mt(n);for(let a of["--wk-chosen-accent","--wk-chosen-accent-text","--wk-chosen-snooze-text"])this.style.removeProperty(a);for(let a of i.split(";")){let[o,...l]=a.split(":");o.trim()&&l.length&&this.style.setProperty(o.trim(),l.join(":").trim())}}pick(n){this.chosen=n,this.closeSheet(),this.draft=null,this.ui={}}openTab(n){this.tab=n,this.ui={},n==="sounds"&&this.loadSounds(),n==="devices"&&this.admin&&this.loadTargets()}openEditor(n){let s=this.person;if(!s)return;let i=$n(this,s,n);i&&(this.draft=i),this.admin&&this.loadTargets()}closeSheet(){this.sheet=null,this.condDraft=null,this.trigDraft=null,this.actDraft=null,this.ui={...this.ui,addKind:null}}async testRing(n){let s=this.person;if(!s)return;let i={person:s.id};n&&(i.device=n),await this.call("wakeup/ring/test",i)&&this.toast("Test ring sent")}render(){let n=this.snapshot,s=this.config?.mode==="ringing";if(!n)return s&&!this.error?d:r`<div class="app"><div class="empty">${this.error??"Loading Wake-up\u2026"}</div></div>`;let i=this.ringing;if(i)return r`${An(this,i)}${this.renderSnack()}`;if(s)return d;let a=this.person;return a?this.draft?r`${yn(this,a,this.draft)}${this.renderSheet()}${this.renderSnack()}`:this.layout==="bedside"?r`${Qt(this,a)}${this.renderSheet()}${this.renderSnack()}`:r`<div class="app">
+    ${n.length?d:o`<div class="hint">No deleted alarms.</div>`}`}var Y=[{tab:"alarms",label:"Alarms"},{tab:"devices",label:"Devices"},{tab:"triggers",label:"Triggers"},{tab:"actions",label:"Actions"},{tab:"settings",label:"Settings"}],Hi=8e3,Oi=5e3,Fi=3e4,ji=600,Bi=560,Vi=380,Z=class extends z{constructor(){super(...arguments);this.narrow=!1;this.isPanel=!1;this.config=null;this.snapshot=null;this.error=null;this.tab="alarms";this.chosen=null;this.sheet=null;this.draft=null;this.snack=null;this.layout="phone";this.now=Date.now();this.pending={};this.targets=null;this.sounds=null;this.ui={};this.condDraft=null;this.trigDraft=null;this.actDraft=null;this.placeDraft=null;this.onReady=()=>{this.unsubscribe||this.subscribe()};this.onWindowResize=()=>this.measure();this.onVisibility=()=>this.schedule();this.onLocation=()=>this.requestUpdate();this.audio=null;this.states=()=>this.hass}connectedCallback(){super.connectedCallback(),this.resize=new ResizeObserver(()=>this.measure()),this.resize.observe(this),window.addEventListener("resize",this.onWindowResize),window.addEventListener("location-changed",this.onLocation),window.addEventListener("popstate",this.onLocation),document.addEventListener("visibilitychange",this.onVisibility),this.subscribe(),this.schedule()}tabFromUrl(){let n=new URLSearchParams(window.location.search).get("tab");n&&(n==="sounds"||Y.some(s=>s.tab===n))&&this.openTab(n)}disconnectedCallback(){super.disconnectedCallback(),this.resize?.disconnect(),window.removeEventListener("resize",this.onWindowResize),window.removeEventListener("location-changed",this.onLocation),window.removeEventListener("popstate",this.onLocation),document.removeEventListener("visibilitychange",this.onVisibility),window.clearTimeout(this.timer),window.clearTimeout(this.snackTimer),this.unsubscribeAll(),this.stopAudio()}willUpdate(n){n.has("hass")&&this.hass&&this.hass.connection!==this.connection&&this.subscribe(),this.applyLook()}measure(){let n=this.getBoundingClientRect().width||window.innerWidth,s=window.innerHeight,i=n<ji?"phone":s<Bi?"bedside":"wide";i!==this.layout&&(this.layout=i),this.setAttribute("layout",i),this.toggleAttribute("tight",n<Vi)}schedule(){if(window.clearTimeout(this.timer),!this.isConnected||document.visibilityState==="hidden")return;this.now=Date.now();let n=6e4-this.now%6e4+50;this.timer=window.setTimeout(()=>this.schedule(),Math.min(Fi,n))}subscribe(){if(!this.hass||!this.isConnected)return;let n=this.hass.connection;if(n===this.connection&&this.unsubscribe)return;this.unsubscribeAll(),this.connection=n,n.addEventListener("ready",this.onReady);let s=n.subscribeMessage(i=>this.onSnapshot(i),{type:"wakeup/subscribe"},{resubscribe:!0});this.unsubscribe=s,s.catch(i=>{this.unsubscribe===s&&(this.unsubscribe=void 0),this.error=`Wake-up is not available: ${oe(i)}`})}unsubscribeAll(){let n=this.unsubscribe;this.unsubscribe=void 0,this.connection?.removeEventListener("ready",this.onReady),this.connection=void 0,n?.then(s=>s()).catch(()=>{})}onSnapshot(n){if(this.error=null,!n.loaded&&this.snapshot)return;let s=!this.snapshot;this.snapshot=n,this.pending={},s&&this.tabFromUrl()}async call(n,s){if(!this.hass)return null;try{return await this.hass.callWS({type:n,...s})??{}}catch(i){return this.pending={},this.toast(oe(i)),null}}async setSettings(n,s,i){let a=this.person;a&&(s&&(this.pending={...this.pending,[s]:i}),await this.call("wakeup/person/update",{person:a.id,changes:n}))}val(n,s){return n in this.pending?this.pending[n]:s}setUi(n,s){this.ui={...this.ui,[n]:s}}async loadTargets(n=!1){if(!this.snapshot?.admin)return null;if(this.targets&&!n)return this.targets;let s=await this.call("wakeup/targets",{});return s&&(this.targets=s),this.targets}async loadSounds(){let n=await this.call("wakeup/sounds/list",{});n&&(this.sounds=n)}toast(n,s,i=Oi){window.clearTimeout(this.snackTimer),this.snack={text:n,action:s},this.snackTimer=window.setTimeout(()=>this.snack=null,i)}undo(n,s){this.toast(n,{label:"Undo",run:s},Hi)}play(n,s){if(this.ui.playing===n){this.stopAudio();return}this.stopAudio();let i=new Audio(s);i.addEventListener("ended",()=>this.stopAudio()),i.play().catch(a=>{this.stopAudio(),this.toast(`Cannot play ${n}: ${oe(a)}`)}),this.audio=i,this.setUi("playing",n)}stopAudio(){this.audio&&(this.audio.pause(),this.audio=null),this.ui.playing&&this.setUi("playing",null)}get people(){return this.snapshot?.people??[]}get person(){let n=this.people;if(!n.length)return;let s=new URLSearchParams(window.location.search).get("person");for(let i of[this.chosen,s,this.config?.person??null,this.snapshot?.me.person??null]){let a=i?n.find(r=>r.id===i):void 0;if(a)return a}return n[0]}get ringing(){let n=a=>!!a&&a.state!=="idle"&&!!a.ring;if(!this.isPanel&&!this.config?.person)return this.people.find(a=>n(a)&&a.state==="ringing")??this.people.find(a=>n(a));let i=this.person;return n(i)?i:void 0}get zone(){return this.snapshot?.hub.time_zone??Intl.DateTimeFormat().resolvedOptions().timeZone}get admin(){return!!this.snapshot?.admin}get appearance(){let n=this.snapshot?.appearance;return n?.me??n?.home??{accent:"theme",mode:"auto"}}applyLook(){let n=this.pending.appearance??this.appearance,s=n.mode==="auto"?!!this.hass?.themes?.darkMode:n.mode==="dark";this.setAttribute("scheme",s?"dark":"light"),this.toggleAttribute("fixed",n.mode!=="auto");let i=jt(n);for(let a of["--wk-chosen-accent","--wk-chosen-accent-text","--wk-chosen-snooze-text"])this.style.removeProperty(a);for(let a of i.split(";")){let[r,...l]=a.split(":");r.trim()&&l.length&&this.style.setProperty(r.trim(),l.join(":").trim())}}pick(n){this.chosen=n,this.closeSheet(),this.draft=null,this.ui={}}openTab(n){let s=n==="sounds";this.tab=s?"devices":n,this.ui={},this.tab==="devices"&&(this.loadSounds(),this.admin&&this.loadTargets()),s&&this.updateComplete.then(()=>this.renderRoot.querySelector("#wk-sounds")?.scrollIntoView({block:"start"}))}openEditor(n){let s=this.person;if(!s)return;let i=Nn(this,s,n);i&&(this.draft=i),this.admin&&this.loadTargets()}closeSheet(){this.sheet=null,this.condDraft=null,this.trigDraft=null,this.actDraft=null,this.placeDraft=null,this.ui={...this.ui,addKind:null}}async testRing(n){let s=this.person;if(!s)return;let i={person:s.id};n&&(i.device=n),await this.call("wakeup/ring/test",i)&&this.toast("Test ring sent")}render(){let n=this.snapshot,s=this.config?.mode==="ringing";if(!n)return s&&!this.error?d:o`<div class="app"><div class="empty">${this.error??"Loading Wake-up\u2026"}</div></div>`;let i=this.ringing;if(i)return o`${Un(this,i)}${this.renderSnack()}`;if(s)return d;let a=this.person;return a?this.draft?o`${In(this,a,this.draft)}${this.renderSheet()}${this.renderSnack()}`:this.layout==="bedside"?o`${hn(this,a)}${this.renderSheet()}${this.renderSnack()}`:o`<div class="app">
         ${this.renderAppBar()} ${this.renderTabs()}
-        <main class="content" role="tabpanel" aria-label=${ne.find(o=>o.tab===this.tab)?.label??""}>
+        <main class="content" role="tabpanel" aria-label=${Y.find(r=>r.tab===this.tab)?.label??""}>
           ${this.renderTab(a)}
         </main>
       </div>
-      ${this.renderSheet()} ${this.renderSnack()}`:r`<div class="app">
+      ${this.renderSheet()} ${this.renderSnack()}`:o`<div class="app">
           ${this.renderAppBar()}
           <div class="empty">
             No person has alarms yet.
-            ${this.admin?r`<button class="btn" @click=${()=>this.openPicker()}>${m("plus")} Add a person</button>`:r`<span>An admin can add people.</span>`}
+            ${this.admin?o`<button class="btn" @click=${()=>this.openPicker()}>${g("plus")} Add a person</button>`:o`<span>An admin can add people.</span>`}
           </div>
         </div>
-        ${this.renderSheet()} ${this.renderSnack()}`}renderTab(n){switch(this.tab){case"triggers":return zn(this,n);case"actions":return Un(this,n);case"devices":return mn(this,n);case"sounds":return En(this,n);case"settings":return jn(this,n);default:return Jt(this,n)}}openPicker(){this.sheet="picker",this.admin&&this.loadTargets(!0)}renderAppBar(){let n=this.person;return r`<header class="appbar">
-      ${this.isPanel&&this.narrow?r`<ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>`:d}
+        ${this.renderSheet()} ${this.renderSnack()}`}renderTab(n){switch(this.tab){case"triggers":return Vn(this,n);case"actions":return Jn(this,n);case"devices":return zn(this,n);case"settings":return ns(this,n);default:return un(this,n)}}openPicker(){this.sheet="picker",this.admin&&this.loadTargets(!0)}renderAppBar(){let n=this.person;return o`<header class="appbar">
+      ${this.isPanel&&this.narrow?o`<ha-menu-button .hass=${this.hass} .narrow=${this.narrow}></ha-menu-button>`:d}
       <h1 class="appttl">Wake-up</h1>
-      ${n||this.admin?r`<button
+      ${n||this.admin?o`<button
             class="chip-sel"
             data-action="picker"
             aria-haspopup="dialog"
             aria-label="Whose alarms: ${n?.name??"nobody"}"
             @click=${()=>this.openPicker()}
           >
-            ${n?J(n.name,n.picture):d}
-            <span>${n?.name??"People"}</span>${m("down")}
+            ${n?ne(n.name,n.picture):d}
+            <span>${n?.name??"People"}</span>${g("down")}
           </button>`:d}
-    </header>`}renderTabs(){return r`<nav class="tabs" role="tablist" aria-label="Wake-up" @keydown=${s=>{let i=ne.findIndex(o=>o.tab===this.tab),a=s.key==="ArrowRight"?1:s.key==="ArrowLeft"?-1:0;a&&(s.preventDefault(),this.openTab(ne[(i+a+ne.length)%ne.length].tab),this.updateComplete.then(()=>this.renderRoot.querySelector(".tab[aria-selected='true']")?.focus({preventScroll:!0})))}}>
-      ${ne.map(s=>r`<button
+    </header>`}renderTabs(){return o`<nav class="tabs" role="tablist" aria-label="Wake-up" @keydown=${s=>{let i=Y.findIndex(r=>r.tab===this.tab),a=s.key==="ArrowRight"?1:s.key==="ArrowLeft"?-1:0;a&&(s.preventDefault(),this.openTab(Y[(i+a+Y.length)%Y.length].tab),this.updateComplete.then(()=>this.renderRoot.querySelector(".tab[aria-selected='true']")?.focus({preventScroll:!0})))}}>
+      ${Y.map(s=>o`<button
             role="tab"
             class="tab ${s.tab===this.tab?"act":""}"
             data-tab=${s.tab}
@@ -2705,7 +2879,7 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
           >
             ${s.label}
           </button>`)}
-    </nav>`}renderSheet(){let n=this.sheet;if(!n)return d;let s=()=>this.closeSheet(),i={picker:()=>({title:"Whose alarms?",body:Kn(this)}),restore:()=>({title:"Restore an alarm",body:Vn(this)}),"add-device":()=>({title:"Add a device",body:gn(this)}),condition:()=>({title:this.condDraft?.index===null?"Add condition":"Change condition",body:cn(this),form:!0}),trigger:()=>({title:this.trigDraft?.index===null?"Add trigger":"Change trigger",body:Nn(this),form:!0}),action:()=>({title:this.actDraft?.index===null?"Add action":"Change action",body:Hn(this),form:!0}),"pick-action":()=>({title:"Add an action to this alarm",body:On(this)}),"sounds-help":()=>({title:"About sounds",body:Cn(this)}),look:()=>({title:"Look of the view",body:Bn(this)})},{title:a,body:o,form:l}=i[n]();return r`<div class="scrim" @click=${s}></div>
+    </nav>`}renderSheet(){let n=this.sheet;if(!n)return d;let s=()=>this.closeSheet(),i={picker:()=>({title:"Whose alarms?",body:is(this)}),restore:()=>({title:"Restore an alarm",body:as(this)}),"add-device":()=>({title:"Add a device",body:Dn(this)}),condition:()=>({title:this.condDraft?.index===null?"Add condition":"Change condition",body:yn(this),form:!0}),trigger:()=>({title:this.trigDraft?.index===null?"Add trigger":"Change trigger",body:Xn(this),form:!0}),action:()=>({title:this.actDraft?.index===null?"Add action":"Change action",body:Qn(this),form:!0}),"pick-action":()=>({title:"Add an action to this alarm",body:es(this)}),"sounds-help":()=>({title:"About sounds",body:Tn(this)}),place:()=>({title:"Place",body:Kn(this),form:!0}),look:()=>({title:"Look of the view",body:ss(this)})},{title:a,body:r,form:l}=i[n]();return o`<div class="scrim" @click=${s}></div>
       <div
         class="sheet ${l?"formsheet":""}"
         tabindex="-1"
@@ -2715,17 +2889,17 @@ var $e=globalThis,ye=$e.ShadowRoot&&($e.ShadyCSS===void 0||$e.ShadyCSS.nativeSha
         @keydown=${c=>c.key==="Escape"&&s()}
       >
         <div class="grab"></div>
-        ${l?o:r`<div class="sh-head">
+        ${l?r:o`<div class="sh-head">
                 <h2 class="sh-t">${a}</h2>
-                <button class="ib" aria-label="Close" @click=${s}>${m("close")}</button>
+                <button class="ib" aria-label="Close" @click=${s}>${g("close")}</button>
               </div>
-              ${o}`}
-      </div>`}renderSnack(){let n=this.snack;return n?r`<div class="snack" role="status" aria-live="polite">
+              ${r}`}
+      </div>`}renderSnack(){let n=this.snack;return n?o`<div class="snack" role="status" aria-live="polite">
       <span>${n.text}</span>
-      ${n.action?r`<button
+      ${n.action?o`<button
             class="lnk"
             @click=${()=>{let s=n.action;this.snack=null,s?.run()}}
           >
             ${n.action.label}
           </button>`:d}
-    </div>`:d}updated(n){n.has("sheet")&&this.sheet&&this.renderRoot.querySelector(".sheet")?.focus({preventScroll:!0})}setConfig(n){if(!n||typeof n!="object")throw new Error("Invalid configuration");if(n.mode&&n.mode!=="full"&&n.mode!=="ringing")throw new Error('mode must be "full" or "ringing"');this.config={...n}}getCardSize(){return this.config?.mode==="ringing"?1:10}getGridOptions(){return{columns:"full",rows:"auto",min_columns:6}}static getStubConfig(){return{type:"custom:wakeup-card"}}};G.styles=[Rt,Pt],G.properties={hass:{attribute:!1,hasChanged:(n,s)=>!s||n?.connection!==s.connection||n?.themes?.darkMode!==s.themes?.darkMode||n?.user?.id!==s.user?.id},narrow:{type:Boolean},panel:{attribute:!1},snapshot:{state:!0},error:{state:!0},tab:{state:!0},chosen:{state:!0},sheet:{state:!0},draft:{state:!0},snack:{state:!0},layout:{state:!0},now:{state:!0},pending:{state:!0},targets:{state:!0},sounds:{state:!0},ui:{state:!0},condDraft:{state:!0},trigDraft:{state:!0},actDraft:{state:!0},config:{state:!0}};function te(e){if(e&&typeof e=="object"){let t=e;if(typeof t.message=="string"&&t.message)return t.message;if(typeof t.code=="string")return t.code}return String(e)}var dt=class extends G{},ut=class extends G{constructor(){super(...arguments);this.isPanel=!0}connectedCallback(){this.setAttribute("panel",""),super.connectedCallback()}};customElements.get("wakeup-card")||customElements.define("wakeup-card",dt);customElements.get("wakeup-panel")||customElements.define("wakeup-panel",ut);window.customCards=window.customCards??[];window.customCards.some(e=>e.type==="wakeup-card")||window.customCards.push({type:"wakeup-card",name:"Wake-up",description:"Wake-up alarms: clock and prayer alarms, devices, sounds and wake lights per person.",preview:!1,documentationURL:"https://github.com/The-HBA/ha-wakeup"});export{dt as WakeupCard,ut as WakeupPanel};
+    </div>`:d}updated(n){n.has("sheet")&&this.sheet&&this.renderRoot.querySelector(".sheet")?.focus({preventScroll:!0})}setConfig(n){if(!n||typeof n!="object")throw new Error("Invalid configuration");if(n.mode&&n.mode!=="full"&&n.mode!=="ringing")throw new Error('mode must be "full" or "ringing"');this.config={...n}}getCardSize(){return this.config?.mode==="ringing"?1:10}getGridOptions(){return{columns:"full",rows:"auto",min_columns:6}}static getStubConfig(){return{type:"custom:wakeup-card"}}};Z.styles=[Ft,Ot],Z.properties={hass:{attribute:!1,hasChanged:(n,s)=>!s||n?.connection!==s.connection||n?.themes?.darkMode!==s.themes?.darkMode||n?.user?.id!==s.user?.id},narrow:{type:Boolean},panel:{attribute:!1},snapshot:{state:!0},error:{state:!0},tab:{state:!0},chosen:{state:!0},sheet:{state:!0},draft:{state:!0},snack:{state:!0},layout:{state:!0},now:{state:!0},pending:{state:!0},targets:{state:!0},sounds:{state:!0},ui:{state:!0},condDraft:{state:!0},trigDraft:{state:!0},actDraft:{state:!0},placeDraft:{state:!0},config:{state:!0}};function oe(e){if(e&&typeof e=="object"){let t=e;if(typeof t.message=="string"&&t.message)return t.message;if(typeof t.code=="string")return t.code}return String(e)}var $t=class extends Z{},yt=class extends Z{constructor(){super(...arguments);this.isPanel=!0}connectedCallback(){this.setAttribute("panel",""),super.connectedCallback()}};customElements.get("wakeup-card")||customElements.define("wakeup-card",$t);customElements.get("wakeup-panel")||customElements.define("wakeup-panel",yt);window.customCards=window.customCards??[];window.customCards.some(e=>e.type==="wakeup-card")||window.customCards.push({type:"wakeup-card",name:"Wake-up",description:"Wake-up alarms: clock and prayer alarms, devices, sounds and wake lights per person.",preview:!1,documentationURL:"https://github.com/The-HBA/ha-wakeup"});export{$t as WakeupCard,yt as WakeupPanel};

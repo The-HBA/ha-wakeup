@@ -1420,13 +1420,24 @@ export const styles = css`
     flex: 1;
     min-width: var(--wk-input-min);
   }
+  /* Rings on (DESIGN.md v0.4 13): the name on its own line, the sound select below, full width. */
   .devpick {
-    flex-wrap: wrap;
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s1);
+  }
+  .row0 {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--wk-s3);
   }
   .devpick .selwrap {
-    flex: 0 1 auto;
+    width: 100%;
     min-width: 0;
-    max-width: 55%;
+  }
+  .devpick > .s {
+    margin: 0 0 0 calc(var(--wk-icon-s) + var(--wk-s3));
   }
   .chk {
     display: flex;
@@ -1493,5 +1504,76 @@ export const styles = css`
   }
   .trow .ic:last-child {
     color: var(--wk-text-2);
+  }
+
+  /* ----- v0.4 pieces (P4.S5) ----- */
+  .rep.dash {
+    background: transparent;
+    border: var(--wk-hair) dashed var(--wk-text-2);
+  }
+  .rep.dash.on {
+    background: var(--wk-accent);
+    border-color: var(--wk-accent);
+  }
+  .rep .ic {
+    width: var(--wk-icon-s);
+    height: var(--wk-icon-s);
+  }
+  .mrow {
+    gap: var(--wk-s3);
+  }
+  .mrow .mi {
+    display: flex;
+    flex: none;
+  }
+  .mrow > .lnk {
+    flex: none;
+  }
+  .pn.plain {
+    padding: var(--wk-s1) var(--wk-s1) var(--wk-s2);
+    border-bottom: var(--wk-hair) solid var(--wk-divider);
+  }
+  .s .ic,
+  .s.warn .ic {
+    width: var(--wk-fs-2);
+    height: var(--wk-fs-2);
+    vertical-align: -2px;
+  }
+  .f .stepper + .segpick,
+  .f .segpick + .s,
+  .f .stepper + .segpick + .s {
+    margin-top: var(--wk-s2);
+  }
+  .f > .lbl + .stepper {
+    align-self: flex-start;
+  }
+  /* 24 h number boxes of time windows (DESIGN.md v0.4 17). */
+  .trow24 {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--wk-s3);
+    padding: var(--wk-s1) 0;
+  }
+  .trow24 > .lbl {
+    margin: 0;
+  }
+  .tboxes.sm {
+    margin: 0;
+    gap: var(--wk-s2);
+  }
+  .tbox.sm {
+    width: var(--wk-box-s-w);
+    height: var(--wk-box-s-h);
+    font-size: var(--wk-fs-prayer);
+  }
+  .tsep.sm {
+    font-size: var(--wk-fs-name);
+  }
+  .up + .card {
+    margin-top: var(--wk-s3);
+  }
+  #wk-sounds {
+    scroll-margin-top: var(--wk-s3);
   }
 `;

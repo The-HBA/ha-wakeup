@@ -5,7 +5,8 @@
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
 import type { Accent, Appearance, Mode, PersonSettings, Person } from "../types";
-import { possessive } from "../format";
+import { listWords, possessive } from "../format";
+import { heldIn, placeName } from "../words";
 import { icon } from "../icons";
 import { section, segments, select, stepper, toggle } from "../ui";
 import { DEFAULT_HEX, HEX, SWATCHES } from "../theme";
@@ -54,6 +55,7 @@ function rightNow(person: Person): string {
 export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
   const places = app.snapshot?.hub.places ?? [];
   const place = app.val("place", person.defaults.place) ?? "";
+  const held = place ? heldIn(app, person, place) : [];
   const confirming = app.ui.removePerson === true;
   const asleep = defaultSet(person);
   const look = app.appearance;
@@ -70,6 +72,12 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
           !places.length,
         )}
         <div class="s">Alarms on a trigger with a place follow this. An automation can set it too (the Place select of ${person.name}).</div>
+        ${held.length
+          ? html`<div class="s warn">
+              ${icon("info")} In ${placeName(app, place)}, ${listWords(held.map((a) => a.config.name || "Alarm"))}
+              ${held.length === 1 ? "is" : "are"} off: no trigger with ${held.length === 1 ? "its" : "their"} name there. Add it in Triggers.
+            </div>`
+          : nothing}
       </div>
     </div>
     ${section("Asleep when (default)")}
