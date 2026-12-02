@@ -28,14 +28,15 @@ async def test_user_flow_creates_the_hub(hass: HomeAssistant) -> None:
     assert result["title"] == "Wake-up"
     assert result["data"] == {}
     assert result["options"]["sounds"] == ["a1.wav", "a2.wav"]
-    # Version 3: triggers are made in the view; no prayer entry any more.
+    # Version 3: triggers are made in the view; no prayer entry any more. Version 4: places too.
     assert result["options"]["triggers"] == [] and "prayer_entry" not in result["options"]
+    assert result["options"]["places"] == []
     # Version 2 (#32): no hub scripts; the panel is on by default, no TTS engine yet.
     assert result["options"]["panel"] is True
     assert result["options"]["tts_engine"] is None
     assert "ring_script" not in result["options"]
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    assert (entry.version, entry.minor_version) == (3, 1)
+    assert (entry.version, entry.minor_version) == (4, 1)
 
 
 async def test_only_one_hub(hass: HomeAssistant, make_entry) -> None:
@@ -81,8 +82,9 @@ async def test_add_person(hass: HomeAssistant, make_entry) -> None:
     sam = next(s for s in entry.subentries.values() if s.unique_id == "person.sam")
     assert sam.title == "Sam"
     assert sam.data["ring_devices"] == []
-    # Version 3: an empty asleep set (asleep, #47), no actions, no alarms.
-    assert sam.data["conditions"] == {"condition": "and", "conditions": []}
+    # Version 4: the library holds the empty default set "Asleep" (asleep, #47), no actions, no alarms.
+    assert sam.data["condition_sets"] == [{"id": "asleep", "name": "Asleep", "condition": "and", "conditions": []}]
+    assert sam.data["default_set"] == "asleep" and "conditions" not in sam.data
     assert sam.data["alarms"] == [] and sam.data["actions"] == []
     assert "asleep_sensors" not in sam.data and "wake_groups" not in sam.data
     # The entry reloaded with Sam's device.
@@ -124,7 +126,7 @@ async def test_reconfigure_person_keeps_device_settings(hass: HomeAssistant, mak
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     data = next(iter(entry.subentries.values())).data
-    assert data["conditions"]["conditions"][0]["entity_id"] == FOCUS  # kept (set in the view)
+    assert data["condition_sets"][0]["conditions"][0]["entity_id"] == FOCUS  # kept (set in the view)
     # The migrated device keeps the old ringing script (#32); a new device gets its default way.
     assert strip_ids(data["ring_devices"]) == [
         {"entity": PERSON, "sounds": ["a2.wav"], "volume": 0.5, "way": "script", "script": "script.wake_up"},

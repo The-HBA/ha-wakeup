@@ -75,6 +75,11 @@ class CompiledSet:
     error: str | None = None  # the first item Home Assistant refused
 
     @property
+    def config(self) -> dict[str, Any]:
+        """The ConditionSet this was compiled from."""
+        return {"condition": self.mode, "conditions": [dict(item.config) for item in self.items]}
+
+    @property
     def entities(self) -> set[str]:
         """Every entity the set references (for state listeners)."""
         return {e for item in self.items for e in item.entities}

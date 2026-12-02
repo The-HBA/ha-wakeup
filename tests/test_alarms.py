@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import async_capture_events, async_fire_time_changed
 
+from custom_components.wakeup import migrate
 from custom_components.wakeup.const import DOMAIN
 
 from .conftest import FOCUS, PERSON, entity_id, setup_entry
@@ -55,14 +56,26 @@ async def add_alarm(hass, entry, at: str = "07:00:00", repeat: str = "every_day"
     return alarm_id
 
 
-async def choose_actions(hass, entry, alarm_id: str, offset: int | None = None) -> None:
-    """The alarm chooses every action of the person's library (the editor's "Add the usual
-    actions"); ``offset`` overrides each action's own. Migrated wake groups are such actions."""
+async def choose_actions(hass, entry, alarm_id: str, offset: int | None = None, *, only_when: tuple[str, ...] | list[str] = ()) -> None:
+    """The alarm chooses every action of the person's library, each entry with what the migrated
+    wake group's v0.3 action had (v0.4 moved offset, when and conditions to the entry, #53): the
+    v0.2 lights lead (5 minutes) unless ``offset`` says otherwise, asleep, the person at home and
+    each ``only_when`` entity active (the migration's own condition shapes)."""
     sub = next(iter(entry.subentries.values()))
     data = copy.deepcopy(dict(sub.data))
+    conditions = {
+        "condition": "and",
+        "conditions": [
+            migrate._at_home(data["person"], "zone.home"),
+            *({"condition": "not", "conditions": [{"condition": "state", "entity_id": e, "state": list(migrate.INACTIVE)}]} for e in only_when),
+        ],
+    }
     for alarm in data["alarms"]:
         if alarm["id"] == alarm_id:
-            alarm["actions"] = [{"action": a["id"], "offset": offset} for a in data["actions"]]
+            alarm["actions"] = [
+                {"action": a["id"], "offset": -5 if offset is None else offset, "when": "asleep", "conditions": copy.deepcopy(conditions)}
+                for a in data["actions"]
+            ]
     hass.config_entries.async_update_subentry(entry, sub, data=data)
     await hass.async_block_till_done()
 
@@ -416,7 +429,7 @@ async def test_lights_before_the_alarm(hass, make_entry, script_calls, freezer) 
     }
     entry = make_entry(wake_groups=[group])
     await setup_entry(hass, entry)
-    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"), only_when=group["only_when"])
     await move(hass, freezer, local(2026, 11, 26, 6, 24))
     assert [c for c in script_calls if c.data["entity_id"] == "script.wake_lights"] == []
     await move(hass, freezer, local(2026, 11, 26, 6, 25))
@@ -450,7 +463,7 @@ async def test_lights_conditions(hass, make_entry, script_calls, freezer, change
     group = {"id": "g1", "name": "Bedroom", "lights": ["light.bedside"], "only_when": ["switch.bedroom_ac"]}
     entry = make_entry(wake_groups=[group])
     await setup_entry(hass, entry)
-    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"), only_when=group["only_when"])
     if change == "away":
         hass.states.async_set(PERSON, "not_home")
     elif change == "ac_off":

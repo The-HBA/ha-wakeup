@@ -1,7 +1,7 @@
 """Actions of an alarm's occurrence (ARCHITECTURE.md "Actions", "One occurrence of an alarm").
 
 Per action kind the service calls, the gate (the alarm and the action switched on, ``when``
-asleep or always, the action's own conditions evaluated strictly (#48), once per occurrence),
+asleep or always, the alarm entry's own conditions evaluated strictly (#48), once per occurrence),
 the frozen condition items (an entity this alarm's action changes is checked once, just before
 the action runs), the ramps (light fade and cover ramp, ``fade.py``) with their store records,
 resume after a reload or restart, the ``wakeup_action`` event, and running an action now (the
@@ -45,8 +45,8 @@ class Run:
 
     alarm_id: str
     action_id: str
-    offset: int  # effective: the alarm's override, else the action's own
-    when: str  # asleep or always
+    offset: int  # the alarm entry's offset
+    when: str  # asleep or always (the entry's, else by the offset)
     fire: datetime  # T, the alarm's fire time of this occurrence
     at: datetime  # T + offset (an event alarm's runs before T: at T)
 
@@ -66,6 +66,11 @@ def run_key(alarm_id: str, action_id: str) -> str:
     return f"action:{alarm_id}:{action_id}"
 
 
+def set_key(alarm_id: str, action_id: str) -> str:
+    """``<alarm id>:<action id>``: an alarm entry's compiled conditions in ``ActionRunner.sets``."""
+    return f"{alarm_id}:{action_id}"
+
+
 def split_key(key: str) -> tuple[str, str] | None:
     """(alarm id, action id) of a run key; None when it is not one."""
     parts = key.split(":")
@@ -75,7 +80,7 @@ def split_key(key: str) -> tuple[str, str] | None:
 
 
 def runs_for(effective_actions: list[dict[str, Any]], alarm_id: str, fire: datetime, *, event: bool) -> list[Run]:
-    """The runs of one occurrence, in the alarm's order (``model.effective``'s actions)."""
+    """The runs of one occurrence, in the alarm's order (``model.effective_actions``)."""
     runs = []
     for item in effective_actions:
         offset = int(item["offset"])
@@ -155,18 +160,23 @@ class ActionRunner:
         """Nothing runs until the controller starts a run."""
         self.c = controller
         self.hass = controller.hass
-        self.sets: dict[str, conditions.CompiledSet] = {}  # an action's own conditions
+        # Each alarm entry's own conditions, by set key ``<alarm id>:<action id>``.
+        self.sets: dict[str, conditions.CompiledSet] = {}
         self.ramps: dict[str, fade.FadeRun | fade.CoverRamp] = {}  # by run key
         self.last: dict[str, dict[str, Any]] = {}  # by action id: {at, alarm, result, reason}
         self._stopped = False
 
     async def async_prepare(self) -> None:
-        """Compile each action's own conditions (once per reload)."""
-        for action in self.c.actions:
-            if action.get("conditions") is not None:
-                self.sets[action["id"]] = await conditions.async_compile(
-                    self.hass, action["conditions"], where=f"the conditions of the action {action.get('name') or action['id']}"
-                )
+        """Compile each alarm entry's own conditions, resolved from the library (once per reload)."""
+        names = {a.get("id"): a.get("name") or a.get("id") for a in self.c.actions}
+        for alarm in self.c.alarms:
+            for item in model.effective_actions(alarm, {"actions": self.c.actions, **self.c.library}):
+                if item["conditions"] is not None:
+                    self.sets[set_key(alarm["id"], item["action"])] = await conditions.async_compile(
+                        self.hass,
+                        item["conditions"],
+                        where=f"the conditions of {names.get(item['action'])} in the alarm {alarm.get('name') or alarm['id']}",
+                    )
 
     @callback
     def async_stop(self) -> None:
@@ -220,7 +230,7 @@ class ActionRunner:
                 return "not asleep"
             if run.offset > 0 and not occurrence.get("rang"):
                 return "not rung"
-        compiled = self.sets.get(run.action_id)
+        compiled = self.sets.get(set_key(run.alarm_id, run.action_id))
         if compiled is not None and not compiled.evaluate_strict(self.hass):
             return "conditions"
         return None

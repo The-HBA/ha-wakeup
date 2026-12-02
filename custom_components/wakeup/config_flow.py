@@ -19,13 +19,16 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 import voluptuous as vol
 
+from . import model
 from .const import (
     CONF_ACTIONS,
     CONF_ALARMS,
-    CONF_CONDITIONS,
+    CONF_CONDITION_SETS,
+    CONF_DEFAULT_SET,
     CONF_HOME_ZONE,
     CONF_PANEL,
     CONF_PERSON,
+    CONF_PLACES,
     CONF_RING_DEVICES,
     CONF_RINGING_FLAG,
     CONF_SNOOZE_TIMER,
@@ -87,13 +90,13 @@ def _clean_hub(user_input: dict[str, Any]) -> dict[str, Any]:
 class WakeupConfigFlow(ConfigFlow, domain=DOMAIN):
     """The home's Wake-up entry."""
 
-    VERSION = 3
+    VERSION = 4
     MINOR_VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Choose the sounds, the home zone, the TTS engine and the panel (triggers are made in the view)."""
         if user_input is not None:
-            return self.async_create_entry(title=NAME, data={}, options={**_clean_hub(user_input), CONF_TRIGGERS: []})
+            return self.async_create_entry(title=NAME, data={}, options={**_clean_hub(user_input), CONF_PLACES: [], CONF_TRIGGERS: []})
         return self.async_show_form(step_id="user", data_schema=_hub_schema({}))
 
     @staticmethod
@@ -255,7 +258,10 @@ def new_person(hass: Any, person: str, user_input: dict[str, Any]) -> tuple[str,
     title = state.name if state and state.name else person.split(".", 1)[-1]
     data = _clean_person_data(hass, user_input, {})
     data[CONF_PERSON] = person
-    data[CONF_CONDITIONS] = {"condition": "and", "conditions": []}
+    data[CONF_CONDITION_SETS] = [
+        {"id": model.DEFAULT_SET_ID, "name": model.DEFAULT_SET_NAME, **model.empty_set()}
+    ]
+    data[CONF_DEFAULT_SET] = model.DEFAULT_SET_ID
     data[CONF_ACTIONS] = []
     data[CONF_ALARMS] = []
     return title, data

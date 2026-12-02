@@ -5,8 +5,8 @@ and store values, the Islamic Prayer Times entries) and returns the version 3 sh
 migration is tested without Home Assistant. ``async_migrate_v3`` reads that snapshot and
 applies the plan; ``async_finish_v3`` runs at every setup and redoes what a power cut can leave
 undone. ``plan_v4`` and ``async_migrate_v4`` do the same for version 3 to 4 (places as objects,
-action entries with their time and gate, the condition library); ``async_migrate_entry`` runs them
-from P4.S3 on. RULES.md 8: the migration must never lose an alarm.
+action entries with their time and gate, the condition library), and ``async_finish_v4`` drops a
+leftover ``v3_backup``. RULES.md 8: the migration must never lose an alarm.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import uuid
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.util import slugify
 
 from . import engine, fade, model, ways
@@ -52,17 +52,20 @@ from .store import SettingsStore
 _LOGGER = logging.getLogger(__name__)
 
 
-CURRENT_VERSION = 3
+CURRENT_VERSION = 4
+CURRENT_MINOR = 1
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Bring an entry up to version 3 (v0.3), one version at a time."""
+    """Bring an entry up to version 4 (v0.4), one version at a time."""
     if entry.version > CURRENT_VERSION:
         return False  # a newer Wake-up wrote this entry
     if entry.version == 1:
         migrate_v1_to_2(hass, entry)
     if entry.version == 2:
         await async_migrate_v3(hass, entry)
+    if entry.version == 3:
+        await async_migrate_v4(hass, entry)
     return True
 
 
@@ -627,6 +630,35 @@ async def async_finish_v3(hass: HomeAssistant, entry: ConfigEntry, store: Settin
 V3_BACKUP = "v3_backup"
 
 
+def _v3_trigger_name(trigger: dict[str, Any]) -> str:
+    """v0.3's shown name: the label, or "label - place" (the place was a name)."""
+    label = str(trigger.get("label") or "")
+    return f"{label} - {trigger['place']}" if trigger.get("place") else label
+
+
+def _v3_places(triggers: list[dict[str, Any]]) -> list[str]:
+    """v0.3's places: the distinct place names of the triggers, sorted."""
+    return sorted({t["place"] for t in triggers if t.get("place")})
+
+
+def _v3_resolve_trigger(
+    triggers: list[dict[str, Any]], trigger_id: str | None, place: str | None
+) -> dict[str, Any] | None:
+    """v0.3's place rule (labels compared exactly; no counterpart: the chosen trigger)."""
+    chosen = next((t for t in triggers if t.get("id") == trigger_id), None)
+    if chosen is None:
+        return None
+    if chosen.get("place") and place and place != chosen["place"]:
+        for other in triggers:
+            if (
+                other.get("place") == place
+                and other.get("label") == chosen.get("label")
+                and other.get("kind") == chosen.get("kind")
+            ):
+                return other
+    return chosen
+
+
 def is_v3_person(data: dict[str, Any]) -> bool:
     """True while a person subentry still has the version 3 shape (no condition library yet)."""
     return "condition_sets" not in data
@@ -645,7 +677,7 @@ def _plan_places(triggers: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     places: list[dict[str, Any]] = []
     taken: set[str] = set()
-    for name in model.places(triggers):
+    for name in _v3_places(triggers):
         base = name.strip()[: model.NAME_MAX].strip() or "Place"
         shown, n = base, 1
         while model.label_key(shown) in taken:
@@ -758,16 +790,16 @@ def _trigger_lines(
         name = alarm.get("name") or alarm.get("id")
         values = (store.get("alarms") or {}).get(alarm.get("id")) or {}
         trigger_id = values.get("trigger") or alarm["when"].get("trigger")
-        new, reason = model.resolve_trigger_v4(options.get("triggers") or [], trigger_id, store.get("place"), places)
+        new, reason = model.resolve_trigger(options.get("triggers") or [], trigger_id, store.get("place"), places)
         if reason:
             lines.append(f"{sid}: the alarm {name} is held while the place is {model.place_name(places, store.get('place'))} ({reason})")
             continue
         if old_triggers is None or new is None:
             continue
-        old = model.resolve_trigger(old_triggers, trigger_id, old_store.get("place"))
+        old = _v3_resolve_trigger(old_triggers, trigger_id, old_store.get("place"))
         if old is not None and old.get("id") != new.get("id"):
             lines.append(
-                f"{sid}: the alarm {name} now follows {model.trigger_name_v4(new, places)} (v0.3 rang on {model.trigger_name(old)})"
+                f"{sid}: the alarm {name} now follows {model.trigger_name(new, places)} (v0.3 rang on {_v3_trigger_name(old)})"
             )
     return lines
 
@@ -828,6 +860,7 @@ async def async_migrate_v4(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     plan = plan_v4({"options": copy.deepcopy(dict(entry.options)), "people": people})
     for line in plan["log"]:
         _LOGGER.warning("Wake-up upgrade: %s", line)
+    _raise_upgrade_issue(hass, entry, plan["log"])
 
     # 1. The options: places and the triggers' place ids.
     if plan["options"] != dict(entry.options):
@@ -850,9 +883,55 @@ async def async_migrate_v4(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_subentry(entry, subentry, data=person["data"])
 
     # 4. The entry, then the backup is no longer needed.
-    hass.config_entries.async_update_entry(entry, options=plan["options"], version=4, minor_version=1)
+    hass.config_entries.async_update_entry(
+        entry, options=plan["options"], version=CURRENT_VERSION, minor_version=CURRENT_MINOR
+    )
     if V3_BACKUP in store.data:
         store.data.pop(V3_BACKUP)
         await store.async_flush()
     _LOGGER.info("Wake-up settings moved to version 4: places, action times per alarm and the condition library")
     return True
+
+
+UPGRADE_ISSUE = "upgrade_v4"
+
+
+def upgrade_issue_id(entry: ConfigEntry) -> str:
+    """The repair issue of an entry's 3 to 4 upgrade."""
+    return f"{UPGRADE_ISSUE}_{entry.entry_id}"
+
+
+def _raise_upgrade_issue(hass: HomeAssistant, entry: ConfigEntry, log: list[str]) -> None:
+    """A repair issue listing the alarms the upgrade held or moved (#55), so the owner sees it the
+    morning after; nothing held or moved: none. Persistent: it stays until dismissed, and a run
+    resumed after a stop (whose log no longer has the v0.3 triggers) keeps the first run's text."""
+    if not log:
+        return
+    titles = {sid: sub.title for sid, sub in entry.subentries.items()}
+    lines = []
+    for line in log:
+        sid, _, rest = line.partition(": ")
+        lines.append(f"- {titles.get(sid, sid)}: {rest}" if rest else f"- {line}")
+    if (
+        "places" in entry.options
+        and ir.async_get(hass).async_get_issue(DOMAIN, upgrade_issue_id(entry)) is not None
+    ):
+        return  # a run resumed after a stop: the first run's issue has the full list
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        upgrade_issue_id(entry),
+        is_fixable=False,
+        is_persistent=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key=UPGRADE_ISSUE,
+        translation_placeholders={"alarms": "\n".join(lines)},
+    )
+
+
+async def async_finish_v4(hass: HomeAssistant, entry: ConfigEntry, store: SettingsStore) -> None:
+    """At setup: drop a ``v3_backup`` the upgrade's last write left (a power cut after the entry
+    was saved as version 4), as ``async_finish_v3`` does for ``v2_backup``."""
+    if V3_BACKUP in store.data:
+        store.data.pop(V3_BACKUP)
+        await store.async_flush()

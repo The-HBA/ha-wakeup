@@ -37,19 +37,37 @@ def ha_config(trigger: dict[str, Any]) -> list[dict[str, Any]]:
 class TriggerManager:
     """The hub's triggers, their listeners and their attachments."""
 
-    def __init__(self, hass: HomeAssistant, hub: WakeupHub, raw: list[Any] | None) -> None:
-        """Check each trigger's shape; a trigger that cannot be read is left out with its error."""
+    def __init__(
+        self, hass: HomeAssistant, hub: WakeupHub, raw: list[Any] | None, places: list[Any] | None = None
+    ) -> None:
+        """Check the places and each trigger's shape; a trigger that cannot be read is left out with its error."""
         self.hass = hass
         self.hub = hub
+        try:
+            self.places: list[dict[str, Any]] = model.validate_places(list(places or []))
+        except model.ModelError as err:
+            # Only a broken store: keep the places that read, so the names still show.
+            _LOGGER.warning("Wake-up: the places cannot be read: %s", err)
+            self.places = [
+                p
+                for p in places or []
+                if isinstance(p, dict) and isinstance(p.get("id"), str) and isinstance(p.get("name"), str)
+            ]
         self.triggers: list[dict[str, Any]] = []
         self.errors: dict[str, str] = {}
+        known = {p["id"] for p in self.places}
         for item in raw or []:
             try:
-                self.triggers.append(model.validate_trigger(item))
+                checked = model.validate_trigger(item)
             except model.ModelError as err:
                 trigger_id = item.get("id") if isinstance(item, dict) else None
                 self.errors[str(trigger_id)] = str(err)
                 _LOGGER.warning("Wake-up: a trigger cannot be read and is left out: %s", err)
+                continue
+            if checked["place"] is not None and checked["place"] not in known:
+                # Kept (an alarm on it must not be lost, RULES.md 8); it shows without a place name.
+                _LOGGER.warning("Wake-up: the trigger %s names a place that does not exist", checked["id"])
+            self.triggers.append(checked)
         self._entities: frozenset[str] = frozenset()
         self._state_unsub: CALLBACK_TYPE | None = None
         self._events: dict[str, CALLBACK_TYPE] = {}
@@ -63,14 +81,18 @@ class TriggerManager:
         """One trigger by ID."""
         return next((t for t in self.triggers if t["id"] == trigger_id), None)
 
-    def resolve(self, trigger_id: str | None, place: str | None) -> dict[str, Any] | None:
-        """The trigger an alarm uses while the person is in ``place`` (the place rule)."""
-        return model.resolve_trigger(self.triggers, trigger_id, place)
+    def resolve(self, trigger_id: str | None, place: str | None) -> tuple[dict[str, Any] | None, str | None]:
+        """The place rule (RULES.md 16): ``(the trigger an alarm uses while the person is in
+        ``place``, None)``, or ``(None, the held reason)``; ``(None, None)`` when it is gone."""
+        return model.resolve_trigger(self.triggers, trigger_id, place, self.places)
 
-    @property
-    def places(self) -> list[str]:
-        """The places of all triggers."""
-        return model.places(self.triggers)
+    def name(self, trigger: dict[str, Any]) -> str:
+        """A trigger's shown name: "label - place name" when it has a place."""
+        return model.trigger_name(trigger, self.places)
+
+    def place_name(self, place_id: str | None) -> str | None:
+        """A place's name by its id (None: no such place)."""
+        return model.place_name(self.places, place_id)
 
     def value(self, trigger: dict[str, Any], now: datetime | None = None) -> datetime | None:
         """An entity-time trigger's time now (None: it has no time)."""
@@ -80,7 +102,8 @@ class TriggerManager:
     async def async_preview(self, trigger: Any) -> dict[str, Any]:
         """One unsaved trigger for the view: {ok, value, next, error}."""
         try:
-            checked = model.validate_trigger(trigger)
+            # The place does not change a trigger's time: an unsaved trigger may name a place being made.
+            checked = model.validate_trigger({**trigger, "place": None} if isinstance(trigger, dict) else trigger)
             if checked["kind"] == model.KIND_EVENT:
                 await async_validate_trigger_config(self.hass, ha_config(checked))
                 return {"ok": True, "value": None, "next": None, "error": None}
@@ -134,7 +157,7 @@ class TriggerManager:
                 return
             config = await async_validate_trigger_config(self.hass, ha_config(trigger))
             remove = await async_initialize_triggers(
-                self.hass, config, self._make_action(trigger_id), DOMAIN, model.trigger_name(trigger), self._log
+                self.hass, config, self._make_action(trigger_id), DOMAIN, self.name(trigger), self._log
             )
         except Exception as err:
             self.errors[trigger_id] = str(err)

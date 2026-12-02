@@ -9,7 +9,6 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import model
 from .const import (
     ALARM_ID,
     ALARM_NAME,
@@ -113,7 +112,8 @@ class AlarmNextSensor(WakeupEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Estimated (from a stale trigger value), the trigger used now, the alarm's asleep result now."""
+        """Estimated (from a stale trigger value), the trigger used now, the alarm's asleep result
+        now, and why it is held (RULES.md 16: no counterpart in the person's place)."""
         c = self.controller
         item = c.planned.get(f"alarm:{self._alarm_id}")
         alarm = c.alarm(self._alarm_id)
@@ -121,8 +121,9 @@ class AlarmNextSensor(WakeupEntity, SensorEntity):
         result = c.alarm_set(self._alarm_id).evaluate(c.hass, c.frozen_items(self._alarm_id))
         return {
             "estimated": bool(item and item.estimated),
-            "trigger": model.trigger_name(trigger) if trigger else None,
+            "trigger": c.hub.triggers.name(trigger) if trigger else None,
             "asleep": result.value,
+            "held": c.held.get(self._alarm_id),
         }
 
 

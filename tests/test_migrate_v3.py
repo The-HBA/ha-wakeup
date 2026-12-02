@@ -19,6 +19,7 @@ from custom_components.wakeup import engine, migrate, model
 from custom_components.wakeup.const import DOMAIN, SUBENTRY_PERSON
 from custom_components.wakeup.store import SettingsStore
 
+from . import v03_reference as v03
 from .conftest import add_city
 
 FOCUS = "binary_sensor.alex_focus"
@@ -205,7 +206,7 @@ def test_hub_options_get_triggers_and_lose_the_prayer_entry():
     assert fajr == {"id": fajr["id"], "label": "Fajr", "place": "City A", "kind": "entity_time", "entity": CITY_A["fajr"], "attribute": None}
     assert dhuhr["entity"] == CITY_A["dhuhr"]
     assert len(options["triggers"]) == 2
-    assert model.validate_triggers(options["triggers"]) == options["triggers"]
+    assert v03.validate_triggers(options["triggers"]) == options["triggers"]
 
 
 def test_every_alarm_is_kept_with_its_offsets_days_and_enabled():
@@ -255,7 +256,7 @@ def test_every_alarm_is_kept_with_its_offsets_days_and_enabled():
     assert any(NAP in line and "master" in line for line in plan["log"])
     assert not any(WEEKEND in line and "master" in line for line in plan["log"])  # it was off already
     for alarm in alex["data"]["alarms"]:
-        assert model.validate_alarm(alarm, plan["options"]["triggers"], alex["data"]["actions"]) == alarm
+        assert v03.validate_alarm(alarm, plan["options"]["triggers"], alex["data"]["actions"]) == alarm
 
 
 def test_a_stale_city_migrates_the_way_v02_rang():
@@ -335,7 +336,7 @@ def test_wake_groups_become_actions():
         "variables": {"name": "Desk PC", "lights": [], "light_areas": [], "turn_off": []},
     }
     assert alex["store"]["action_on"] == {LIGHTS: True, off["id"]: True, SCRIPT: False}
-    assert model.validate_actions(actions) == actions
+    assert v03.validate_actions(actions) == actions
 
 
 def test_another_home_zone_uses_the_zone_condition():
@@ -444,7 +445,7 @@ def test_two_cities_each_person_their_own():
     plan = migrate.plan_v3(snapshot)
     alex, sam = plan["people"]["subalex"], plan["people"]["subsam"]
     assert (alex["store"]["place"], sam["store"]["place"]) == ("City B", "City A")
-    assert model.places(plan["options"]["triggers"]) == ["City A", "City B"]  # City C: nobody followed it
+    assert v03.places(plan["options"]["triggers"]) == ["City A", "City B"]  # City C: nobody followed it
     # City B's Dhuhr sensor is gone: the trigger keeps the expected entity ID and shows "not found" later.
     assert trigger(plan, "Dhuhr", "City B")["entity"] == "sensor.city_b_dhuhr_prayer"
     assert by_id(alex["data"]["alarms"])["fajr"]["when"]["trigger"] == trigger(plan, "Fajr", "City B")["id"]
@@ -470,7 +471,7 @@ def test_same_city_title_twice_gets_two_places():
     plan = migrate.plan_v3(snapshot)
     places = [plan["people"][sid]["store"]["place"] for sid in ("subalex", "subsam")]
     assert places[0] != places[1]
-    assert model.validate_triggers(plan["options"]["triggers"])
+    assert v03.validate_triggers(plan["options"]["triggers"])
 
 
 # ----- the next 14 fire times are v0.2's (pure planners, frozen clock and sensor values) -----
@@ -535,7 +536,7 @@ def _v03_streams(person: dict[str, Any], triggers: list[dict[str, Any]]) -> dict
             at = engine.parse_time(values["time"])
             streams[alarm["id"]] = _stream(lambda now, a=alarm, v=values, t=at: engine.next_clock_fire(now, t, v["repeat"], a["days"]))
             continue
-        chosen = model.resolve_trigger(triggers, values["trigger"], store["place"])
+        chosen = v03.resolve_trigger(triggers, values["trigger"], store["place"])
         streams[alarm["id"]] = _stream(
             lambda now, e=chosen["entity"], o=values["offset"], d=days: getattr(
                 engine.next_entity_time_fire(now, sensor_value(e, now), o, d), "fire", None
@@ -692,11 +693,12 @@ async def test_async_migrate_entry_runs_v2_to_3_and_refuses_newer(hass: HomeAssi
     add_city(hass, "City A", "2026-11-26T01:40:00+00:00", "2026-11-26T08:55:00+00:00")
     entry = _v2_entry(hass, copy.deepcopy(ALEX_DATA))
     assert await async_migrate_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (3, 1) and "prayer_entry" not in entry.options
+    # On through version 3 to 4 (P4.S3); a version 5 entry is a newer Wake-up's.
+    assert (entry.version, entry.minor_version) == (4, 1) and "prayer_entry" not in entry.options
     assert not migrate.is_v2_person(dict(next(iter(entry.subentries.values())).data))
-    entry4 = MockConfigEntry(domain=DOMAIN, data={}, version=4)
-    entry4.add_to_hass(hass)
-    assert not await async_migrate_entry(hass, entry4)
+    entry5 = MockConfigEntry(domain=DOMAIN, data={}, version=5)
+    entry5.add_to_hass(hass)
+    assert not await async_migrate_entry(hass, entry5)
 
 
 # ----- the migration end to end in Home Assistant -----
@@ -751,7 +753,7 @@ async def test_every_migrated_alarm_fires_14_times_as_v02_did(hass: HomeAssistan
     }
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.version == 3
+    assert entry.version == 4  # through version 3 (P4.S3)
     hub = entry.runtime_data
 
     seen: dict[str, dict[str, list[datetime]]] = {sid: {} for sid in expected}
@@ -813,7 +815,7 @@ async def test_a_stored_ring_resumes_and_the_fajr_switch_keeps_its_entity_id(has
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.version == 3
+    assert entry.version == 4  # through version 3 (P4.S3)
     assert registry.async_get(fajr.entity_id).unique_id == f"{sid}-alarm_fajr"
     assert hass.states.get(fajr.entity_id).state == "on"  # prayer_fajr and the prayer master were on
     ringing = registry.async_get_entity_id("binary_sensor", DOMAIN, f"{sid}-ringing")

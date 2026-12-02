@@ -197,3 +197,70 @@ async def make_v3_entry(
         settings.data = {"people": {next(iter(entry.subentries)): store}}
         await settings.async_flush()
     return entry
+
+
+# ----- version 4 entries (v0.4 shapes: places, action entries, the condition library) -----
+
+FOCUS_SET = {
+    "id": "asleep",
+    "name": "Asleep",
+    "condition": "or",
+    "conditions": [{"condition": "state", "entity_id": FOCUS, "state": "on"}],
+}
+
+
+def v4_person(**overrides: Any) -> dict[str, Any]:
+    """Version 4 subentry data for Alex: a script ring device, the focus set as the default set."""
+    data: dict[str, Any] = {
+        "person": PERSON,
+        "ring_devices": [dict(SCRIPT_DEVICE)],
+        "ringing_flag": None,
+        "snooze_timer": None,
+        "condition_sets": [dict(FOCUS_SET)],
+        "default_set": "asleep",
+        "actions": [],
+        "alarms": [],
+    }
+    data.update(overrides)
+    return data
+
+
+async def make_v4_entry(
+    hass: HomeAssistant,
+    *,
+    places: list[dict[str, Any]] | None = None,
+    triggers: list[dict[str, Any]] | None = None,
+    store: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
+    **person: Any,
+) -> MockConfigEntry:
+    """A version 4 hub entry with Alex (not set up); ``store`` is Alex's store values, written first."""
+    from custom_components.wakeup.store import SettingsStore
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Wake-up",
+        data={},
+        version=4,
+        minor_version=1,
+        options={
+            "sounds": list(SOUNDS),
+            "home_zone": "zone.home",
+            "panel": False,
+            "tts_engine": None,
+            "places": list(places or []),
+            "triggers": list(triggers or []),
+            **(options or {}),
+        },
+        subentries_data=[
+            ConfigSubentryData(
+                data=v4_person(**person), subentry_type=SUBENTRY_PERSON, title="Alex", unique_id=PERSON
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    if store is not None:
+        settings = SettingsStore(hass, entry.entry_id)
+        settings.data = {"people": {next(iter(entry.subentries)): store}}
+        await settings.async_flush()
+    return entry

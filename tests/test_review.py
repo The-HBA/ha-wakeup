@@ -188,7 +188,7 @@ async def test_lights_run_when_planned_inside_the_lead_window(hass, make_entry, 
     freezer.move_to(local(2026, 11, 26, 6, 28))
     entry = make_entry(wake_groups=[GROUP])
     await setup_entry(hass, entry)
-    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))  # lights at 06:25 have passed
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"), only_when=GROUP["only_when"])  # lights at 06:25 have passed
     assert len(light_calls(script_calls)) == 1
     await hass.config_entries.async_reload(entry.entry_id)  # planned again: not twice
     await hass.async_block_till_done()
@@ -203,10 +203,10 @@ async def test_lights_once_per_alarm_after_a_change(hass, make_entry, script_cal
     entry = make_entry(wake_groups=[GROUP])
     await setup_entry(hass, entry)
     alarm_id = await add_alarm(hass, entry, "06:30:00")
-    await choose_actions(hass, entry, alarm_id)
+    await choose_actions(hass, entry, alarm_id, only_when=GROUP["only_when"])
     await move(hass, freezer, local(2026, 11, 26, 6, 25))
     assert len(light_calls(script_calls)) == 1
-    await choose_actions(hass, entry, alarm_id, offset=-10)  # the lights' time moved for this alarm
+    await choose_actions(hass, entry, alarm_id, offset=-10, only_when=GROUP["only_when"])  # the lights' time moved for this alarm
     assert len(light_calls(script_calls)) == 1
     await hass.services.async_call(  # the alarm moved: an occurrence that started keeps what it did
         "time", "set_value", {"entity_id": entity_id(hass, entry, f"alarm_{alarm_id}_time"), "time": "06:33:00"}, blocking=True
@@ -219,7 +219,7 @@ async def test_lights_lead_zero_runs_with_the_alarm(hass, make_entry, script_cal
     freezer.move_to(local(2026, 11, 26, 6, 0))
     entry = make_entry(wake_groups=[GROUP])
     await setup_entry(hass, entry)
-    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"), offset=0)
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"), offset=0, only_when=GROUP["only_when"])
     await move(hass, freezer, local(2026, 11, 26, 6, 29))
     assert light_calls(script_calls) == []
     await move(hass, freezer, local(2026, 11, 26, 6, 30))
@@ -329,7 +329,7 @@ async def test_lights_in_the_window_wait_for_start(hass, make_entry, script_call
     freezer.move_to(local(2026, 11, 26, 6, 0))
     entry = make_entry(wake_groups=[GROUP])
     await setup_entry(hass, entry)
-    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))
+    await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"), only_when=GROUP["only_when"])
     hass.states.async_remove(PERSON)  # as at boot, before the person entity exists
     await restart(hass, entry, freezer, local(2026, 11, 26, 6, 27))
     assert light_calls(script_calls) == []

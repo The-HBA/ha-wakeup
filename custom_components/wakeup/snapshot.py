@@ -111,7 +111,7 @@ def trigger_view(hass: HomeAssistant, hub: WakeupHub, trigger: dict[str, Any], n
     """One TriggerView: the stored trigger, its shown name, its time now and who uses it."""
     view: dict[str, Any] = {
         "config": copy.deepcopy(trigger),
-        "name": model.trigger_name(trigger),
+        "name": hub.triggers.name(trigger),
         "next": None,
         "estimated": False,
         "value": None,
@@ -153,7 +153,8 @@ def build_hub(hass: HomeAssistant, hub: WakeupHub | None) -> dict[str, Any]:
         "home_zone": options.get(CONF_HOME_ZONE) or DEFAULT_HOME_ZONE,
         "time_zone": hass.config.time_zone,
         "triggers": [trigger_view(hass, hub, t, now) for t in hub.triggers.triggers] if hub else [],
-        "places": hub.triggers.places if hub else [],
+        # Place names for the v0.3 view until P4.S4 makes them PlaceViews.
+        "places": [p["name"] for p in hub.triggers.places] if hub else [],
     }
 
 
@@ -184,7 +185,7 @@ def action_summary(hass: HomeAssistant, action: dict[str, Any]) -> str:
     if kind == "light":
         parts = [f"{names} on"]
         if fading := action.get("fade"):
-            minutes = model.fade_minutes(fading, int(action.get("offset") or 0))
+            minutes = model.fade_minutes(fading, 0)
             parts.append(f"fade {fading.get('start_pct')} % to {fading.get('end_pct')} % over {minutes} min")
         elif action.get("brightness_pct") is not None:
             parts.append(f"{action['brightness_pct']} %")
@@ -257,7 +258,7 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
                 "offset": 0 if clock else int(when.get("offset") or 0),
                 "effective": {
                     "trigger": trigger["id"] if trigger else None,
-                    "trigger_name": model.trigger_name(trigger) if trigger else None,
+                    "trigger_name": c.hub.triggers.name(trigger) if trigger else None,
                     "ring_minutes": effective["ring_minutes"],
                     "snooze": effective["snooze"],
                     "devices_text": devices_text(c, effective["devices"]),
@@ -267,6 +268,7 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
                 "next": _iso(planned.fire) if planned else None,
                 "estimated": bool(planned and planned.estimated),
                 "asleep": asleep,
+                "held": c.held.get(alarm_id),
                 "error": c.errors.get(alarm_id) or (c.alarm_sets[alarm_id].error if alarm_id in c.alarm_sets else None),
             }
         )
@@ -402,7 +404,7 @@ def build_person(c: PersonController, now: datetime) -> dict[str, Any]:
         "asleep_assumed": c.asleep_assumed,
         "ring": _ring(c),
         "next": _next(c),
-        "place": c.setting(S_PLACE),
+        "place": c.hub.triggers.place_name(c.setting(S_PLACE)),  # the name for the v0.3 view until P4.S4
         "defaults": _defaults(c),
         "conditions": {
             "config": copy.deepcopy(c.conditions),

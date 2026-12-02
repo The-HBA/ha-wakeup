@@ -357,5 +357,11 @@
         }
       }
     }
+  },
+  "issues": {
+    "upgrade_v4": {
+      "title": "Wake-up 0.4: some alarms changed with the upgrade",
+      "description": "Wake-up 0.4 compares trigger labels per place ignoring case, and an alarm whose person is in a place without the same trigger is now held (off while the person is there, on again when they return) instead of ringing on the other place's trigger. These alarms changed:\n\n{alarms}\n\nTo ring them again, add the missing trigger to the place in the Triggers tab, or change the person's place. Dismiss this message when done."
+    }
   }
 }

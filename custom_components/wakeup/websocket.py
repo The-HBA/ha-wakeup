@@ -54,7 +54,8 @@ from .const import (
     ALARM_NAME,
     CONF_ACTIONS,
     CONF_ALARMS,
-    CONF_CONDITIONS,
+    CONF_CONDITION_SETS,
+    CONF_DEFAULT_SET,
     CONF_HOME_ZONE,
     CONF_PANEL,
     CONF_RING_DEVICES,
@@ -419,17 +420,40 @@ async def _check_conditions(hass: HomeAssistant, value: Any, where: str) -> dict
     return checked
 
 
+async def _check_conditions_form(hass: HomeAssistant, value: Any, where: str) -> Any:
+    """One of the three conditions forms: a set reference or None as it is, a ConditionSet by Home Assistant too."""
+    if value is None or (isinstance(value, dict) and "set" in value):
+        return value
+    return await _check_conditions(hass, value, where)
+
+
 async def _checked_alarm(hass: HomeAssistant, hub: WakeupHub, c: PersonController, alarm: dict[str, Any]) -> dict[str, Any]:
-    """One alarm checked against the home's triggers, the person's actions and ring devices."""
+    """One alarm checked against the home's triggers, the person's actions, condition sets and ring devices.
+
+    Until P4.S4: an action entry's offset of null (the v0.3 view: "the action's own", which v0.4
+    actions no longer have) is 0, as the v0.4 editor's "+ Add action" makes it."""
+    if isinstance(alarm, dict) and isinstance(alarm.get("actions"), list):
+        alarm = {
+            **alarm,
+            "actions": [
+                {**item, "offset": 0} if isinstance(item, dict) and item.get("offset", 0) is None else item for item in alarm["actions"]
+            ],
+        }
     try:
-        checked = model.validate_alarm(alarm, hub.triggers.triggers, c.actions)
+        checked = model.validate_alarm(alarm, hub.triggers.triggers, c.actions, c.condition_sets)
     except model.ModelError as err:
         raise _model_error(err) from err
     known = {d[DEV_ID] for d in c.ring_devices}
     for device in checked["devices"] or []:
         if device["device"] not in known:
             raise _invalid(f"Unknown ring device {device['device']}")
-    checked["conditions"] = await _check_conditions(hass, checked["conditions"], "the alarm's conditions")
+    checked["conditions"] = await _check_conditions_form(
+        hass, checked["conditions"], "the alarm's conditions"
+    )
+    for entry in checked["actions"]:
+        entry["conditions"] = await _check_conditions_form(
+            hass, entry["conditions"], f"the conditions of the action {entry['action']}"
+        )
     return checked
 
 
@@ -556,8 +580,12 @@ async def ws_alarm_restore(hass: HomeAssistant, connection: websocket_api.Active
 
 def _check_person_changes(hub: WakeupHub, controller: PersonController, changes: dict[str, Any]) -> None:
     """Values the schema cannot know: places, sounds and the map items of this person."""
-    if (place := changes.get("place")) is not None and place not in hub.triggers.places:
-        raise _invalid(f"Unknown place {place}")
+    if (place := changes.get("place")) is not None:
+        # A place id; the v0.3 view sends the name (until P4.S5), which maps to its id.
+        found = next((p["id"] for p in hub.triggers.places if place in (p["id"], p["name"])), None)
+        if found is None:
+            raise _invalid(f"Unknown place {place}")
+        changes["place"] = found
     known = {
         "ring_on": {device_ref(d) for d in controller.ring_devices},
         S_RING_SOUND: {device_ref(d) for d in controller.ring_devices},
@@ -803,7 +831,7 @@ async def ws_hub_update(hass: HomeAssistant, connection: websocket_api.ActiveCon
     connection.send_result(msg["id"], {})
 
 
-# ----- conditions, triggers, actions (v0.3) ------------------------------------------------------
+# ----- conditions, triggers, actions (v0.3 commands on version 4 data until P4.S4) -----------------
 
 
 def _own_person(hass: HomeAssistant, connection: websocket_api.ActiveConnection, controller: PersonController) -> bool:
@@ -817,13 +845,19 @@ def _own_person(hass: HomeAssistant, connection: websocket_api.ActiveConnection,
 @websocket_api.async_response
 @_refusals
 async def ws_conditions_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The person's default asleep set (their own, or any person for an admin); the entry reloads."""
+    """The person's default asleep set (their own, or any person for an admin); the entry reloads.
+
+    Until P4.S4 replaces it with ``wakeup/condition_sets/set``: it changes the default set's conditions."""
     hub, controller = await _person(hass, msg)
     if not connection.user.is_admin and not _own_person(hass, connection, controller):
         raise Refused(websocket_api.ERR_UNAUTHORIZED, "Only an admin can change another person's conditions")
     checked = await _check_conditions(hass, msg["conditions"], "the asleep conditions")
     subentry, data = _subentry(hub, controller)
-    data[CONF_CONDITIONS] = checked
+    default_set = data.get(CONF_DEFAULT_SET)
+    data[CONF_CONDITION_SETS] = [
+        {**item, **checked} if item.get("id") == default_set else dict(item)
+        for item in data.get(CONF_CONDITION_SETS) or []
+    ]
     hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
     connection.send_result(msg["id"], {})
 
@@ -873,14 +907,20 @@ async def ws_triggers_set(hass: HomeAssistant, connection: websocket_api.ActiveC
     rings before one that became an event trigger. The entry reloads."""
     hub = await _loaded_hub(hass)
     raw = _with_ids(msg["triggers"])
+    places = hub.triggers.places
     for item in raw:
+        if isinstance(item, dict) and item.get("place") is not None:
+            # A place id; the v0.3 view sends a place's name (until P4.S5), which maps to its id.
+            item["place"] = next(
+                (p["id"] for p in places if item["place"] in (p["id"], p["name"])), item["place"]
+            )
         try:
-            model.validate_trigger(item)
+            model.validate_trigger(item, places)
         except model.ModelError as err:
             label = item.get("label") if isinstance(item, dict) else None
             raise _invalid(f"The trigger {label or '(no name)'}: {err}") from err
     try:
-        triggers = model.validate_triggers(raw)
+        triggers = model.validate_triggers(raw, places)
     except model.ModelError as err:
         raise _model_error(err) from err
     for trigger in triggers:
@@ -888,7 +928,7 @@ async def ws_triggers_set(hass: HomeAssistant, connection: websocket_api.ActiveC
             try:
                 await async_validate_trigger_config(hass, ha_trigger_config(trigger))
             except (vol.Invalid, HomeAssistantError) as err:
-                raise _invalid(f"The trigger {model.trigger_name(trigger)}: {err}") from err
+                raise _invalid(f"The trigger {hub.triggers.name(trigger)}: {err}") from err
     by_id = {t["id"]: t for t in triggers}
     gone, before = [], []
     for c in hub.controllers.values():
@@ -933,8 +973,6 @@ async def ws_actions_set(hass: HomeAssistant, connection: websocket_api.ActiveCo
         actions = model.validate_actions(_with_ids(msg["actions"]))
     except model.ModelError as err:
         raise _model_error(err) from err
-    for action in actions:
-        action["conditions"] = await _check_conditions(hass, action["conditions"], f"the conditions of {action['name']}")
     kept = {a["id"] for a in actions}
     # The switches of removed actions go (the store first: the subentry write can reload at once, L8).
     action_on = controller.settings.get(S_ACTION_ON)

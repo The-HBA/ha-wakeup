@@ -1,4 +1,4 @@
-"""Tests of the pure v0.3 data shapes (ARCHITECTURE.md "Data shapes", "Defaults", "Places")."""
+"""Tests of the pure data shapes, version 4 (ARCHITECTURE.md "Data shapes", "Defaults", "Places")."""
 
 import copy
 
@@ -7,15 +7,17 @@ import pytest
 from custom_components.wakeup import model
 from custom_components.wakeup.model import ModelError
 
+CITY_A, CITY_B = "c0c0c0a1", "c0c0c0b2"
+PLACES = [{"id": CITY_A, "name": "City A"}, {"id": CITY_B, "name": "City B"}]
 FAJR_A = {
     "id": "a1b2c3d4",
     "label": "Fajr",
-    "place": "City A",
+    "place": CITY_A,
     "kind": "entity_time",
     "entity": "sensor.city_a_fajr_prayer",
     "attribute": None,
 }
-FAJR_B = {**FAJR_A, "id": "b1b2c3d4", "place": "City B", "entity": "sensor.city_b_fajr_prayer"}
+FAJR_B = {**FAJR_A, "id": "b1b2c3d4", "place": CITY_B, "entity": "sensor.city_b_fajr_prayer"}
 DHUHR_A = {**FAJR_A, "id": "c1b2c3d4", "label": "Dhuhr", "entity": "sensor.city_a_dhuhr_prayer"}
 SUNRISE = {
     "id": "d1b2c3d4",
@@ -40,9 +42,6 @@ LAMP = {
     "kind": "light",
     "entities": ["light.bedside_alex"],
     "areas": [],
-    "offset": -15,
-    "when": "asleep",
-    "conditions": None,
     "fade": {"minutes": 15, "start_pct": 1, "end_pct": 100, "start_kelvin": 2200, "end_kelvin": 5000},
 }
 COFFEE = {
@@ -51,9 +50,6 @@ COFFEE = {
     "kind": "press",
     "entities": ["button.coffee_maker"],
     "areas": [],
-    "offset": 10,
-    "when": None,
-    "conditions": None,
 }
 
 
@@ -67,13 +63,14 @@ def alarm(**changes):
 
 
 def test_trigger_names_and_places():
-    assert model.trigger_name(FAJR_A) == "Fajr - City A"
-    assert model.trigger_name(SUNRISE) == "Sunrise"
-    assert model.places(TRIGGERS) == ["City A", "City B"]
+    assert model.trigger_name(FAJR_A, PLACES) == "Fajr - City A"
+    assert model.trigger_name(SUNRISE, PLACES) == "Sunrise"
+    assert model.place_name(PLACES, CITY_B) == "City B"
+    assert model.place_name(PLACES, None) is None and model.place_name(PLACES, "gone0000") is None
 
 
 def test_valid_triggers_pass_and_are_copies():
-    checked = model.validate_triggers(TRIGGERS)
+    checked = model.validate_triggers(TRIGGERS, PLACES)
     assert checked == TRIGGERS
     checked[0]["label"] = "changed"
     assert FAJR_A["label"] == "Fajr"
@@ -105,25 +102,8 @@ def test_event_trigger_accepts_the_new_trigger_key():
 def test_duplicate_trigger_ids_and_names_are_refused():
     with pytest.raises(ModelError, match="a1b2c3d4"):
         model.validate_triggers([FAJR_A, {**FAJR_B, "id": FAJR_A["id"]}])
-    with pytest.raises(ModelError, match="Fajr - City A"):
+    with pytest.raises(ModelError, match="trigger names"):
         model.validate_triggers([FAJR_A, {**FAJR_A, "id": "99999999"}])
-
-
-# ----- the place rule -----
-
-
-def test_place_rule_repoints_to_the_same_label_in_the_persons_place():
-    assert model.resolve_trigger(TRIGGERS, FAJR_A["id"], "City B") == FAJR_B
-    assert model.resolve_trigger(TRIGGERS, FAJR_A["id"], "City A") == FAJR_A
-    assert model.resolve_trigger(TRIGGERS, FAJR_A["id"], None) == FAJR_A
-
-
-def test_place_rule_keeps_the_chosen_trigger_without_a_match():
-    # City B has no Dhuhr trigger: City A's is kept.
-    assert model.resolve_trigger(TRIGGERS, DHUHR_A["id"], "City B") == DHUHR_A
-    # A trigger without a place is never re-pointed.
-    assert model.resolve_trigger(TRIGGERS, SUNRISE["id"], "City B") == SUNRISE
-    assert model.resolve_trigger(TRIGGERS, "nope0000", "City B") is None
 
 
 # ----- conditions -----
@@ -158,11 +138,11 @@ def test_condition_sets():
 
 def test_valid_actions_and_the_when_default():
     assert model.validate_action(LAMP) == LAMP
-    assert model.validate_action(COFFEE)["when"] is None
-    assert model.action_when(COFFEE, 10) == "always"
-    assert model.action_when(COFFEE, -5) == "asleep"
-    assert model.action_when(COFFEE, 0) == "asleep"
-    assert model.action_when(LAMP, 30) == "asleep"  # stated, not the default
+    # when: the entry's own, else asleep up to the alarm and always after it.
+    assert model.action_when(entry(COFFEE["id"], 10), 10) == "always"
+    assert model.action_when(entry(COFFEE["id"], -5), -5) == "asleep"
+    assert model.action_when(entry(COFFEE["id"]), 0) == "asleep"
+    assert model.action_when(entry(LAMP["id"], 30, "asleep"), 30) == "asleep"  # stated, not the default
 
 
 @pytest.mark.parametrize(
@@ -170,9 +150,6 @@ def test_valid_actions_and_the_when_default():
     [
         {**LAMP, "kind": "teleport"},
         {**LAMP, "entities": [], "areas": []},
-        {**LAMP, "offset": 721},
-        {**LAMP, "offset": 1.5},
-        {**LAMP, "when": "sometimes"},
         {**LAMP, "brightness_pct": 120},
         {**LAMP, "fade": {"minutes": -1}},
         {**COFFEE, "entities": ["switch.coffee"]},
@@ -195,7 +172,6 @@ def test_action_kind_defaults():
     assert climate["hvac_mode"] == "off" and climate["temperature"] is None
     light = model.validate_action({**LAMP, "fade": {}})
     assert light["fade"] == {"minutes": None, **model.FADE_DEFAULTS}
-    assert model.validate_action({**LAMP, "offset": -20, "fade": {}})["fade"]["minutes"] is None
     assert model.fade_minutes({"minutes": None}, -20) == 20
     assert model.fade_minutes({"minutes": None}, 5) == 15
     assert model.fade_minutes({"minutes": 0}, -20) == 0
@@ -233,7 +209,7 @@ def test_alarm_fields_are_checked():
         devices=[{"device": "dev1", "sound": "Rooster.mp3", "volume": 0.6}],
         ring_minutes=45,
         snooze={"enabled": True, "minutes": 7, "count": 6},
-        actions=[{"action": LAMP["id"], "offset": 0}, {"action": COFFEE["id"], "offset": None}],
+        actions=[entry(LAMP["id"]), entry(COFFEE["id"], 10, "always")],
         repeat="custom",
         days=[6, 0, 1, 2, 3],
     )
@@ -277,9 +253,9 @@ def test_alarm_against_triggers_and_actions():
     with pytest.raises(ModelError, match="trigger"):
         model.validate_alarm(alarm(when={"kind": "trigger", "trigger": "nope0000", "offset": 0}), TRIGGERS)
     with pytest.raises(ModelError, match="action"):
-        model.validate_alarm(alarm(actions=[{"action": "nope0000", "offset": None}]), TRIGGERS, [LAMP])
+        model.validate_alarm(alarm(actions=[entry("nope0000")]), TRIGGERS, [LAMP])
     # Without the lists only the shape is checked.
-    assert model.validate_alarm(alarm(actions=[{"action": "nope0000", "offset": None}]))
+    assert model.validate_alarm(alarm(actions=[entry("nope0000")]))
 
 
 def test_validation_does_not_change_its_input():
@@ -291,28 +267,40 @@ def test_validation_does_not_change_its_input():
 
 # ----- effective -----
 
+BED_ON = {"condition": "state", "entity_id": "binary_sensor.bed_alex", "state": "on"}
+AT_HOME = {"condition": "zone", "entity_id": "person.alex", "zone": "zone.home"}
+ASLEEP = {"id": "asleep", "name": "Asleep", "condition": "and", "conditions": [BED_ON]}
+HOME = {"id": "h0m0h0m0", "name": "At home", "condition": "and", "conditions": [AT_HOME]}
 PERSON = {
     "ring_duration": "30",
     "snooze_on": True,
     "snooze_minutes": 5,
     "snooze_limit": 3,
-    "conditions": {"condition": "or", "conditions": [{"condition": "state", "entity_id": "binary_sensor.alex_focus", "state": "on"}]},
+    "condition_sets": [ASLEEP, HOME],
+    "default_set": "asleep",
     "devices": ["dev1", "dev2"],
     "actions": [LAMP, COFFEE],
 }
 
 
+def entry(action, offset=0, when=None, conditions=None):
+    return {"action": action, "offset": offset, "when": when, "conditions": conditions}
+
+
 def test_effective_fills_the_persons_defaults():
-    eff = model.effective(alarm(actions=[{"action": LAMP["id"], "offset": None}]), PERSON)
+    eff = model.effective(alarm(actions=[entry(LAMP["id"], -15)]), PERSON)
     assert eff["ring_minutes"] == 30
     assert eff["snooze"] == {"enabled": True, "minutes": 5, "count": 3}
-    assert eff["conditions"] == PERSON["conditions"]
+    assert eff["conditions"] == {"condition": "and", "conditions": [BED_ON]}  # the default set
     assert eff["devices"] == [
         {"device": "dev1", "sound": None, "volume": None},
         {"device": "dev2", "sound": None, "volume": None},
     ]
-    assert eff["actions"] == [{"action": LAMP["id"], "offset": -15, "when": "asleep"}]
+    assert eff["actions"] == [{"action": LAMP["id"], "offset": -15, "when": "asleep", "conditions": None}]
     assert eff["defaults"] == ["ring_minutes", "snooze", "conditions", "devices"]
+    eff = model.effective(alarm(conditions={"set": "h0m0h0m0"}), PERSON)
+    assert eff["conditions"] == {"condition": "and", "conditions": [AT_HOME]}
+    assert "conditions" not in eff["defaults"]
 
 
 def test_effective_keeps_the_alarms_own_values():
@@ -321,20 +309,22 @@ def test_effective_keeps_the_alarms_own_values():
         snooze={"enabled": False, "minutes": 7, "count": 6},
         conditions={"condition": "and", "conditions": []},
         devices=[{"device": "dev2", "sound": "Rooster.mp3", "volume": None}],
-        actions=[{"action": COFFEE["id"], "offset": -5}, {"action": "gone0000", "offset": None}],
+        actions=[entry(COFFEE["id"], -5), entry("gone0000", 5)],
     )
     eff = model.effective(own, {**PERSON, "ring_duration": "indefinite"})
     assert eff["ring_minutes"] == "indefinite"
     assert eff["snooze"] == {"enabled": False, "minutes": 7, "count": 6}
     assert eff["conditions"] == {"condition": "and", "conditions": []}
     assert eff["devices"] == [{"device": "dev2", "sound": "Rooster.mp3", "volume": None}]
-    # The coffee maker moved before the alarm: its default "when" follows (asleep); a removed action is left out.
-    assert eff["actions"] == [{"action": COFFEE["id"], "offset": -5, "when": "asleep"}]
+    # The coffee maker before the alarm: its default "when" follows (asleep); a removed action is left out.
+    assert eff["actions"] == [{"action": COFFEE["id"], "offset": -5, "when": "asleep", "conditions": None}]
     assert eff["defaults"] == []
 
 
 def test_effective_person_values_out_of_range_fall_back():
-    eff = model.effective(alarm(), {**PERSON, "ring_duration": "abc", "snooze_on": False, "conditions": None, "devices": []})
+    eff = model.effective(
+        alarm(), {**PERSON, "ring_duration": "abc", "snooze_on": False, "condition_sets": [], "default_set": None, "devices": []}
+    )
     assert eff["ring_minutes"] == 30
     assert eff["snooze"]["enabled"] is False
     assert eff["conditions"] == {"condition": "and", "conditions": []}
@@ -356,24 +346,7 @@ def test_person_store_defaults():
     }
 
 
-# ===== v0.4 (ARCHITECTURE.md "Data shapes"; P4.S2) =====
-
-CITY_A, CITY_B = "c0c0c0a1", "c0c0c0b2"
-PLACES = [{"id": CITY_A, "name": "City A"}, {"id": CITY_B, "name": "City B"}]
-FAJR_A4 = {**FAJR_A, "place": CITY_A}
-FAJR_B4 = {**FAJR_B, "place": CITY_B}
-DHUHR_A4 = {**DHUHR_A, "place": CITY_A}
-TRIGGERS4 = [FAJR_A4, FAJR_B4, DHUHR_A4, SUNRISE, DOOR]
-LAMP4 = {k: v for k, v in LAMP.items() if k not in ("offset", "when", "conditions")}
-COFFEE4 = {k: v for k, v in COFFEE.items() if k not in ("offset", "when", "conditions")}
-BED_ON = {"condition": "state", "entity_id": "binary_sensor.bed_alex", "state": "on"}
-AT_HOME = {"condition": "zone", "entity_id": "person.alex", "zone": "zone.home"}
-ASLEEP = {"id": "asleep", "name": "Asleep", "condition": "and", "conditions": [BED_ON]}
-HOME = {"id": "h0m0h0m0", "name": "At home", "condition": "and", "conditions": [AT_HOME]}
-
-
-def entry(action, offset=0, when=None, conditions=None):
-    return {"action": action, "offset": offset, "when": when, "conditions": conditions}
+# ===== places, condition sets, action entries (v0.4, P4.S2) =====
 
 
 # ----- places -----
@@ -399,45 +372,45 @@ def test_places_are_checked():
 
 
 def test_triggers_hold_place_ids():
-    assert model.validate_triggers_v4(TRIGGERS4, PLACES) == TRIGGERS4
-    assert model.trigger_name_v4(FAJR_B4, PLACES) == "Fajr - City B"
-    assert model.trigger_name_v4(SUNRISE, PLACES) == "Sunrise"
+    assert model.validate_triggers(TRIGGERS, PLACES) == TRIGGERS
+    assert model.trigger_name(FAJR_B, PLACES) == "Fajr - City B"
+    assert model.trigger_name(SUNRISE, PLACES) == "Sunrise"
     with pytest.raises(ModelError, match="place"):
-        model.validate_trigger_v4({**FAJR_A, "place": "c0c0c0c3"}, PLACES)  # no such place
+        model.validate_trigger({**FAJR_A, "place": "c0c0c0c3"}, PLACES)  # no such place
     with pytest.raises(ModelError, match="place"):
-        model.validate_trigger_v4({**FAJR_A, "place": "City A"}, PLACES)  # a name, not an id
+        model.validate_trigger({**FAJR_A, "place": "City A"}, PLACES)  # a name, not an id
     with pytest.raises(ModelError, match="names"):
-        model.validate_triggers_v4([FAJR_A4, {**FAJR_A4, "id": "f0f0f0f0", "label": " fajr"}], PLACES)
+        model.validate_triggers([FAJR_A, {**FAJR_A, "id": "f0f0f0f0", "label": " fajr"}], PLACES)
     # The same label in another place is a counterpart, not a duplicate.
-    assert len(model.validate_triggers_v4([FAJR_A4, FAJR_B4], PLACES)) == 2
+    assert len(model.validate_triggers([FAJR_A, FAJR_B], PLACES)) == 2
 
 
 def test_place_rule_follows_the_persons_place():
-    assert model.resolve_trigger_v4(TRIGGERS4, FAJR_A4["id"], CITY_B, PLACES) == (FAJR_B4, None)
-    assert model.resolve_trigger_v4(TRIGGERS4, FAJR_A4["id"], CITY_A, PLACES) == (FAJR_A4, None)
-    assert model.resolve_trigger_v4(TRIGGERS4, FAJR_A4["id"], None, PLACES) == (FAJR_A4, None)
+    assert model.resolve_trigger(TRIGGERS, FAJR_A["id"], CITY_B, PLACES) == (FAJR_B, None)
+    assert model.resolve_trigger(TRIGGERS, FAJR_A["id"], CITY_A, PLACES) == (FAJR_A, None)
+    assert model.resolve_trigger(TRIGGERS, FAJR_A["id"], None, PLACES) == (FAJR_A, None)
     # A trigger without a place is never re-pointed or held.
-    assert model.resolve_trigger_v4(TRIGGERS4, SUNRISE["id"], CITY_B, PLACES) == (SUNRISE, None)
-    assert model.resolve_trigger_v4(TRIGGERS4, "nope0000", CITY_B, PLACES) == (None, None)
+    assert model.resolve_trigger(TRIGGERS, SUNRISE["id"], CITY_B, PLACES) == (SUNRISE, None)
+    assert model.resolve_trigger(TRIGGERS, "nope0000", CITY_B, PLACES) == (None, None)
     # Labels match trimmed and ignoring case; the kind must match too.
-    loose = {**FAJR_B4, "label": " FAJR "}
-    assert model.resolve_trigger_v4([FAJR_A4, loose], FAJR_A4["id"], CITY_B, PLACES) == (loose, None)
+    loose = {**FAJR_B, "label": " FAJR "}
+    assert model.resolve_trigger([FAJR_A, loose], FAJR_A["id"], CITY_B, PLACES) == (loose, None)
     other_kind = {**DOOR, "id": "e0e0e0e0", "label": "Fajr", "place": CITY_B}
-    assert model.resolve_trigger_v4([FAJR_A4, other_kind], FAJR_A4["id"], CITY_B, PLACES)[0] is None
+    assert model.resolve_trigger([FAJR_A, other_kind], FAJR_A["id"], CITY_B, PLACES)[0] is None
 
 
 def test_worked_example_4_held_in_city_b_planned_again_in_city_a():
     """The owner's example (#54): City B has no Fajr trigger, so the Fajr alarm is held there."""
-    triggers = [FAJR_A4, DHUHR_A4, {**DHUHR_A4, "id": "c2b2c3d4", "place": CITY_B, "entity": "sensor.city_b_dhuhr_prayer"}]
-    assert model.resolve_trigger_v4(triggers, FAJR_A4["id"], CITY_B, PLACES) == (None, "No Fajr trigger in City B")
-    assert model.resolve_trigger_v4(triggers, FAJR_A4["id"], CITY_A, PLACES) == (FAJR_A4, None)
+    triggers = [FAJR_A, DHUHR_A, {**DHUHR_A, "id": "c2b2c3d4", "place": CITY_B, "entity": "sensor.city_b_dhuhr_prayer"}]
+    assert model.resolve_trigger(triggers, FAJR_A["id"], CITY_B, PLACES) == (None, "No Fajr trigger in City B")
+    assert model.resolve_trigger(triggers, FAJR_A["id"], CITY_A, PLACES) == (FAJR_A, None)
     # Adding City B's Fajr releases it.
-    assert model.resolve_trigger_v4([*triggers, FAJR_B4], FAJR_A4["id"], CITY_B, PLACES) == (FAJR_B4, None)
+    assert model.resolve_trigger([*triggers, FAJR_B], FAJR_A["id"], CITY_B, PLACES) == (FAJR_B, None)
     # Renaming City B keeps the id: the alarm is still held, the reason names the new name.
     renamed = [PLACES[0], {"id": CITY_B, "name": "City C"}]
-    assert model.resolve_trigger_v4(triggers, FAJR_A4["id"], CITY_B, renamed) == (None, "No Fajr trigger in City C")
+    assert model.resolve_trigger(triggers, FAJR_A["id"], CITY_B, renamed) == (None, "No Fajr trigger in City C")
     # A person's place that no longer exists counts as no place.
-    assert model.resolve_trigger_v4(triggers, FAJR_A4["id"], CITY_B, [PLACES[0]]) == (FAJR_A4, None)
+    assert model.resolve_trigger(triggers, FAJR_A["id"], CITY_B, [PLACES[0]]) == (FAJR_A, None)
 
 
 # ----- condition sets -----
@@ -474,128 +447,103 @@ def test_the_three_conditions_forms():
             model.validate_conditions(bad, "alarm x")
 
 
-PERSON4 = {
-    "ring_duration": "30",
-    "snooze_on": True,
-    "snooze_minutes": 5,
-    "snooze_limit": 3,
-    "condition_sets": [ASLEEP, HOME],
-    "default_set": "asleep",
-    "devices": ["dev1"],
-    "actions": [LAMP4, COFFEE4],
-}
-
-
 def test_resolve_conditions_for_alarms_and_entries():
     plain = {"condition": "and", "conditions": [BED_ON]}
     home = {"condition": "and", "conditions": [AT_HOME]}
     # An alarm: null is the person's default set; an entry: null is none.
-    assert model.resolve_conditions(alarm(), PERSON4) == plain
-    assert model.resolve_conditions(entry(LAMP4["id"]), PERSON4) is None
+    assert model.resolve_conditions(alarm(), PERSON) == plain
+    assert model.resolve_conditions(entry(LAMP["id"]), PERSON) is None
     # A library set by reference is live.
-    assert model.resolve_conditions(alarm(conditions={"set": "h0m0h0m0"}), PERSON4) == home
-    assert model.resolve_conditions(entry(LAMP4["id"], conditions={"set": "h0m0h0m0"}), PERSON4) == home
-    changed = {**PERSON4, "condition_sets": [ASLEEP, {**HOME, "condition": "or"}]}
+    assert model.resolve_conditions(alarm(conditions={"set": "h0m0h0m0"}), PERSON) == home
+    assert model.resolve_conditions(entry(LAMP["id"], conditions={"set": "h0m0h0m0"}), PERSON) == home
+    changed = {**PERSON, "condition_sets": [ASLEEP, {**HOME, "condition": "or"}]}
     assert model.resolve_conditions(alarm(conditions={"set": "h0m0h0m0"}), changed)["condition"] == "or"
     # Its own copy.
     own = {"condition": "or", "conditions": [AT_HOME, BED_ON]}
-    assert model.resolve_conditions(alarm(conditions=own), PERSON4) == own
+    assert model.resolve_conditions(alarm(conditions=own), PERSON) == own
     # A set that is gone (never stored, but safe): an alarm falls back to the default set (it rings), an entry to none.
-    assert model.resolve_conditions(alarm(conditions={"set": "gone0000"}), PERSON4) == plain
-    assert model.resolve_conditions(entry(LAMP4["id"], conditions={"set": "gone0000"}), PERSON4) is None
+    assert model.resolve_conditions(alarm(conditions={"set": "gone0000"}), PERSON) == plain
+    assert model.resolve_conditions(entry(LAMP["id"], conditions={"set": "gone0000"}), PERSON) is None
     # No sets at all: the empty set, which means asleep.
     assert model.resolve_conditions(alarm(), {"condition_sets": [], "default_set": None}) == {"condition": "and", "conditions": []}
     # Results are copies.
-    assert model.resolve_conditions(alarm(), PERSON4)["conditions"] is not ASLEEP["conditions"]
+    assert model.resolve_conditions(alarm(), PERSON)["conditions"] is not ASLEEP["conditions"]
 
 
 # ----- actions and alarm action entries -----
 
 
-def test_v4_actions_say_only_what():
-    assert model.validate_actions_v4([LAMP4, COFFEE4]) == [LAMP4, COFFEE4]
+def test_actions_say_only_what():
+    assert model.validate_actions([LAMP, COFFEE]) == [LAMP, COFFEE]
     for field in ("offset", "when", "conditions"):
         with pytest.raises(ModelError, match="alarm"):
-            model.validate_action_v4({**LAMP4, field: LAMP[field]})
+            model.validate_action({**LAMP, field: {"offset": -15, "when": "asleep", "conditions": None}[field]})
     with pytest.raises(ModelError):
-        model.validate_actions_v4([LAMP4, LAMP4])
+        model.validate_actions([LAMP, LAMP])
     # The kind fields are checked as in v0.3.
     with pytest.raises(ModelError):
-        model.validate_action_v4({**LAMP4, "entities": ["switch.fan"]})
-    assert model.validate_action_v4({"id": "c1c1c1c1", "name": "Shades", "kind": "cover", "entities": ["cover.bedroom"]})["position"] == 100
+        model.validate_action({**LAMP, "entities": ["switch.fan"]})
+    assert model.validate_action({"id": "c1c1c1c1", "name": "Shades", "kind": "cover", "entities": ["cover.bedroom"]})["position"] == 100
 
 
 def test_alarm_action_entries():
-    checked = model.validate_alarm_v4(
-        alarm(actions=[{"action": LAMP4["id"]}, entry(COFFEE4["id"], 10, "always", {"set": "h0m0h0m0"})]),
-        TRIGGERS4,
-        [LAMP4, COFFEE4],
+    checked = model.validate_alarm(
+        alarm(actions=[{"action": LAMP["id"]}, entry(COFFEE["id"], 10, "always", {"set": "h0m0h0m0"})]),
+        TRIGGERS,
+        [LAMP, COFFEE],
         [ASLEEP, HOME],
     )
-    assert checked["actions"] == [entry(LAMP4["id"]), entry(COFFEE4["id"], 10, "always", {"set": "h0m0h0m0"})]
+    assert checked["actions"] == [entry(LAMP["id"]), entry(COFFEE["id"], 10, "always", {"set": "h0m0h0m0"})]
     inline = {"condition": "and", "conditions": [AT_HOME]}
-    assert model.validate_alarm_v4(alarm(actions=[entry(LAMP4["id"], -20, None, inline)]))["actions"][0]["conditions"] == inline
+    assert model.validate_alarm(alarm(actions=[entry(LAMP["id"], -20, None, inline)]))["actions"][0]["conditions"] == inline
     for bad in (
-        [entry(LAMP4["id"], None)],  # a v0.3 entry: the offset must be filled in
-        [entry(LAMP4["id"], 721)],
-        [entry(LAMP4["id"], 0, "sometimes")],
-        [entry(LAMP4["id"], 0, None, {"set": "gone0000"})],
+        [entry(LAMP["id"], None)],  # a v0.3 entry: the offset must be filled in
+        [entry(LAMP["id"], 721)],
+        [entry(LAMP["id"], 0, "sometimes")],
+        [entry(LAMP["id"], 0, None, {"set": "gone0000"})],
         [entry("gone0000")],
-        [entry(LAMP4["id"]), entry(LAMP4["id"], 5)],
+        [entry(LAMP["id"]), entry(LAMP["id"], 5)],
         ["f1f2f3f4"],
     ):
         with pytest.raises(ModelError):
-            model.validate_alarm_v4(alarm(actions=bad), TRIGGERS4, [LAMP4, COFFEE4], [ASLEEP, HOME])
+            model.validate_alarm(alarm(actions=bad), TRIGGERS, [LAMP, COFFEE], [ASLEEP, HOME])
 
 
-def test_v4_alarm_conditions_forms_and_triggers():
+def test_alarm_conditions_forms_and_triggers():
     for form in (None, {"set": "asleep"}, {"condition": "or", "conditions": [BED_ON]}):
-        assert model.validate_alarm_v4(alarm(conditions=form), sets=[ASLEEP])["conditions"] == form
+        assert model.validate_alarm(alarm(conditions=form), sets=[ASLEEP])["conditions"] == form
     with pytest.raises(ModelError):
-        model.validate_alarm_v4(alarm(conditions={"set": "gone0000"}), sets=[ASLEEP])
-    on_fajr = alarm(name="Fajr", when={"kind": "trigger", "trigger": FAJR_A4["id"], "offset": -15})
-    assert model.validate_alarm_v4(on_fajr, TRIGGERS4)["when"]["offset"] == -15
+        model.validate_alarm(alarm(conditions={"set": "gone0000"}), sets=[ASLEEP])
+    on_fajr = alarm(name="Fajr", when={"kind": "trigger", "trigger": FAJR_A["id"], "offset": -15})
+    assert model.validate_alarm(on_fajr, TRIGGERS)["when"]["offset"] == -15
     # The rest is checked as in v0.3.
     with pytest.raises(ModelError):
-        model.validate_alarm_v4({**on_fajr, "when": {"kind": "trigger", "trigger": DOOR["id"], "offset": -5}}, TRIGGERS4)
+        model.validate_alarm({**on_fajr, "when": {"kind": "trigger", "trigger": DOOR["id"], "offset": -5}}, TRIGGERS)
     with pytest.raises(ModelError):
-        model.validate_alarm_v4(alarm(ring_minutes=7))
-    source = alarm(actions=[entry(LAMP4["id"], conditions={"condition": "and", "conditions": [BED_ON]})])
+        model.validate_alarm(alarm(ring_minutes=7))
+    source = alarm(actions=[entry(LAMP["id"], conditions={"condition": "and", "conditions": [BED_ON]})])
     before = copy.deepcopy(source)
-    model.validate_alarm_v4(source)
+    model.validate_alarm(source)
     assert source == before
 
 
 def test_effective_actions_per_entry():
     own = alarm(
         actions=[
-            entry(LAMP4["id"], -20),
-            entry(COFFEE4["id"], 10),
-            entry(COFFEE4["id"] + "x", 5) | {"action": "gone0000"},
+            entry(LAMP["id"], -20),
+            entry(COFFEE["id"], 10),
+            entry(COFFEE["id"] + "x", 5) | {"action": "gone0000"},
         ]
     )
-    assert model.effective_actions(own, PERSON4) == [
-        {"action": LAMP4["id"], "offset": -20, "when": "asleep", "conditions": None},
-        {"action": COFFEE4["id"], "offset": 10, "when": "always", "conditions": None},
+    assert model.effective_actions(own, PERSON) == [
+        {"action": LAMP["id"], "offset": -20, "when": "asleep", "conditions": None},
+        {"action": COFFEE["id"], "offset": 10, "when": "always", "conditions": None},
     ]
     # The entry's own when wins; its conditions are resolved.
-    own = alarm(actions=[entry(COFFEE4["id"], 10, "asleep", {"set": "h0m0h0m0"}), entry(LAMP4["id"], 0, "always")])
-    assert model.effective_actions(own, PERSON4) == [
-        {"action": COFFEE4["id"], "offset": 10, "when": "asleep", "conditions": {"condition": "and", "conditions": [AT_HOME]}},
-        {"action": LAMP4["id"], "offset": 0, "when": "always", "conditions": None},
+    own = alarm(actions=[entry(COFFEE["id"], 10, "asleep", {"set": "h0m0h0m0"}), entry(LAMP["id"], 0, "always")])
+    assert model.effective_actions(own, PERSON) == [
+        {"action": COFFEE["id"], "offset": 10, "when": "asleep", "conditions": {"condition": "and", "conditions": [AT_HOME]}},
+        {"action": LAMP["id"], "offset": 0, "when": "always", "conditions": None},
     ]
     # The fade's minutes come from the entry's offset (as v0.3, now per entry).
-    assert model.fade_minutes({"minutes": None}, model.effective_actions(alarm(actions=[entry(LAMP4["id"], -25)]), PERSON4)[0]["offset"]) == 25
-
-
-def test_effective_v4_fills_the_persons_defaults():
-    eff = model.effective_v4(alarm(actions=[entry(LAMP4["id"], -15)]), PERSON4)
-    assert eff["ring_minutes"] == 30
-    assert eff["snooze"] == {"enabled": True, "minutes": 5, "count": 3}
-    assert eff["conditions"] == {"condition": "and", "conditions": [BED_ON]}
-    assert eff["devices"] == [{"device": "dev1", "sound": None, "volume": None}]
-    assert eff["actions"] == [{"action": LAMP4["id"], "offset": -15, "when": "asleep", "conditions": None}]
-    assert eff["defaults"] == ["ring_minutes", "snooze", "conditions", "devices"]
-    eff = model.effective_v4(alarm(conditions={"set": "h0m0h0m0"}), PERSON4)
-    assert eff["conditions"] == {"condition": "and", "conditions": [AT_HOME]}
-    assert "conditions" not in eff["defaults"]
+    assert model.fade_minutes({"minutes": None}, model.effective_actions(alarm(actions=[entry(LAMP["id"], -25)]), PERSON)[0]["offset"]) == 25

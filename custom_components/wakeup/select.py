@@ -47,22 +47,27 @@ async def async_setup_entry(
 
 
 class PlaceSelect(WakeupEntity, SelectEntity):
-    """The person's place: alarms on a trigger with a place follow it (the v0.2 city select's unique ID)."""
+    """The person's place: alarms on a trigger with a place follow it (the v0.2 city select's unique ID).
+
+    Shows the place names and stores the place id, so renaming a place changes nothing else.
+    """
 
     @property
     def options(self) -> list[str]:
-        """The places of the home's triggers."""
-        return self.controller.hub.triggers.places
+        """The home's places by name."""
+        return [p["name"] for p in self.controller.hub.triggers.places]
 
     @property
     def current_option(self) -> str | None:
-        """The chosen place (None: none chosen, or a place no trigger has any more)."""
-        place = self.controller.setting(S_PLACE)
-        return place if place in self.options else None
+        """The chosen place's name (None: none chosen, or a place that no longer exists)."""
+        return self.controller.hub.triggers.place_name(self.controller.setting(S_PLACE))
 
     async def async_select_option(self, option: str) -> None:
-        """Choose a place: every alarm on a trigger with a place plans again."""
-        self.controller.async_set(S_PLACE, option)
+        """Choose a place: every alarm on a trigger with a place plans again (or is held)."""
+        place = next((p["id"] for p in self.controller.hub.triggers.places if p["name"] == option), None)
+        if place is None:
+            raise ValueError(f"Unknown place {option}")
+        self.controller.async_set(S_PLACE, place)
 
 
 class DurationSelect(WakeupEntity, SelectEntity):
@@ -167,9 +172,9 @@ class AlarmRepeatSelect(WakeupEntity, SelectEntity):
         self.controller.async_set_alarm(self._alarm_id, A_REPEAT, option)
 
 
-def trigger_choices(triggers: list[dict[str, Any]]) -> dict[str, str]:
+def trigger_choices(triggers: list[dict[str, Any]], places: list[dict[str, Any]]) -> dict[str, str]:
     """{shown name: trigger id}; a name two triggers share gets the id beside it."""
-    names = [model.trigger_name(t) for t in triggers]
+    names = [model.trigger_name(t, places) for t in triggers]
     return {(name if names.count(name) == 1 else f"{name} ({t['id']})"): t["id"] for name, t in zip(names, triggers, strict=True)}
 
 
@@ -187,7 +192,7 @@ class AlarmTriggerSelect(WakeupEntity, SelectEntity):
         )
 
     def _choices(self) -> dict[str, str]:
-        return trigger_choices(self.controller.hub.triggers.triggers)
+        return trigger_choices(self.controller.hub.triggers.triggers, self.controller.hub.triggers.places)
 
     @property
     def options(self) -> list[str]:

@@ -53,7 +53,10 @@ CONF_RINGING_FLAG: Final = "ringing_flag"
 CONF_SNOOZE_TIMER: Final = "snooze_timer"
 CONF_WAKE_GROUPS: Final = "wake_groups"
 CONF_ALARMS: Final = "alarms"
-CONF_CONDITIONS: Final = "conditions"
+CONF_CONDITIONS: Final = "conditions"  # version 3 only (the migration reads it)
+CONF_CONDITION_SETS: Final = "condition_sets"
+CONF_DEFAULT_SET: Final = "default_set"
+CONF_PLACES: Final = "places"
 CONF_ACTIONS: Final = "actions"
 CONF_TRIGGERS: Final = "triggers"
 

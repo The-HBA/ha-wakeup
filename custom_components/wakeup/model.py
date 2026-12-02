@@ -1,13 +1,13 @@
-"""The v0.3 and v0.4 data shapes (ARCHITECTURE.md "Data shapes", "Defaults", "Triggers").
+"""The data shapes (ARCHITECTURE.md "Data shapes", "Defaults", "Triggers"), version 4 (v0.4).
 
 Pure: no Home Assistant imports, so the shapes are tested on their own. The ``validate_*``
 functions check the shape only (HA's own trigger and condition validation runs later, in
 triggers.py and conditions.py) and return a normalised deep copy; they raise ModelError.
 ``None`` in an alarm always means "the person's default" (Q3); ``effective`` fills it in.
 
-The v0.4 shapes (places as objects, actions that only say what, alarm action entries with
-offset, when and conditions, the condition library) sit beside the v0.3 ones until the engine
-moves to them (P4.S3); a v0.4 function whose v0.3 name is taken ends in ``_v4``.
+v0.4 (P4.S2, P4.S3): places are objects, actions only say what, each alarm's action entries hold
+their offset, when and conditions, and each person has a condition library. The v0.3 functions
+are gone; migrate.py keeps what it needs to read version 3 data.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ TIMING_FIELDS = ("offset", "when", "conditions")  # v0.3 action fields that v0.4
 KIND_ENTITY_TIME = "entity_time"
 KIND_EVENT = "event"
 TRIGGER_KINDS = (KIND_ENTITY_TIME, KIND_EVENT)
-# Event trigger platforms the view offers; others are refused in v0.3.
+# Event trigger platforms the view offers; others are refused.
 EVENT_PLATFORMS = ("state", "numeric_state")
 
 WHEN_CLOCK = "clock"
@@ -125,28 +125,6 @@ class ConditionSet(TypedDict):
     conditions: list[dict[str, Any]]
 
 
-class Action(TypedDict):
-    """One action of the person's library; kind fields as ARCHITECTURE.md "Actions"."""
-
-    id: str
-    name: str
-    kind: str
-    entities: list[str]
-    areas: list[str]
-    offset: int
-    when: Literal["asleep", "always"] | None
-    conditions: ConditionSet | None
-    brightness_pct: NotRequired[int | None]
-    color_temp_kelvin: NotRequired[int | None]
-    transition: NotRequired[float | None]
-    fade: NotRequired[dict[str, Any] | None]
-    hvac_mode: NotRequired[str]
-    temperature: NotRequired[float | None]
-    position: NotRequired[int]
-    ramp_minutes: NotRequired[int]
-    variables: NotRequired[dict[str, Any]]
-
-
 class AlarmDevice(TypedDict):
     """A ring device chosen by an alarm, with its own sound and volume (None: the device's)."""
 
@@ -161,29 +139,6 @@ class Snooze(TypedDict):
     enabled: bool
     minutes: int
     count: int
-
-
-class AlarmAction(TypedDict):
-    """An action chosen by an alarm; offset None: the action's own."""
-
-    action: str
-    offset: int | None
-
-
-class Alarm(TypedDict):
-    """One alarm in the person subentry (its sound, enabled, time, trigger and offset are store values)."""
-
-    id: str
-    name: str
-    when: dict[str, Any]
-    repeat: str
-    days: list[int]
-    window: dict[str, str] | None
-    conditions: ConditionSet | None
-    devices: list[AlarmDevice] | None
-    ring_minutes: int | str | None
-    snooze: Snooze | None
-    actions: list[AlarmAction]
 
 
 class Place(TypedDict):
@@ -213,8 +168,8 @@ class SetRef(TypedDict):
 Conditions = ConditionSet | SetRef | None
 
 
-class ActionV4(TypedDict):
-    """One action of the person's library in v0.4: only what it does (kind fields as v0.3)."""
+class Action(TypedDict):
+    """One action of the person's library: only what it does; each alarm's entry says when."""
 
     id: str
     name: str
@@ -241,8 +196,8 @@ class AlarmActionEntry(TypedDict):
     conditions: Conditions
 
 
-class AlarmV4(TypedDict):
-    """One alarm in v0.4: v0.3's fields, with the three conditions forms and action entries."""
+class Alarm(TypedDict):
+    """One alarm in the person subentry (its sound, enabled, time, trigger and offset are store values)."""
 
     id: str
     name: str
@@ -345,35 +300,8 @@ def label_key(label: Any) -> str:
 # ----- triggers and places -----
 
 
-def trigger_name(trigger: dict[str, Any]) -> str:
-    """The shown name: the label, or "label - place" when a place is set."""
-    label = str(trigger.get("label") or "")
-    return f"{label} - {trigger['place']}" if trigger.get("place") else label
-
-
-def places(triggers: list[dict[str, Any]]) -> list[str]:
-    """The distinct places of all triggers, sorted."""
-    return sorted({t["place"] for t in triggers if t.get("place")})
-
-
-def resolve_trigger(triggers: list[dict[str, Any]], trigger_id: str | None, place: str | None) -> dict[str, Any] | None:
-    """The place rule: the trigger an alarm uses while the person is in ``place``.
-
-    A chosen trigger with a place, while the person's place is a different one, gives way
-    to the trigger with the same label (and kind) in the person's place, if one exists.
-    """
-    chosen = next((t for t in triggers if t.get("id") == trigger_id), None)
-    if chosen is None:
-        return None
-    if chosen.get("place") and place and place != chosen["place"]:
-        for other in triggers:
-            if other.get("place") == place and other.get("label") == chosen.get("label") and other.get("kind") == chosen.get("kind"):
-                return other
-    return chosen
-
-
-def validate_trigger(trigger: Any) -> dict[str, Any]:
-    """Check one trigger's shape (HA validates an event trigger's config later)."""
+def _trigger_body(trigger: Any) -> dict[str, Any]:
+    """Check one trigger's shape, its place only as text (HA validates an event trigger's config later)."""
     data = _mapping(trigger, "trigger")
     trigger_id = _item_id(data.get("id"), "trigger id")
     where = f"trigger {trigger_id}"
@@ -410,16 +338,6 @@ def validate_trigger(trigger: Any) -> dict[str, Any]:
     raise _fail(where, f"unknown kind {kind!r}")
 
 
-def validate_triggers(triggers: Any) -> list[dict[str, Any]]:
-    """Check the hub's trigger list: each trigger, unique IDs and unique shown names."""
-    if not isinstance(triggers, list):
-        raise _fail("triggers", "must be a list")
-    checked = [validate_trigger(t) for t in triggers]
-    _unique([t["id"] for t in checked], "trigger ids")
-    _unique([trigger_name(t) for t in checked], "trigger names")
-    return checked
-
-
 # ----- places (v0.4: objects made by the user, RULES.md 16) -----
 
 
@@ -444,16 +362,16 @@ def place_name(places: list[dict[str, Any]], place_id: str | None) -> str | None
     return next((p["name"] for p in places if p.get("id") == place_id), None) if place_id else None
 
 
-def trigger_name_v4(trigger: dict[str, Any], places: list[dict[str, Any]]) -> str:
+def trigger_name(trigger: dict[str, Any], places: list[dict[str, Any]]) -> str:
     """The shown name: the label, or "label - place name" when the trigger has a known place."""
     label = str(trigger.get("label") or "")
     name = place_name(places, trigger.get("place"))
     return f"{label} - {name}" if name else label
 
 
-def validate_trigger_v4(trigger: Any, places: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def validate_trigger(trigger: Any, places: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Check one trigger whose ``place`` is a place id (with the hub's places: a known one)."""
-    checked = validate_trigger(trigger)
+    checked = _trigger_body(trigger)
     place = checked["place"]
     if place is not None:
         where = f"trigger {checked['id']} place"
@@ -463,17 +381,17 @@ def validate_trigger_v4(trigger: Any, places: list[dict[str, Any]] | None = None
     return checked
 
 
-def validate_triggers_v4(triggers: Any, places: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+def validate_triggers(triggers: Any, places: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Check the hub's trigger list: each trigger, unique IDs, one label per place (ignoring case)."""
     if not isinstance(triggers, list):
         raise _fail("triggers", "must be a list")
-    checked = [validate_trigger_v4(t, places) for t in triggers]
+    checked = [validate_trigger(t, places) for t in triggers]
     _unique([t["id"] for t in checked], "trigger ids")
     _unique([f"{label_key(t['label'])} @ {t['place'] or '-'}" for t in checked], "trigger names")
     return checked
 
 
-def resolve_trigger_v4(
+def resolve_trigger(
     triggers: list[dict[str, Any]],
     trigger_id: str | None,
     place: str | None,
@@ -516,10 +434,6 @@ def validate_condition_set(conditions: Any, where: str = "conditions") -> dict[s
         if not isinstance(item, dict) or not isinstance(item.get("condition"), str):
             raise _fail(where, f"bad item {item!r}")
     return {"condition": data["condition"], "conditions": copy.deepcopy(items)}
-
-
-def _optional_set(value: Any, where: str) -> dict[str, Any] | None:
-    return None if value is None else validate_condition_set(value, where)
 
 
 def empty_set() -> dict[str, Any]:
@@ -635,7 +549,7 @@ def _fade(value: Any, where: str) -> dict[str, Any]:
 
 
 def _action_body(data: dict[str, Any]) -> dict[str, Any]:
-    """What an action does: id, name, kind, targets and the kind's fields (v0.3 and v0.4)."""
+    """What an action does: id, name, kind, targets and the kind's fields."""
     action_id = _item_id(data.get("id"), "action id")
     where = f"action {action_id}"
     kind = data.get("kind")
@@ -686,17 +600,6 @@ def _check_when(when: Any, where: str) -> str | None:
 
 
 def validate_action(action: Any) -> dict[str, Any]:
-    """Check one v0.3 action's shape (with its offset, when and conditions) and fill its kind's defaults."""
-    data = _mapping(action, "action")
-    checked = _action_body(data)
-    where = f"action {checked['id']}"
-    checked["offset"] = _offset(data.get("offset", 0), f"{where} offset")
-    checked["when"] = _check_when(data.get("when"), where)
-    checked["conditions"] = _optional_set(data.get("conditions"), f"{where} conditions")
-    return checked
-
-
-def validate_action_v4(action: Any) -> dict[str, Any]:
     """Check one v0.4 action: only what it does; its time and gate belong to each alarm's entry."""
     data = _mapping(action, "action")
     checked = _action_body(data)
@@ -707,19 +610,10 @@ def validate_action_v4(action: Any) -> dict[str, Any]:
 
 
 def validate_actions(actions: Any) -> list[dict[str, Any]]:
-    """Check a person's action library: each action and unique IDs."""
-    if not isinstance(actions, list):
-        raise _fail("actions", "must be a list")
-    checked = [validate_action(a) for a in actions]
-    _unique([a["id"] for a in checked], "action ids")
-    return checked
-
-
-def validate_actions_v4(actions: Any) -> list[dict[str, Any]]:
     """Check a person's v0.4 action library: each action and unique IDs."""
     if not isinstance(actions, list):
         raise _fail("actions", "must be a list")
-    checked = [validate_action_v4(a) for a in actions]
+    checked = [validate_action(a) for a in actions]
     _unique([a["id"] for a in checked], "action ids")
     return checked
 
@@ -783,7 +677,7 @@ def _when(value: Any, where: str, triggers: list[dict[str, Any]] | None) -> tupl
 
 
 def _alarm_body(alarm: Any, triggers: list[dict[str, Any]] | None) -> tuple[dict[str, Any], dict[str, Any], str]:
-    """Check what v0.3 and v0.4 alarms share; returns (checked fields, the raw alarm, where)."""
+    """Check an alarm's fields other than its conditions and actions; returns (checked fields, the raw alarm, where)."""
     data = _mapping(alarm, "alarm")
     alarm_id = _item_id(data.get("id"), "alarm id")
     where = f"alarm {alarm_id}"
@@ -856,30 +750,6 @@ def validate_alarm(
     alarm: Any,
     triggers: list[dict[str, Any]] | None = None,
     actions: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Check one v0.3 alarm; with the hub's triggers and the person's actions, its references too."""
-    checked, data, where = _alarm_body(alarm, triggers)
-    chosen = data.get("actions") or []
-    if not isinstance(chosen, list):
-        raise _fail(where, "actions must be a list")
-    checked_actions = []
-    for item in chosen:
-        entry = _mapping(item, f"{where} action")
-        action_id = _item_id(entry.get("action"), f"{where} action")
-        if actions is not None and not any(a.get("id") == action_id for a in actions):
-            raise _fail(where, f"no action {action_id}")
-        offset = entry.get("offset")
-        checked_actions.append({"action": action_id, "offset": None if offset is None else _offset(offset, f"{where} action offset")})
-    _unique([a["action"] for a in checked_actions], f"{where} actions")
-    checked["conditions"] = _optional_set(data.get("conditions"), f"{where} conditions")
-    checked["actions"] = checked_actions
-    return checked
-
-
-def validate_alarm_v4(
-    alarm: Any,
-    triggers: list[dict[str, Any]] | None = None,
-    actions: list[dict[str, Any]] | None = None,
     sets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Check one v0.4 alarm: its conditions form and action entries; with the hub's triggers,
@@ -910,9 +780,9 @@ def effective(alarm: dict[str, Any], person: dict[str, Any]) -> dict[str, Any]:
     """An alarm's settings with the person's defaults filled in where it says None.
 
     ``person``: {ring_duration, snooze_on, snooze_minutes, snooze_limit (store values),
-    conditions (the default set), devices (enabled ring device IDs), actions (the library)}.
-    Actions the library no longer has are left out; each chosen action gets its offset (the
-    alarm's override, else its own) and its ``when`` for that offset.
+    condition_sets and default_set (the library), devices (enabled ring device IDs), actions
+    (the library)}. ``conditions`` is the ConditionSet in use (``resolve_conditions``);
+    ``actions`` are the entries as they run (``effective_actions``).
     """
     defaults = [field for field in DEFAULT_FIELDS if alarm.get(field) is None]
     snooze = alarm.get("snooze")
@@ -922,27 +792,16 @@ def effective(alarm: dict[str, Any], person: dict[str, Any]) -> dict[str, Any]:
             "minutes": int(person.get("snooze_minutes") or 0),
             "count": int(person.get("snooze_limit") or 0),
         }
-    conditions = alarm.get("conditions")
-    if conditions is None:
-        conditions = person.get("conditions") or {"condition": "and", "conditions": []}
     devices = alarm.get("devices")
     if devices is None:
         devices = [{"device": d, "sound": None, "volume": None} for d in person.get("devices") or []]
-    library = {a["id"]: a for a in person.get("actions") or []}
-    actions = []
-    for chosen in alarm.get("actions") or []:
-        action = library.get(chosen["action"])
-        if action is None:
-            continue
-        offset = chosen["offset"] if chosen.get("offset") is not None else int(action.get("offset") or 0)
-        actions.append({"action": action["id"], "offset": offset, "when": action_when(action, offset)})
     ring_minutes = alarm.get("ring_minutes")
     return {
         "ring_minutes": person_ring_minutes(person.get("ring_duration")) if ring_minutes is None else ring_minutes,
         "snooze": copy.deepcopy(snooze),
-        "conditions": copy.deepcopy(conditions),
+        "conditions": resolve_conditions(alarm, person),
         "devices": copy.deepcopy(devices),
-        "actions": actions,
+        "actions": effective_actions(alarm, person),
         "defaults": defaults,
     }
 
@@ -971,12 +830,59 @@ def effective_actions(alarm: dict[str, Any], person: dict[str, Any]) -> list[dic
     return runs
 
 
-def effective_v4(alarm: dict[str, Any], person: dict[str, Any]) -> dict[str, Any]:
-    """``effective`` for a v0.4 alarm: the conditions form resolved and the action entries as they run.
+# ----- changing the condition library -----
 
-    ``person``: as ``effective``, with ``condition_sets`` and ``default_set`` instead of ``conditions``.
+
+def replace_condition_sets(
+    data: dict[str, Any], sets: Any, default_set: Any
+) -> tuple[dict[str, Any], list[str]]:
+    """The person's subentry data with a new condition library (ARCHITECTURE.md "A named condition library").
+
+    Checks the library (``validate_condition_sets``: the default set is one of them). Each alarm
+    and alarm action entry (the trash too is the caller's: it keeps references, which resolve
+    safely) that referenced a set no longer in the library gets an inline copy of that set as it
+    was, so nothing rings or runs differently (RULES.md 8). Returns ``(data, names)``: the copies'
+    names ("Alarm" or "Alarm: Action") in order.
     """
-    result = effective({**alarm, "actions": []}, {**person, "conditions": None})
-    result["conditions"] = resolve_conditions(alarm, person)
-    result["actions"] = effective_actions(alarm, person)
-    return result
+    checked, default = validate_condition_sets(sets, default_set)
+    old = {item.get("id"): item for item in data.get("condition_sets") or []}
+    kept = {item["id"] for item in checked}
+    actions = {a.get("id"): a.get("name") or a.get("id") for a in data.get("actions") or []}
+    copied: list[str] = []
+
+    def inline(value: Any, name: str) -> Any:
+        if (
+            isinstance(value, dict)
+            and set(value) == {"set"}
+            and value["set"] not in kept
+            and value["set"] in old
+        ):
+            gone = old[value["set"]]
+            copied.append(name)
+            return {
+                "condition": gone.get("condition", "and"),
+                "conditions": copy.deepcopy(gone.get("conditions") or []),
+            }
+        return copy.deepcopy(value)
+
+    new = copy.deepcopy(data)
+    new["condition_sets"] = checked
+    new["default_set"] = default
+    alarms = []
+    for alarm in data.get("alarms") or []:
+        alarm_name = str(alarm.get("name") or alarm.get("id"))
+        changed = copy.deepcopy(alarm)
+        changed["conditions"] = inline(alarm.get("conditions"), alarm_name)
+        changed["actions"] = [
+            {
+                **copy.deepcopy(item),
+                "conditions": inline(
+                    item.get("conditions"),
+                    f"{alarm_name}: {actions.get(item.get('action'), item.get('action'))}",
+                ),
+            }
+            for item in alarm.get("actions") or []
+        ]
+        alarms.append(changed)
+    new["alarms"] = alarms
+    return new, copied

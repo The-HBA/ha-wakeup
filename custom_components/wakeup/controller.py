@@ -42,7 +42,8 @@ from .const import (
     CATCH_UP_MINUTES,
     CONF_ACTIONS,
     CONF_ALARMS,
-    CONF_CONDITIONS,
+    CONF_CONDITION_SETS,
+    CONF_DEFAULT_SET,
     CONF_PERSON,
     CONF_RING_DEVICES,
     CONF_RINGING_FLAG,
@@ -266,7 +267,9 @@ class PersonController:
             if not device.get(DEV_WAY):
                 device[DEV_WAY] = target_lookup.default_way_for(hass, device)
         self.ring_devices: list[dict[str, Any]] = devices
-        self.conditions: dict[str, Any] = dict(data.get(CONF_CONDITIONS) or conditions.EMPTY_SET)
+        # The person's condition library and its default set (the asleep sensor, alarms saying null).
+        self.condition_sets: list[dict[str, Any]] = [dict(s) for s in data.get(CONF_CONDITION_SETS) or []]
+        self.default_set_id: str | None = data.get(CONF_DEFAULT_SET)
         self.actions: list[dict[str, Any]] = [dict(a) for a in data.get(CONF_ACTIONS) or []]
         self.alarms: list[dict[str, Any]] = [dict(a) for a in data.get(CONF_ALARMS) or [] if isinstance(a.get("when"), dict)]
         self.ringing_flag: str | None = data.get(CONF_RINGING_FLAG) or None
@@ -289,6 +292,8 @@ class PersonController:
         self.planned: dict[str, Planned] = {}
         # Why an alarm is not planned now {alarm id: reason} (a trigger without a time).
         self.errors: dict[str, str] = {}
+        # Alarms held by the place rule {alarm id: reason} (RULES.md 16): not planned, no actions.
+        self.held: dict[str, str] = {}
         self.entity_ids: dict[str, str] = {}
         self._timers: list[CALLBACK_TYPE] = []
         self._unsubs: list[CALLBACK_TYPE] = []
@@ -301,13 +306,26 @@ class PersonController:
         self.action_runner = actions.ActionRunner(self)
         self.action_runs: dict[str, actions.Run] = {}
 
+    @property
+    def library(self) -> dict[str, Any]:
+        """The person's condition library as ``model.resolve_conditions`` reads it."""
+        return {"condition_sets": self.condition_sets, "default_set": self.default_set_id}
+
+    @property
+    def conditions(self) -> dict[str, Any]:
+        """The person's default set as a ConditionSet (the asleep sensor's)."""
+        return model.default_conditions(self.library)
+
     async def async_prepare(self) -> None:
-        """Compile the condition sets with Home Assistant's helpers (once per reload)."""
-        self.default_set = await conditions.async_compile(self.hass, self.conditions, where=f"{self.subentry.title}'s asleep conditions")
+        """Compile the condition sets with Home Assistant's helpers (once per reload: a change to
+        the library or an alarm reloads the entry, so every alarm using a set plans again)."""
+        self.default_set = await conditions.async_compile(self.hass, self.conditions, where=f"{self.subentry.title}'s default asleep set")
         for alarm in self.alarms:
             if alarm.get("conditions") is not None:
                 self.alarm_sets[alarm[ALARM_ID]] = await conditions.async_compile(
-                    self.hass, alarm["conditions"], where=f"the asleep conditions of {alarm.get(ALARM_NAME) or alarm[ALARM_ID]}"
+                    self.hass,
+                    model.resolve_conditions(alarm, self.library),
+                    where=f"the asleep conditions of {alarm.get(ALARM_NAME) or alarm[ALARM_ID]}",
                 )
         await self.action_runner.async_prepare()
 
@@ -496,12 +514,48 @@ class PersonController:
         """The weekdays the alarm rings on."""
         return engine.repeat_days(self.alarm_setting(alarm[ALARM_ID], A_REPEAT), alarm.get(ALARM_DAYS) or [])
 
-    def alarm_trigger(self, alarm: dict[str, Any]) -> dict[str, Any] | None:
-        """The trigger the alarm uses now (the person's place applied)."""
+    def _kept_trigger(self, alarm_id: str, chosen: Any) -> dict[str, Any] | None:
+        """The trigger of an occurrence that started before its fire (first check done) and has
+        not fired: it finishes on that trigger when the place changes (ARCHITECTURE.md "Places").
+        Only while the alarm still chooses the same trigger and the fire is not long past."""
+        occurrence = self.occurrence(alarm_id)
+        if (
+            not occurrence
+            or occurrence.get("fired")
+            or not occurrence.get("trigger")
+            or occurrence.get("chosen") != chosen
+        ):
+            return None
+        fire = dt_util.parse_datetime(str(occurrence.get("fire") or ""))
+        if fire is None or fire < dt_util.now() - timedelta(minutes=CATCH_UP_MINUTES):
+            return None
+        return self.hub.triggers.get(occurrence["trigger"])
+
+    def alarm_resolution(self, alarm: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+        """``(the trigger the alarm uses now, None)`` with the person's place applied, or
+        ``(None, the held reason)`` (RULES.md 16); ``(None, None)``: a clock alarm or a trigger that is gone."""
         when = self.alarm_when(alarm)
         if when.get("kind") != model.WHEN_TRIGGER:
-            return None
+            return None, None
+        kept = self._kept_trigger(alarm[ALARM_ID], when.get("trigger"))
+        if kept is not None:
+            return kept, None
         return self.hub.triggers.resolve(when.get("trigger"), self.setting(S_PLACE))
+
+    def alarm_trigger(self, alarm: dict[str, Any]) -> dict[str, Any] | None:
+        """The trigger the alarm uses now (the person's place applied; None when held)."""
+        return self.alarm_resolution(alarm)[0]
+
+    def _trigger_record(self, alarm_id: str) -> dict[str, Any]:
+        """The trigger an occurrence starts on, kept in it (``trigger``) with the alarm's choice (``chosen``)."""
+        alarm = self.alarm(alarm_id)
+        if alarm is None:
+            return {}
+        when = self.alarm_when(alarm)
+        trigger = self.alarm_trigger(alarm)
+        if when.get("kind") != model.WHEN_TRIGGER or trigger is None:
+            return {}
+        return {"trigger": trigger["id"], "chosen": when.get("trigger")}
 
     def alarm_set(self, alarm_id: str | None) -> conditions.CompiledSet:
         """The alarm's own asleep set, else the person's."""
@@ -514,7 +568,8 @@ class PersonController:
             "snooze_on": self.setting(S_SNOOZE_ON) is not False,
             "snooze_minutes": self.setting(S_SNOOZE_MINUTES),
             "snooze_limit": self.setting(S_SNOOZE_LIMIT),
-            "conditions": self.conditions,
+            "condition_sets": self.condition_sets,
+            "default_set": self.default_set_id,
             "devices": [d[DEV_ID] for d in self._ring_devices_enabled()],
             "actions": self.actions,
         }
@@ -566,6 +621,7 @@ class PersonController:
             found.setdefault("frozen", {})
             return found
         created: dict[str, Any] = {"fire": fire.isoformat(), "first_check": dt_util.now().isoformat(), "gate": None, "frozen": {}, "done": []}
+        created.update(self._trigger_record(alarm_id))
         occurrences[alarm_id] = created
         created["gate"] = self.alarm_asleep(alarm_id)[0]  # the first check (nothing frozen yet)
         return created
@@ -707,7 +763,7 @@ class PersonController:
             return None
         values[alarm_id] = {"source": source, "value": base.isoformat()}
         key = alarm_key(alarm_id)
-        return Planned(key, fire, self.alarm_name(alarm), KIND_TRIGGER, alarm_id, model.trigger_name(trigger), estimated)
+        return Planned(key, fire, self.alarm_name(alarm), KIND_TRIGGER, alarm_id, self.hub.triggers.name(trigger), estimated)
 
     @callback
     def async_reschedule(self) -> None:
@@ -730,6 +786,7 @@ class PersonController:
         planned: dict[str, Planned] = {}
         values: dict[str, Any] = {}
         self.errors = {}
+        self.held = {}
         pending = self.settings.setdefault(S_PENDING, {})
         known = {a[ALARM_ID] for a in self.alarms}
         for records in (pending, self.settings.setdefault(S_OCCURRENCE, {})):
@@ -750,7 +807,12 @@ class PersonController:
                 if fire is not None:
                     planned[key] = Planned(key, fire, self.alarm_name(alarm), KIND_CLOCK, alarm_id)
                 continue
-            trigger = self.alarm_trigger(alarm)
+            trigger, held = self.alarm_resolution(alarm)
+            if held is not None:
+                # Held (RULES.md 16): counts as off while the person is in this place.
+                self.held[alarm_id] = held
+                pending.pop(alarm_id, None)
+                continue
             if trigger is None:
                 self.errors[alarm_id] = f"no trigger {when.get('trigger')}"
                 continue
@@ -759,7 +821,7 @@ class PersonController:
                 if waiting is None:
                     pending.pop(alarm_id, None)
                 elif waiting > now:
-                    planned[key] = Planned(key, waiting, self.alarm_name(alarm), KIND_TRIGGER, alarm_id, model.trigger_name(trigger))
+                    planned[key] = Planned(key, waiting, self.alarm_name(alarm), KIND_TRIGGER, alarm_id, self.hub.triggers.name(trigger))
                 elif waiting < now - timedelta(minutes=CATCH_UP_MINUTES):
                     pending.pop(alarm_id, None)  # too late to ring
                 continue
@@ -959,6 +1021,7 @@ class PersonController:
         occurrence = occurrences.get(alarm_id)
         if not (isinstance(occurrence, dict) and occurrence.get("fire") == fire.isoformat()):
             occurrence = {"fire": fire.isoformat(), "first_check": None, "gate": None, "frozen": {}, "done": []}
+            occurrence.update(self._trigger_record(alarm_id))
             occurrences[alarm_id] = occurrence
         occurrence.setdefault("done", [])
         occurrence.setdefault("frozen", {})
@@ -1210,7 +1273,11 @@ class PersonController:
         self._arm_deadline()
         self._ring_changed()
         self._watch_ring()
-        trigger = self.alarm_trigger(alarm) if alarm is not None else None
+        trigger = None
+        if alarm is not None:
+            # The trigger this occurrence rang on (kept in it), else the one the alarm uses now.
+            kept = (self.occurrence(alarm[ALARM_ID]) or {}).get("trigger")
+            trigger = self.hub.triggers.get(kept) if kept else self.alarm_trigger(alarm)
         self.hass.bus.async_fire(
             EVENT_ALARM,
             {
@@ -1218,7 +1285,7 @@ class PersonController:
                 "alarm": name,
                 "alarm_id": alarm_id if not is_test else None,
                 "kind": kind,
-                "trigger": model.trigger_name(trigger) if trigger else None,
+                "trigger": self.hub.triggers.name(trigger) if trigger else None,
                 "ring_id": self.ring.ring_id,
             },
         )

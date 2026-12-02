@@ -192,8 +192,8 @@ async def test_renamed_entities_are_followed(hass, make_entry) -> None:
     await hass.async_block_till_done()
 
     data = next(iter(entry.subentries.values())).data
-    # The asleep sensors became the person's conditions (version 3); renames follow them there.
-    assert [c["entity_id"] for c in data["conditions"]["conditions"]] == ["binary_sensor.alex_wrist", FOCUS]
+    # The asleep sensors became the person's conditions (version 3), then the default set (version 4); renames follow them there.
+    assert [c["entity_id"] for c in data["condition_sets"][0]["conditions"]] == ["binary_sensor.alex_wrist", FOCUS]
     assert strip_ids(data["ring_devices"])[1] == {
         "entity": "media_player.bedroom",
         "repeat_seconds": 60,

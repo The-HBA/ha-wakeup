@@ -1,4 +1,7 @@
-"""Actions and ramps (ARCHITECTURE.md "Actions", "One occurrence of an alarm", worked examples 1 to 3). Names are made up."""
+"""Actions and ramps (ARCHITECTURE.md "Actions", "One occurrence of an alarm", worked examples 1 to 3). Names are made up.
+
+Version 4 (P4.S3): the library's actions only say what; each alarm's entry holds the offset, when
+and conditions. The times and results are those of v0.3, where the actions held them."""
 
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ from pytest_homeassistant_custom_component.common import async_capture_events
 
 from custom_components.wakeup.actions import ActionRunner
 
-from .conftest import FOCUS, PERSON, entity_id, make_v3_entry, setup_entry
+from .conftest import FOCUS, PERSON, entity_id, make_v4_entry, setup_entry
 from .test_alarms import local, move
 from .test_occurrence import AC, BED, alarm, entity_trigger, night_entry, ringing, values
 from .test_review import restart, started
@@ -27,12 +30,14 @@ WOL = "script.wake_desk_pc"
 COVER_ATTRS = {"current_position": 0, "supported_features": 15, "friendly_name": "Bedroom shades"}
 
 
-def action(action_id: str, name: str, kind: str, entities: list[str], offset: int = 0, **fields: Any) -> dict[str, Any]:
-    return {"id": action_id, "name": name, "kind": kind, "entities": entities, "areas": [], "offset": offset, "when": None, "conditions": None, **fields}
+def action(action_id: str, name: str, kind: str, entities: list[str], **fields: Any) -> dict[str, Any]:
+    """A library action: only what it does."""
+    return {"id": action_id, "name": name, "kind": kind, "entities": entities, "areas": [], **fields}
 
 
-def chosen(*ids: str, **offsets: int) -> list[dict[str, Any]]:
-    return [{"action": i, "offset": offsets.get(i)} for i in ids]
+def act(action_id: str, offset: int = 0, when: str | None = None, conditions: Any = None) -> dict[str, Any]:
+    """An alarm's action entry: its time and gate."""
+    return {"action": action_id, "offset": offset, "when": when, "conditions": conditions}
 
 
 def record(hass: HomeAssistant, order: list[tuple[str, Any]], domain: str, service: str, *, fail: bool = False) -> list[ServiceCall]:
@@ -72,7 +77,7 @@ async def night_with_actions(hass: HomeAssistant):
     sub = next(iter(entry.subentries.values()))
     data = dict(sub.data)
     data["actions"] = NIGHT_ACTIONS
-    data["alarms"] = [{**data["alarms"][0], "actions": chosen("lamp0001", "acoff001")}]
+    data["alarms"] = [{**data["alarms"][0], "actions": [act("lamp0001"), act("acoff001")]}]
     hass.config_entries.async_update_subentry(entry, sub, data=data)
     await hass.async_block_till_done()
     return entry
@@ -157,18 +162,19 @@ async def test_an_action_that_cannot_start_never_costs_the_ring(hass, freezer) -
 
 
 WORK_ACTIONS = [
-    action("shades01", "Open shades", "cover", [SHADES], offset=-20, position=100, ramp_minutes=5),
-    action("heater01", "Heater", "on", [HEATER], offset=-30),
-    action("coffee01", "Coffee maker", "press", [COFFEE], offset=10, when="always"),
+    action("shades01", "Open shades", "cover", [SHADES], position=100, ramp_minutes=5),
+    action("heater01", "Heater", "on", [HEATER]),
+    action("coffee01", "Coffee maker", "press", [COFFEE]),
 ]
+SHADES_AT, HEATER_AT, COFFEE_AT = act("shades01", -20), act("heater01", -30), act("coffee01", 10, "always")
 
 
 async def work_entry(hass: HomeAssistant, *, actions: list[dict[str, Any]] | None = None, alarms: list[dict[str, Any]] | None = None, store: dict[str, Any] | None = None):
     hass.states.async_set(SHADES, "closed", COVER_ATTRS)
     hass.states.async_set(HEATER, "off", {"friendly_name": "Heater"})
     hass.states.async_set(COFFEE, "unknown", {"friendly_name": "Coffee maker"})
-    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=chosen("shades01", "heater01", "coffee01"))
-    entry = await make_v3_entry(
+    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=[SHADES_AT, HEATER_AT, COFFEE_AT])
+    entry = await make_v4_entry(
         hass,
         store=store or {"alarms": {"work": values(time="06:00:00")}},
         actions=actions or WORK_ACTIONS,
@@ -260,7 +266,7 @@ async def test_a_cover_without_set_position_opens_at_once(hass, freezer) -> None
     cover = record(hass, order, "cover", "set_cover_position")
     opened = record(hass, order, "cover", "open_cover")
     freezer.move_to(local(2026, 11, 26, 5, 0))
-    entry = await work_entry(hass, actions=[action("shades01", "Open shades", "cover", [SHADES], offset=-20, position=100, ramp_minutes=5)])
+    entry = await work_entry(hass, actions=[action("shades01", "Open shades", "cover", [SHADES], position=100, ramp_minutes=5)])
     hass.states.async_set(SHADES, "closed", {**COVER_ATTRS, "supported_features": 3})  # open and close only
     await move(hass, freezer, local(2026, 11, 26, 5, 40))
     await move(hass, freezer, local(2026, 11, 26, 5, 41))
@@ -278,14 +284,15 @@ async def prayer_entry(hass: HomeAssistant):
     hass.states.async_set("sensor.city_a_fajr", "2026-11-27T01:40:00+00:00")  # 04:40
     hass.states.async_set("sensor.city_a_dhuhr", "2026-11-27T08:50:00+00:00")  # 11:50
     hass.states.async_set(WOL, "off")
-    entry = await make_v3_entry(
+    entry = await make_v4_entry(
         hass,
-        triggers=[entity_trigger("fajra001", "Fajr", "sensor.city_a_fajr", "City A"), entity_trigger("dhuhra01", "Dhuhr", "sensor.city_a_dhuhr", "City A")],
+        places=[{"id": "citya001", "name": "City A"}],
+        triggers=[entity_trigger("fajra001", "Fajr", "sensor.city_a_fajr", "citya001"), entity_trigger("dhuhra01", "Dhuhr", "sensor.city_a_dhuhr", "citya001")],
         store={"alarms": {"fajr": values(trigger="fajra001", offset=-10), "dhuhr": values(trigger="dhuhra01", offset=-15)}},
-        actions=[action("lamp0001", "Bedside lamp", "on", [LAMP], conditions=AT_HOME), action("wol00001", "Desk PC", "script", [WOL])],
+        actions=[action("lamp0001", "Bedside lamp", "on", [LAMP]), action("wol00001", "Desk PC", "script", [WOL])],
         alarms=[
-            alarm("fajr", "Fajr", {"kind": "trigger", "trigger": "fajra001", "offset": -10}, actions=chosen("lamp0001")),
-            alarm("dhuhr", "Dhuhr", {"kind": "trigger", "trigger": "dhuhra01", "offset": -15}, actions=chosen("wol00001")),
+            alarm("fajr", "Fajr", {"kind": "trigger", "trigger": "fajra001", "offset": -10}, actions=[act("lamp0001", conditions=AT_HOME)]),
+            alarm("dhuhr", "Dhuhr", {"kind": "trigger", "trigger": "dhuhra01", "offset": -15}, actions=[act("wol00001")]),
         ],
     )
     await setup_entry(hass, entry)
@@ -333,8 +340,8 @@ async def test_two_alarms_sharing_an_action_each_run_it_once(hass, freezer) -> N
     on = record(hass, order, "homeassistant", "turn_on")
     freezer.move_to(local(2026, 11, 26, 5, 0))
     alarms = [
-        alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=chosen("heater01")),
-        alarm("late", "Late", {"kind": "clock", "time": "07:00"}, actions=chosen("heater01", heater01=-15)),
+        alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=[HEATER_AT]),
+        alarm("late", "Late", {"kind": "clock", "time": "07:00"}, actions=[act("heater01", -15)]),
     ]
     entry = await work_entry(
         hass,
@@ -354,8 +361,8 @@ async def test_two_alarms_sharing_a_ramp_the_newer_occurrence_wins(hass, freezer
     record(hass, order, "cover", "set_cover_position")
     freezer.move_to(local(2026, 11, 26, 5, 0))
     alarms = [
-        alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=chosen("shades01")),
-        alarm("late", "Late", {"kind": "clock", "time": "06:02"}, actions=chosen("shades01")),
+        alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=[SHADES_AT]),
+        alarm("late", "Late", {"kind": "clock", "time": "06:02"}, actions=[SHADES_AT]),
     ]
     entry = await work_entry(hass, alarms=alarms, store={"alarms": {"work": values(time="06:00:00"), "late": values(time="06:02:00")}})
     await move(hass, freezer, local(2026, 11, 26, 5, 40))
@@ -388,7 +395,7 @@ async def test_switching_an_alarm_off_cancels_its_runs_and_stops_its_ramp(hass, 
 async def test_a_once_alarm_still_runs_its_after_actions(hass, freezer, script_calls) -> None:
     order: list[tuple[str, Any]] = []
     freezer.move_to(local(2026, 11, 26, 5, 0))
-    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, repeat="once", actions=chosen("coffee01"))
+    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, repeat="once", actions=[COFFEE_AT])
     entry = await work_entry(hass, alarms=[work], store={"alarms": {"work": values(time="06:00:00", repeat="once")}})
     press_calls = record(hass, order, "button", "press")  # after the button platform registered its own
     await move(hass, freezer, local(2026, 11, 26, 6, 0))
@@ -402,7 +409,7 @@ async def test_runs_missed_while_stopped_are_caught_up_once(hass, freezer, scrip
     order: list[tuple[str, Any]] = []
     on = record(hass, order, "homeassistant", "turn_on")
     freezer.move_to(local(2026, 11, 26, 5, 0))
-    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=chosen("heater01", "coffee01"))
+    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=[HEATER_AT, COFFEE_AT])
     entry = await work_entry(hass, alarms=[work])
     press_calls = record(hass, order, "button", "press")  # after the button platform registered its own
     # Down from 05:25 to 05:33: the 05:30 heater runs once after the start.
@@ -427,10 +434,11 @@ async def test_after_actions_default_to_always_and_asleep_ones_need_the_ring(has
     events = async_capture_events(hass, "wakeup_action")
     freezer.move_to(local(2026, 11, 26, 5, 0))
     actions = [
-        action("kettle01", "Kettle", "on", ["switch.kettle"], offset=5),  # when: None, after T: always
-        action("radio001", "Radio", "on", ["media_player.radio"], offset=5, when="asleep"),
+        action("kettle01", "Kettle", "on", ["switch.kettle"]),
+        action("radio001", "Radio", "on", ["media_player.radio"]),
     ]
-    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=chosen("kettle01", "radio001"))
+    # The kettle's when is null (after T: always); the radio says asleep.
+    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=[act("kettle01", 5), act("radio001", 5, "asleep")])
     entry = await work_entry(hass, actions=actions, alarms=[work])
     hass.states.async_set(FOCUS, "off")  # awake: no ring at 06:00
     await move(hass, freezer, local(2026, 11, 26, 6, 0))
@@ -447,8 +455,8 @@ async def test_an_action_s_own_conditions_are_strict(hass, freezer, script_calls
     on = record(hass, order, "homeassistant", "turn_on")
     freezer.move_to(local(2026, 11, 26, 5, 0))
     missing = {"condition": "and", "conditions": [{"condition": "state", "entity_id": "binary_sensor.no_such_sensor", "state": "on"}]}
-    actions = [action("heater01", "Heater", "on", [HEATER], offset=-30, conditions=missing)]
-    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=chosen("heater01"))
+    actions = [action("heater01", "Heater", "on", [HEATER])]
+    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=[act("heater01", -30, conditions=missing)])
     entry = await work_entry(hass, actions=actions, alarms=[work])
     await move(hass, freezer, local(2026, 11, 26, 5, 30))
     assert on == []  # a missing entity in an action's conditions means no
@@ -460,7 +468,7 @@ async def test_action_switch_off_skips_it(hass, freezer, script_calls) -> None:
     order: list[tuple[str, Any]] = []
     on = record(hass, order, "homeassistant", "turn_on")
     freezer.move_to(local(2026, 11, 26, 5, 0))
-    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=chosen("heater01"))
+    work = alarm("work", "Work", {"kind": "clock", "time": "06:00"}, actions=[HEATER_AT])
     await work_entry(hass, alarms=[work], store={"alarms": {"work": values(time="06:00:00")}, "action_on": {"heater01": False}})
     await move(hass, freezer, local(2026, 11, 26, 5, 30))
     assert on == []
@@ -473,12 +481,12 @@ async def test_an_event_alarm_runs_a_before_action_at_its_fire(hass, freezer, sc
     hass.states.async_set(HEATER, "off")
     sunlight = {"id": "sunlight", "label": "Sunlight", "place": None, "kind": "event", "trigger": {"platform": "numeric_state", "entity_id": "sensor.outdoor_lux", "above": 2000}}
     freezer.move_to(local(2026, 11, 26, 6, 0))
-    entry = await make_v3_entry(
+    entry = await make_v4_entry(
         hass,
         triggers=[sunlight],
         store={"alarms": {"sun": values(trigger="sunlight", offset=5)}},
-        actions=[action("heater01", "Heater", "on", [HEATER], offset=-30)],
-        alarms=[alarm("sun", "Sun", {"kind": "trigger", "trigger": "sunlight", "offset": 5}, actions=chosen("heater01"))],
+        actions=[action("heater01", "Heater", "on", [HEATER])],
+        alarms=[alarm("sun", "Sun", {"kind": "trigger", "trigger": "sunlight", "offset": 5}, actions=[HEATER_AT])],
     )
     await setup_entry(hass, entry)
     hass.states.async_set("sensor.outdoor_lux", "2500")

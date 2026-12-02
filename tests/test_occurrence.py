@@ -17,7 +17,7 @@ from pytest_homeassistant_custom_component.common import (
 
 from custom_components.wakeup.const import DOMAIN
 
-from .conftest import FOCUS, PERSON, SCRIPT_DEVICE, entity_id, make_v3_entry, setup_entry
+from .conftest import FOCUS, PERSON, SCRIPT_DEVICE, entity_id, make_v3_entry, make_v4_entry, setup_entry
 from .test_alarms import local, move, press
 from .test_review import restart, started
 from .test_ringer import add_phone, link_trackers
@@ -96,7 +96,7 @@ async def night_entry(hass: HomeAssistant, midnight_utc: str):
         ring_minutes=45,
         snooze={"enabled": True, "minutes": 7, "count": 6},
     )
-    entry = await make_v3_entry(
+    entry = await make_v4_entry(
         hass,
         triggers=[entity_trigger("midnight01", "Midnight", MIDNIGHT)],
         store={"alarms": {"night": values(trigger="midnight01", offset=15)}},
@@ -203,16 +203,19 @@ async def test_the_ring_ends_when_the_alarm_s_set_says_awake(hass, freezer) -> N
 
 
 async def test_place_re_points_the_alarm_to_the_trigger_of_the_same_label(hass, freezer) -> None:
+    """Worked example 4 on version 4 (places are objects, RULES.md 16): City C has no Fajr, so the
+    alarm is held there (v0.3 kept City A's Fajr) and planned again back in City A."""
     freezer.move_to(local(2026, 11, 26, 22, 0))
     hass.states.async_set("sensor.city_a_fajr", "2026-11-27T01:40:00+00:00")  # 04:40
     hass.states.async_set("sensor.city_b_fajr", "2026-11-27T02:10:00+00:00")  # 05:10
     hass.states.async_set("sensor.city_c_dhuhr", "2026-11-27T09:00:00+00:00")
-    entry = await make_v3_entry(
+    entry = await make_v4_entry(
         hass,
+        places=[{"id": "citya001", "name": "City A"}, {"id": "cityb001", "name": "City B"}, {"id": "cityc001", "name": "City C"}],
         triggers=[
-            entity_trigger("fajra001", "Fajr", "sensor.city_a_fajr", "City A"),
-            entity_trigger("fajrb001", "Fajr", "sensor.city_b_fajr", "City B"),
-            entity_trigger("dhuhrc01", "Dhuhr", "sensor.city_c_dhuhr", "City C"),
+            entity_trigger("fajra001", "Fajr", "sensor.city_a_fajr", "citya001"),
+            entity_trigger("fajrb001", "Fajr", "sensor.city_b_fajr", "cityb001"),
+            entity_trigger("dhuhrc01", "Dhuhr", "sensor.city_c_dhuhr", "cityc001"),
         ],
         store={"alarms": {"fajr": values(trigger="fajra001", offset=-20)}},
         alarms=[alarm("fajr", "Fajr", {"kind": "trigger", "trigger": "fajra001", "offset": -20})],
@@ -233,7 +236,11 @@ async def test_place_re_points_the_alarm_to_the_trigger_of_the_same_label(hass, 
     assert next_alarm(hass, entry) == local(2026, 11, 27, 4, 52)
     await choose("City A")
     assert next_alarm(hass, entry) == local(2026, 11, 27, 4, 20)
-    await choose("City C")  # no Fajr trigger there: City A's stays
+    await choose("City C")  # no Fajr trigger there: held
+    assert next_alarm(hass, entry) is None
+    held = hass.states.get(entity_id(hass, entry, "alarm_fajr_next"))
+    assert held.state == "unknown" and held.attributes["held"] == "No Fajr trigger in City C"
+    await choose("City A")
     assert next_alarm(hass, entry) == local(2026, 11, 27, 4, 20)
 
 
@@ -313,7 +320,7 @@ async def test_event_alarm_waiting_out_its_offset_survives_a_restart(hass, freez
 async def test_sunrise_plus_ten_follows_corrections_and_keeps_today_at_the_rollover(hass, freezer, script_calls) -> None:
     freezer.move_to(local(2026, 11, 27, 5, 0))
     hass.states.async_set("sun.sun", "below_horizon", {"next_rising": "2026-11-27T04:05:00+00:00"})  # 07:05
-    entry = await make_v3_entry(
+    entry = await make_v4_entry(
         hass,
         triggers=[entity_trigger("sunrise1", "Sunrise", "sun.sun", attribute="next_rising")],
         store={"alarms": {"rise": values(trigger="sunrise1", offset=10)}},

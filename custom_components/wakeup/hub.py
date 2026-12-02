@@ -25,10 +25,11 @@ from .const import (
     ALARM_NAME,
     CONF_ACTIONS,
     CONF_ALARMS,
-    CONF_CONDITIONS,
+    CONF_CONDITION_SETS,
     CONF_HOME_ZONE,
     CONF_PANEL,
     CONF_PERSON,
+    CONF_PLACES,
     CONF_RING_DEVICES,
     CONF_RINGING_FLAG,
     CONF_SNOOZE_TIMER,
@@ -126,7 +127,7 @@ def _follow_rename(hass: HomeAssistant, entry: ConfigEntry, old: str, new: str) 
             ],
             CONF_RINGING_FLAG: swap(sub.get(CONF_RINGING_FLAG)),
             CONF_SNOOZE_TIMER: swap(sub.get(CONF_SNOOZE_TIMER)),
-            CONF_CONDITIONS: swap_deep(sub.get(CONF_CONDITIONS)),
+            CONF_CONDITION_SETS: swap_deep(sub.get(CONF_CONDITION_SETS)),
             CONF_ACTIONS: swap_deep(sub.get(CONF_ACTIONS)),
             CONF_ALARMS: swap_deep(sub.get(CONF_ALARMS)),
         }
@@ -174,7 +175,9 @@ class WakeupHub:
         # Platforms whose setup finished; stale entities are removed only when all did.
         self.platforms_done: set[str] = set()
         self._unsubs: list[CALLBACK_TYPE] = []
-        self.triggers = TriggerManager(hass, self, entry.options.get(CONF_TRIGGERS))
+        self.triggers = TriggerManager(
+            hass, self, entry.options.get(CONF_TRIGGERS), entry.options.get(CONF_PLACES)
+        )
         # The sounds folder (#27): its files, why it cannot be used (None: it can), and the
         # sound list the entities were made from (a change reloads the entry).
         self.folder_files: list[str] = []
@@ -213,8 +216,9 @@ class WakeupHub:
     async def async_setup(self) -> None:
         """Load the store, create the sounds folder and the controllers, start listening."""
         await self.store.async_load()
-        # A power cut can save the version 3 entry before the registry moves or the store's last write.
+        # A power cut can save the version 3 or 4 entry before the registry moves or the store's last write.
         await migrate.async_finish_v3(self.hass, self.entry, self.store)
+        await migrate.async_finish_v4(self.hass, self.entry, self.store)
         renames = self.hass.data.setdefault(DATA_RENAMES, Renames())
         for old, new in renames.pending.pop(self.entry.entry_id, []):
             self.store.move_entity(old, new)
@@ -353,7 +357,7 @@ class WakeupHub:
         values: dict[str, Any] | None = None,
         alarm: dict[str, Any] | None = None,
     ) -> str:
-        """Add an alarm: ``alarm`` (a checked v0.3 alarm, from the view), else a clock alarm (07:00,
+        """Add an alarm: ``alarm`` (a checked alarm, from the view), else a clock alarm (07:00,
         off, unless values say otherwise). An empty name becomes the first free "Alarm N". The
         entity-backed ``values`` go to the store first; the entry reloads."""
         subentry = self.entry.subentries[subentry_id]

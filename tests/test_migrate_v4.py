@@ -13,12 +13,16 @@ from datetime import datetime, time, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigSubentryData
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CoreState, HomeAssistant
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.wakeup import engine, migrate, model
 from custom_components.wakeup.const import DOMAIN, SUBENTRY_PERSON
 from custom_components.wakeup.store import SettingsStore
+
+from . import v03_reference as v03
+from .conftest import setup_entry
 
 BED = {"condition": "state", "entity_id": "binary_sensor.alex_bed", "state": "on"}
 FOCUS = {"condition": "state", "entity_id": "binary_sensor.alex_focus", "state": "on"}
@@ -174,8 +178,8 @@ def test_places_become_objects_and_triggers_hold_their_ids():
     assert triggers[DHUHR_A["id"]]["place"] == CITY_A_ID
     assert triggers[SUNRISE["id"]] == SUNRISE and triggers[DOOR["id"]] == DOOR
     assert [t["id"] for t in options["triggers"]] == [t["id"] for t in OPTIONS["triggers"]]
-    assert model.validate_triggers_v4(options["triggers"], options["places"]) == options["triggers"]
-    assert model.trigger_name_v4(triggers[FAJR_B["id"]], options["places"]) == "Fajr - City B"
+    assert model.validate_triggers(options["triggers"], options["places"]) == options["triggers"]
+    assert model.trigger_name(triggers[FAJR_B["id"]], options["places"]) == "Fajr - City B"
     # The other hub options stay.
     assert {k: v for k, v in options.items() if k not in ("places", "triggers")} == {
         k: v for k, v in OPTIONS.items() if k != "triggers"
@@ -190,7 +194,7 @@ def test_library_actions_lose_their_timing_and_each_alarm_entry_gets_it():
     alex = plan["people"]["subalex"]["data"]
     assert alex["actions"] == [{k: v for k, v in a.items() if k not in ("offset", "when", "conditions")}
                                for a in (LAMP_ACTION, HEATER_ACTION, UNUSED_ACTION)]
-    assert model.validate_actions_v4(alex["actions"]) == alex["actions"]
+    assert model.validate_actions(alex["actions"]) == alex["actions"]
     alarms = by_id(alex["alarms"])
     home_set = {"condition": "and", "conditions": [AT_HOME]}
     # One action used by two alarms, one with an override; an action with conditions and when always.
@@ -214,7 +218,7 @@ def test_every_alarm_is_kept_and_valid():
         for before, after in zip(old["alarms"], data["alarms"], strict=True):
             assert {k: v for k, v in after.items() if k != "actions"} == {k: v for k, v in before.items() if k != "actions"}
             assert [e["action"] for e in after["actions"]] == [e["action"] for e in before["actions"]]
-            assert model.validate_alarm_v4(after, options["triggers"], data["actions"], data["condition_sets"]) == after
+            assert model.validate_alarm(after, options["triggers"], data["actions"], data["condition_sets"]) == after
         # The rest of the subentry stays.
         assert {k: v for k, v in data.items() if k not in ("actions", "alarms", "condition_sets", "default_set")} == {
             k: v for k, v in old.items() if k not in ("actions", "alarms", "conditions")
@@ -250,7 +254,7 @@ def test_store_keeps_running_state_and_maps_the_place_and_the_trash():
     assert old["values"] == ALEX_STORE["deleted_alarms"][0]["values"]
     # The trash too: each entry gets its time; an action the library lost keeps its override (0 without one).
     assert old["alarm"]["actions"] == [entry(LAMP, -20), entry(GONE, 5)]
-    assert model.validate_alarm_v4(old["alarm"]) == old["alarm"]
+    assert model.validate_alarm(old["alarm"]) == old["alarm"]
 
 
 def test_an_unknown_person_place_becomes_none():
@@ -294,7 +298,7 @@ def test_labels_are_made_unique_per_place_ignoring_case():
     snapshot["people"]["subsam"]["store"]["place"] = "City B"
     plan = migrate.plan_v4(snapshot)
     options = plan["options"]
-    assert model.validate_triggers_v4(options["triggers"], options["places"]) == options["triggers"]
+    assert model.validate_triggers(options["triggers"], options["places"]) == options["triggers"]
     triggers = by_id(options["triggers"])
     assert triggers["fe000001"]["label"] == "FAJR (2)"
     assert triggers["sv000001"]["label"] == "sunrise (2)"
@@ -409,8 +413,8 @@ def _v03(person: dict[str, Any], triggers: list[dict[str, Any]]) -> dict[str, An
         values = store["alarms"][alarm["id"]]
         if not (store.get("alarms_on", True) and values["enabled"]):
             continue
-        trigger = model.resolve_trigger(triggers, values["trigger"], store.get("place")) if alarm["when"]["kind"] == "trigger" else None
-        eff = model.effective(alarm, {"conditions": data.get("conditions"), "actions": data["actions"]})
+        trigger = v03.resolve_trigger(triggers, values["trigger"], store.get("place")) if alarm["when"]["kind"] == "trigger" else None
+        eff = v03.effective(alarm, {"conditions": data.get("conditions"), "actions": data["actions"]})
         runs = [(a["action"], a["offset"], a["when"], library[a["action"]]["conditions"]) for a in eff["actions"]]
         out[alarm["id"]] = (_entity(trigger), eff["conditions"], _occurrences(_fires(alarm, values, trigger), runs))
     return out
@@ -425,11 +429,11 @@ def _v04(person: dict[str, Any], options: dict[str, Any]) -> tuple[dict[str, Any
             continue
         trigger = None
         if alarm["when"]["kind"] == "trigger":
-            trigger, reason = model.resolve_trigger_v4(options["triggers"], values["trigger"], store.get("place"), options["places"])
+            trigger, reason = model.resolve_trigger(options["triggers"], values["trigger"], store.get("place"), options["places"])
             if reason:
                 held.add(alarm["id"])
                 continue
-        eff = model.effective_v4(alarm, {**data, "actions": data["actions"]})
+        eff = model.effective(alarm, {**data, "actions": data["actions"]})
         runs = [(a["action"], a["offset"], a["when"], a["conditions"]) for a in eff["actions"]]
         out[alarm["id"]] = (_entity(trigger), eff["conditions"], _occurrences(_fires(alarm, values, trigger), runs))
     return out, held
@@ -577,11 +581,253 @@ async def test_wrapper_resumes_after_a_stop_between_store_and_subentry(hass: Hom
     assert migrate.V3_BACKUP not in store
 
 
-async def test_async_migrate_entry_does_not_run_3_to_4_yet(hass: HomeAssistant) -> None:
-    """Main keeps running v0.3 until P4.S3 switches the engine over."""
+async def test_async_migrate_entry_runs_3_to_4(hass: HomeAssistant) -> None:
+    """P4.S3: setup moves a version 3 entry to 4.1."""
     from custom_components.wakeup import async_migrate_entry
 
     entry = _v3_entry(hass)
     await _write_store(hass, entry)
     assert await async_migrate_entry(hass, entry)
-    assert entry.version == 3 and "places" not in entry.options
+    assert (entry.version, entry.minor_version) == (4, 1) and "places" in entry.options
+
+
+# ----- the upgrade end to end in Home Assistant (RULES.md 8) -----
+
+
+def _set_sensors(hass: HomeAssistant, now: datetime) -> None:
+    for entity in CLOCK_TIMES:
+        value = sensor_value(entity, now).isoformat()
+        if entity == "sun.sun":
+            hass.states.async_set(entity, "below_horizon", {"next_rising": value})
+        else:
+            hass.states.async_set(entity, value, {"device_class": "timestamp"})
+
+
+def _live(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, Any]:
+    """What the running engine uses per alarm: the same shape as ``_v03``, plus the planned fire."""
+    hub = entry.runtime_data
+    out: dict[str, Any] = {}
+    for key, sid in _sids(entry).items():
+        c = hub.controllers[sid]
+        alarms = {}
+        for alarm in c.alarms:
+            alarm_id = alarm["id"]
+            if not c._alarm_active(alarm_id) or alarm_id in c.held:
+                continue
+            trigger = c.alarm_trigger(alarm)
+            when = c.alarm_when(alarm)
+            values = {
+                "repeat": c.alarm_setting(alarm_id, "repeat"),
+                "time": when.get("time"),
+                "offset": when.get("offset", 0),
+            }
+            runs = []
+            for run in c.alarm_runs(alarm, NOW):
+                compiled = c.action_runner.sets.get(f"{alarm_id}:{run.action_id}")
+                runs.append((run.action_id, run.offset, run.when, compiled.config if compiled else None))
+            alarms[alarm_id] = (
+                _entity(trigger),
+                c.alarm_set(alarm_id).config,
+                _occurrences(_fires(alarm, values, trigger), runs),
+            )
+        out[key] = {
+            "alarms": alarms,
+            "held": set(c.held),
+            "planned": {k: p.fire for k, p in c.planned.items() if k.startswith("alarm:")},
+        }
+    return out
+
+
+@pytest.mark.usefixtures("base_states")
+async def test_upgrade_in_home_assistant_keeps_every_fire_time_and_action_run(
+    hass: HomeAssistant, freezer
+) -> None:
+    """The v0.3 fixture home set up in Home Assistant: for every alarm the next 14 fire times and
+    every action run (time, gate, conditions) equal v0.3's on the same frozen clock; only the
+    alarm without a counterpart is held; the planned fires are the first of those."""
+    freezer.move_to(NOW)
+    _set_sensors(hass, NOW)
+    entry = _v3_entry(hass)
+    await _write_store(hass, entry)
+    await setup_entry(hass, entry)
+    assert (entry.version, entry.minor_version) == (4, 1)
+
+    live = _live(hass, entry)
+    snapshot = home()
+    for key in ("subalex", "subsam"):
+        old = _v03(snapshot["people"][key], OPTIONS["triggers"])
+        assert live[key]["alarms"] == {k: v for k, v in old.items() if k not in live[key]["held"]}, key
+        for alarm_id, (_entity_id, _set, occurrences) in old.items():
+            if alarm_id in live[key]["held"] or not isinstance(occurrences[0], tuple):
+                continue  # held, or an event alarm (no known time)
+            assert live[key]["planned"][f"alarm:{alarm_id}"] == occurrences[0][0], (key, alarm_id)
+    assert live["subalex"]["held"] == {DHUHR} and live["subsam"]["held"] == set()
+
+
+@pytest.mark.usefixtures("base_states")
+async def test_upgrade_raises_a_repair_issue_for_held_and_moved_alarms(hass: HomeAssistant, freezer) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    freezer.move_to(NOW)
+    _set_sensors(hass, NOW)
+    entry = _v3_entry(hass)
+    await _write_store(hass, entry)
+    await setup_entry(hass, entry)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, f"upgrade_v4_{entry.entry_id}")
+    assert issue is not None and issue.translation_key == "upgrade_v4"
+    assert issue.is_persistent and issue.severity == ir.IssueSeverity.WARNING
+    assert (
+        "Alex: the alarm Dhuhr is held while the place is City B" in issue.translation_placeholders["alarms"]
+    )
+
+
+@pytest.mark.usefixtures("base_states")
+async def test_an_upgrade_that_holds_and_moves_nothing_raises_no_issue(hass: HomeAssistant, freezer) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    freezer.move_to(NOW)
+    _set_sensors(hass, NOW)
+    plain = _v3_entry(hass)
+    for sub in plain.subentries.values():
+        hass.config_entries.async_update_subentry(plain, sub, data={**sub.data, "alarms": []})
+    await setup_entry(hass, plain)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, f"upgrade_v4_{plain.entry_id}") is None
+
+
+@pytest.mark.usefixtures("base_states")
+async def test_upgrade_resumes_a_stored_ring_and_a_running_cover_ramp(hass: HomeAssistant, freezer) -> None:
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    from .conftest import make_v3_entry, setup_entry as setup
+    from .test_review import started
+
+    now = datetime.fromisoformat("2026-11-26T05:42:00+03:00")
+    freezer.move_to(now)
+    hass.states.async_set("cover.bedroom_shades", "closed", {"current_position": 0, "supported_features": 15})
+    covers = async_mock_service(hass, "cover", "set_cover_position")
+    scripts = async_mock_service(hass, "script", "turn_on")
+    shades = {
+        "id": "shades01",
+        "name": "Open shades",
+        "kind": "cover",
+        "entities": ["cover.bedroom_shades"],
+        "areas": [],
+        "offset": -20,
+        "when": None,
+        "conditions": None,
+        "position": 100,
+        "ramp_minutes": 5,
+    }
+    work = {
+        **model.new_alarm("Work", {"kind": "clock", "time": "06:00"}, alarm_id="work"),
+        "actions": [{"action": "shades01", "offset": None}],
+    }
+    ramp = {
+        "kind": "cover",
+        "entities": ["cover.bedroom_shades"],
+        "from": {"cover.bedroom_shades": 0},
+        "to": 100,
+        "start": "2026-11-26T05:40:00+03:00",
+        "end": "2026-11-26T05:45:00+03:00",
+        "fire": "2026-11-26T06:00:00+03:00",
+        "left": [],
+    }
+    ring = {
+        "ring_id": "r1",
+        "name": "Early",
+        "kind": "clock",
+        "started": "2026-11-26T05:30:00+03:00",
+        "deadline": "2026-11-26T06:00:00+03:00",
+        "snooze_limit": 3,
+        "snooze_minutes": 5,
+        "snoozes": 0,
+        "alarm": "early",
+        "devices": None,
+        "snooze_on": True,
+    }
+    early = model.new_alarm("Early", {"kind": "clock", "time": "05:30"}, alarm_id="early")
+    entry = await make_v3_entry(
+        hass,
+        store={
+            "alarms": {
+                "work": {
+                    "enabled": True,
+                    "time": "06:00:00",
+                    "repeat": "every_day",
+                    "sound": "random",
+                    "trigger": None,
+                    "offset": 0,
+                },
+                "early": {
+                    "enabled": True,
+                    "time": "05:30:00",
+                    "repeat": "every_day",
+                    "sound": "random",
+                    "trigger": None,
+                    "offset": 0,
+                },
+            },
+            "ring": ring,
+            "ramps": {"action:work:shades01": ramp},
+            "occurrence": {
+                "work": {
+                    "fire": "2026-11-26T06:00:00+03:00",
+                    "first_check": "2026-11-26T05:40:00+03:00",
+                    "gate": True,
+                    "frozen": {},
+                    "done": ["shades01"],
+                }
+            },
+            "last_fired": {"alarm:early": "2026-11-26T05:30:00+03:00"},
+        },
+        actions=[shades],
+        alarms=[early, work],
+    )
+    hass.set_state(CoreState.not_running)
+    await setup(hass, entry)
+    await started(hass)
+    assert entry.version == 4
+    c = next(iter(entry.runtime_data.controllers.values()))
+    assert c.ring is not None and c.ring.alarm == "early"
+    assert [call.data["entity_id"] for call in scripts] == ["script.wake_up"]  # rings again
+    # 05:42 aims at 05:42:30: half way from the stored start position.
+    assert [call.data["position"] for call in covers] == [50]
+    assert "action:work:shades01" in c.action_runner.ramps
+    assert c.alarm("work")["actions"] == [
+        {"action": "shades01", "offset": -20, "when": None, "conditions": None}
+    ]
+
+
+@pytest.mark.usefixtures("base_states")
+async def test_a_second_setup_changes_nothing(hass: HomeAssistant, freezer) -> None:
+    freezer.move_to(NOW)
+    _set_sensors(hass, NOW)
+    entry = _v3_entry(hass)
+    await _write_store(hass, entry)
+    await setup_entry(hass, entry)
+    options, data = dict(entry.options), {sid: dict(s.data) for sid, s in entry.subentries.items()}
+    planned = _live(hass, entry)
+    store = copy.deepcopy(entry.runtime_data.store.data["people"])
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (entry.version, entry.minor_version) == (4, 1)
+    assert dict(entry.options) == options
+    assert {sid: dict(s.data) for sid, s in entry.subentries.items()} == data
+    assert _live(hass, entry) == planned
+    assert entry.runtime_data.store.data["people"] == store
+    assert migrate.V3_BACKUP not in await _read_store(hass, entry)
+
+
+async def test_setup_drops_a_leftover_v3_backup(hass: HomeAssistant) -> None:
+    """A power cut after the entry was saved as version 4 can leave v3_backup in the store (as #47's v2_backup)."""
+    from .conftest import make_v4_entry
+
+    entry = await make_v4_entry(hass, store={"alarms": {}})
+    sid = next(iter(entry.subentries))
+    store = SettingsStore(hass, entry.entry_id)
+    await store.async_load()
+    store.data[migrate.V3_BACKUP] = {sid: {"place": "City A"}}
+    await store.async_flush()
+    await setup_entry(hass, entry)
+    assert migrate.V3_BACKUP not in await _read_store(hass, entry)
+
