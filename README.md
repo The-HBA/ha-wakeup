@@ -1,23 +1,24 @@
 # Wake-up
 
-A Home Assistant integration for per-person wake-up alarms. It decides when each person should be woken, rings their phones, speakers and sirens itself, and handles snooze and stop.
+A Home Assistant integration for per-person wake-up alarms. It decides when each person should be woken, rings their phones, speakers and sirens itself, runs the things that should happen around the alarm, and handles snooze and stop.
 
-- Clock alarms per person (time, repeat days, sound).
-- Prayer alarms before Fajr, Dhuhr and Jummah, from the core Islamic Prayer Times integration, with an offset per prayer and per person.
-- A **way of alarming** per ring device: iPhone critical alert, Android alarm (optionally opening the Wake-up view), a sound on a media player, a spoken message (TTS), a siren, an Alexa announcement, or your own script.
-- Wake groups: lights on (optionally fading in like a sunrise) and other devices off a few minutes before the alarm, only when the person is home and asleep.
-- An alarm rings only while the person is asleep, judged from sensors you choose (for example a phone's focus or sleep mode).
-- Snooze and stop from the phone's notification buttons, the Wake-up view, buttons, services or events, with a per-person snooze length and limit.
-- Sounds in one folder of your local media, uploaded, renamed and deleted from the view.
-- The **Wake-up view**: one screen for people, alarms, sounds, ring devices, wake groups and settings, as a sidebar page and as a dashboard card.
+- **Alarms** per person, each fully its own: a clock time, or a **trigger** plus an offset ("15 minutes before Fajr", "10 minutes after sunrise", "5 minutes after the bedroom door opens"); repeat days; and per alarm the ring devices, sounds, ring length, snooze, asleep conditions and actions.
+- **Triggers**: named time sources you build from any entity: a timestamp entity (a prayer-time sensor, `sun.sun`'s next sunrise, an `input_datetime`, a phone's next-alarm sensor), or something that happens (a state change, a number passing a value). No prayer code is built in: prayer alarms are triggers on the core Islamic Prayer Times sensors.
+- **Actions**: any entity, with its own offset before or after the alarm: lights on (optionally fading in like a sunrise), covers opened slowly, a climate set, a switch on or off, a button pressed, a script or a scene.
+- **Asleep conditions**: an alarm rings only while its conditions say the person is asleep (a focus or sleep mode, bed occupancy, at home, the AC on, a time window), all or any of them; each person has a default set.
+- **Places**: triggers can belong to a place; changing the person's place (by hand or from an automation) moves their alarms to that place's triggers, so travelling is one change.
+- A **way of alarming** per ring device: iPhone critical alert, Android alarm (optionally opening the Wake-up view), a sound on a media player, a spoken message (TTS), a siren, an Alexa announcement or Alexa sound, or your own script.
+- Snooze and stop from the phone's notification buttons, the Wake-up view, buttons, services or events.
+- Sounds in one folder of your local media, uploaded, renamed and deleted from the view, with an iPhone copy made for you.
+- The **Wake-up view**: one screen with the tabs Alarms, Triggers, Actions, Devices, Sounds and Settings, as a sidebar page and as a dashboard card.
 
-Everything is set up from the Home Assistant UI: no YAML configuration. Every setting is also an entity, so native dashboard cards can show and change it.
+Everything is set up from the Home Assistant UI: no YAML configuration. The everyday settings are also entities (each alarm's on/off, time, trigger, offset, repeat and sound, and the person's defaults), so native dashboard cards and automations can show and change them.
 
 ## How it works
 
-One Wake-up entry holds the home's settings. Each person is added as a sub-entry, which creates one device with an entity for every setting and one set of entities per clock alarm. Wake-up computes the next alarm times from the clock alarms and the prayer times.
+One Wake-up entry holds the home's settings and its triggers. Each person is added as a sub-entry, which creates one device with an entity for every everyday setting and one set of entities per alarm. The person's ring devices, actions, default asleep conditions and alarms are kept in the sub-entry and edited in the view.
 
-At the lights time (the alarm time minus the person's lights lead) Wake-up runs the person's enabled wake groups. At the alarm time, if the person is asleep, it marks the person as ringing with a fresh `ring_id`, fires the event `wakeup_alarm` and rings every enabled ring device in that device's way of alarming. It repeats the ring until the person wakes up, stops it, or the ring duration ends, pauses during a snooze, and sends phones a last note when the ring ends. Stop and snooze are kept as entity states (the Ringing sensor and the Alarm state sensor), so dashboards and scripts can follow them.
+For each alarm Wake-up computes the next fire time T: the clock time, or the trigger's time plus the alarm's offset. Actions with a negative offset run before T, but only while the alarm's conditions say asleep. At T, if the person is asleep, Wake-up runs the actions due at T, marks the person as ringing with a fresh `ring_id`, fires the event `wakeup_alarm` and rings each of the alarm's devices in that device's way of alarming. It repeats the ring until the person wakes up, stops it, or the ring length ends, pauses during a snooze, and sends phones a last note when the ring ends. Actions with a positive offset run after T (by default whether or not the alarm rang, for example a coffee maker). Stop and snooze are kept as entity states (the Ringing sensor and the Alarm state sensor), so dashboards and scripts can follow them.
 
 ## Requirements
 
@@ -25,7 +26,7 @@ At the lights time (the alarm time minus the person's lights lead) Wake-up runs 
 - For prayer alarms: the core [Islamic Prayer Times](https://www.home-assistant.io/integrations/islamic_prayer_times/) integration, with one entry per city you want to use.
 - For phone alarms: the Home Assistant Companion app on each phone (see [Phones](#phones)).
 - For uploaded sounds: a local media folder (Home Assistant OS and Container have one; see `media_dirs` in the core documentation otherwise).
-- Optional: the Alexa Media Player custom integration for the Alexa way; a TTS integration for the TTS way.
+- Optional: the Alexa Media Player custom integration for the Alexa way; a TTS integration for the TTS way; the FFmpeg integration (or `ffmpeg` on the path) for the iPhone copy of a sound.
 
 ## Installation
 
@@ -38,19 +39,24 @@ Wake-up is installed from the Home Assistant Marketplace (HACS) as a custom repo
 
 Manual installation: copy `custom_components/wakeup` into the `custom_components` folder of your configuration directory and restart Home Assistant.
 
-## Upgrading from 0.1
+## Upgrading from 0.2
 
-**Make a backup first.** Version 0.2 moves the stored settings to a new format when it starts; version 0.1 cannot read them, so going back to 0.1 means restoring that backup.
+**Make a backup first** (Settings > System > Backups). Version 0.3 moves the stored settings to a new format (config entry version 3) when it starts. Version 0.2 cannot read them: going back to 0.2 means restoring that backup.
 
-The update changes nothing in how your alarms ring, as long as 0.1 had its ringing and wake-actions scripts set:
+The upgrade keeps every alarm ringing at the same times, the same entity IDs where the thing still exists, and a ring that was going on. What it does:
 
-- Every ring device gets the way **Script**, with the ringing script that 0.1 used (`script.wake_up` by default), called with the same variables as before.
-- Every wake group gets the way **Script**, with the 0.1 wake-actions script (`script.wake_lights` by default), and no fade.
-- The hub settings "Ringing script" and "Wake-actions script" are gone (they now live on each device and group), and the setting "Show Wake-up in the sidebar" is added, on.
-- Entity IDs stay the same.
-- If a 0.1 script setting was empty, devices get the default way of their target instead (for example Phone for a person), and wake groups the way Lights without fade.
+- **Prayer alarms become triggers and alarms.** For every Islamic Prayer Times entry a person used, it makes the triggers "Fajr" and "Dhuhr" on that entry's sensors, with the entry's title as their place. Each person gets the alarms "Fajr" (every day), "Dhuhr" (every day but Friday) and "Jummah" (Friday, on the Dhuhr trigger), with offsets equal to their old "Minutes before" values (as negative offsets) and switched on as the old prayer switches were. The old switches' entity IDs move to these alarms' switches, so `switch.alex_wake_up_fajr_alarm` keeps working. A person's place is the city their 0.2 alarms rang for.
+- **Clock alarms** keep their names, IDs, times, repeat days and sounds.
+- **The two master switches** "Clock alarms" and "Prayer alarms" become one switch "Alarms". An alarm that was off only through its master switch is switched off, so nothing starts ringing that did not ring before.
+- **Asleep sensors** become the person's default asleep conditions: each sensor that was in use becomes "is on", combined with "all of these" or "any of these" as the old setting said. Alarms use the default set. A person with no sensor in use now counts as asleep, so their alarms ring (in 0.2 they rang only with "Ring when asleep is unknown" on).
+- **Wake groups become actions.** A lights group becomes a light action (with its fade, brightness and colour temperature), plus an "<group> off" action for the entities it turned off; a script group becomes a script action called with the same variables. Each runs the old lights lead before the alarm, only while asleep, with the conditions of 0.2 as the action's own conditions: the person at home, and every "only when" entity active. Every migrated alarm chooses all of them, as 0.2 ran every group for every alarm.
+- **Ring length, snooze and devices** stay the person's defaults; alarms use them until you change one alarm.
+- **Removed entities:** the numbers "Minutes before Fajr", "Minutes before Dhuhr", "Minutes before Jummah" (for example `number.alex_wake_up_minutes_before_fajr`) and "Lights lead", the sensors "Next Fajr alarm" and "Next Dhuhr alarm", the "Use {sensor}" switches and the "Clock alarms" and "Prayer alarms" switches. Each "Wake group {group}" switch is replaced by the switch **Action {action}** of the action made from it (a new entity ID). Update dashboards and automations that use them: the offsets are now each alarm's `{alarm} offset` number, and each alarm has its own `{alarm} next` sensor. The select "City" is now "Place", with the same entity ID (for example `select.alex_wake_up_city`).
+- The hub setting "Home's prayer-times city" is gone; places replace it.
 
-Then switch one device at a time to a built-in way in the Wake-up view (**Devices**), try it with **Test**, and keep the home's old alarms on until you trust the new ones. Your scripts can stay as long as any device or group uses them.
+The upgrade can stop and run again at any point without harm (each step gives the same result the second time). After it, open the view, check each alarm's next time in the Alarms tab, and keep the home's old alarms on until you trust the new ones.
+
+Upgrading from 0.1 works the same way, in one go: the 0.1 settings first take the 0.2 shape (every ring device and wake group keeps calling the 0.1 ringing and wake-actions scripts, `script.wake_up` and `script.wake_lights` by default), then the steps above. Make a backup first here too.
 
 ## Setup
 
@@ -59,32 +65,89 @@ Then switch one device at a time to a built-in way in the Wake-up view (**Device
 | Field | Meaning |
 |---|---|
 | Sounds on the phones | Names of sounds already on the phones, for example `default`. Files in the Wake-up media folder are added by themselves. |
-| Home's prayer-times city | The Islamic Prayer Times entry of the home's city (optional). Wake groups run only for people whose city is this one. |
-| Home zone | The zone that counts as home (default `zone.home`). |
+| Home zone | The zone that counts as home (default `zone.home`): the default zone of a new "At a place" condition. |
 | Default TTS engine | The `tts` entity used by ring devices of the way TTS that choose none (optional). |
 | Show Wake-up in the sidebar | The Wake-up page in the sidebar (on by default). |
 
-**2. Add people.** In the Wake-up view (as an admin) choose **Add a person**, or on the Wake-up entry choose **Add person** and pick the `person` entity, its asleep sensors and its ring devices. With no ring device chosen, Wake-up rings all of the person's Companion app phones.
+**2. Add people.** In the Wake-up view (as an admin) choose **Add a person**, or on the Wake-up entry choose **Add person** and pick the `person` entity and its ring devices. With no ring device chosen, Wake-up rings all of the person's Companion app phones.
 
-**3. Set the rest in the view:** alarms, prayer offsets, ring duration, snooze, asleep sensors, ring devices and their ways, wake groups and sounds. The same settings stay available without the view: the person sub-entry's **Reconfigure** menu (person fields, each device's sound, volume, repeat and way options, wake groups, clock alarms) and the entities on the person's device.
+**3. Build the rest in the view:** triggers (Triggers tab), actions (Actions tab), ring devices and their ways (Devices tab), the person's place, default asleep conditions and defaults (Settings tab), then alarms (Alarms tab). The person sub-entry's **Reconfigure** keeps the ring devices and each device's way, sounds, volume and repeat.
 
-### Asleep and the safety rule
+## Triggers
 
-Enabled asleep sensors that are `on` or `off` are counted (`any` or `all` of them must be on). If none of them can be read (unavailable or unknown), the person counts as asleep (`assumed` attribute), so an alarm is never missed because of a dead sensor; an Indefinite ring duration then ends after 60 minutes. Each person can turn this off with the switch "Ring when asleep is unknown": the person then counts as awake and is not rung while no sensor can be read. Turning the switch off also ends a ring that relies on the assumed state; a ring already going on is not ended when a sensor becomes unreadable for a moment (for example during a restart).
+A trigger is a named time source for alarms, shared by everyone in the home (admins edit them in the **Triggers** tab; everyone can use them). Its name is its label, or "label - place" when it has a place.
 
-### Prayer alarms
+- **Time from an entity:** the entity's state, or one of its attributes, read as a date and time (timestamp sensors, `sun.sun` with `next_rising` or `next_setting`, an `input_datetime`, a phone's next-alarm sensor) or as a time of day (`input_datetime` without date, `time` entities; every day). The form shows the value it reads and the next time. Alarms on it ring at that time plus their offset (before or after, up to 12 hours).
+- **When something happens:** an entity turns to a state (optionally for some minutes), or a number goes above or below a value. Alarms on it ring that many minutes after it happens (0 or more), optionally only within a time window ("only between 05:00 and 10:00"), at most once per day and window. Such alarms have no known next time.
 
-The alarm time is the prayer sensor's time minus the person's offset. On Fridays the Jummah switch and offset replace Dhuhr. After today's prayer time has passed, the next days are estimated from the same clock time until the sensor updates (attribute `estimated`).
+Prayer times: with the core Islamic Prayer Times integration, add a trigger "Fajr" on the entry's Fajr sensor (and "Dhuhr" and others as you like), and an alarm "15 minutes before Fajr" on it. After today's time has passed, the next days are estimated from the same clock time until the sensor updates (attribute `estimated`). When the sensors move to the next day's times just after midnight, a ring still planned for tonight stays (for example Midnight at 23:52 plus 15 minutes rings at 00:07).
 
-### After a restart
+A trigger that is used by an alarm cannot be deleted (the view names the alarms).
 
-An alarm missed by at most 10 minutes while Home Assistant was down rings once after start. A "once" alarm missed while Home Assistant was down switches off, whether or not it was rung late.
+## Places
 
-A ring that was going on survives a reload of the integration and a restart of Home Assistant: Wake-up rings again under a fresh `ring_id` with the minutes left (if the ring was snoozed: when the snooze ends). A sunrise fade in progress resumes where the clock says it should be. A stored Indefinite ring is kept for at most 12 hours.
+A trigger may belong to a place, for example "Fajr" in "City A" and "Fajr" in "City B". Each person has a place (the select **Place**, also in the Settings tab). An alarm on "Fajr - City A" rings, while the person's place is City B, at "Fajr - City B" with the same offset; if City B has no trigger with that label, it keeps City A's. So when travelling, change the place once (or let an automation set it from a zone), and every prayer alarm follows.
+
+## Alarms
+
+Each alarm in the **Alarms** tab has:
+
+| Setting | Meaning |
+|---|---|
+| When | A clock time, or a trigger and an offset in minutes (before or after). |
+| Repeat | Every day, Sun to Thu, Fri and Sat, Mon to Fri, Sat and Sun, once, or chosen days. The day counts by the ring time (Midnight at 23:50 plus 15 minutes rings on the next day). A "once" alarm switches itself off after ringing. |
+| Rings on | The ring devices for this alarm, each with its own sound; default: the person's enabled devices. |
+| Ring and snooze | Ring length (5 to 60 minutes in steps of 5, or Indefinite), snooze on or off, its minutes and how many times; and the alarm's sound. Default: the person's settings (30 minutes; snooze 5 minutes, 3 times). |
+| Asleep when | The alarm's own conditions; default: the person's set. |
+| Actions | The person's actions this alarm runs, each with its own offset or the action's default. |
+
+Every setting left at its default follows the person's setting when that changes; the editor shows the value with "Default" beside it. Deleted alarms are kept (the last 10 per person); **Restore deleted alarm** brings back the newest with its entity IDs and values.
+
+An alarm on an entity time never rings twice for one time: it skips a ring within 60 minutes after its last one (a sensor that moves from 04:32 to 04:33 after the ring does not ring again).
+
+## Asleep conditions
+
+An alarm rings only when its conditions say the person is asleep. A condition set is "all of these" or "any of these" of:
+
+- **Entity state:** an entity is (or is not) a state, for example `binary_sensor.alex_focus` is on, or `climate.bedroom` is not off.
+- **Number:** an entity's number above or below a value, for example bedroom light level below 5.
+- **At a place (zone):** a person is in a zone, for example `person.alex` in `zone.home`.
+- **Time window:** between two times, crossing midnight when the first is later (21:00 to 12:00 counts 00:15 and not 20:30).
+
+Each person has a default set (Settings tab); an alarm can have its own. An empty set means always asleep. The form shows "Right now" for each item.
+
+**The safety rule:** an item whose entities cannot be read (missing, unavailable or unknown) is left out, so one dead sensor never makes an alarm miss its ring. When no item can be read at all, the person counts as asleep (`assumed`), so the alarm rings, and an Indefinite ring then ends after 60 minutes. Each person can turn this off with the switch "Ring when asleep is unknown": the person then counts as awake and is not rung while nothing can be read.
+
+During a ring, the alarm's conditions are checked again on every change and every minute; when they say awake, the ring ends (reason `awake`). An entity that one of the alarm's own actions changes is checked once, just before that action runs, and the result is kept until the ring ends: with "AC is not off" as a condition and "AC off" as an action, turning the AC off does not end the ring. The view marks such an item "Checked once".
+
+## Actions
+
+An action is something to do around an alarm, kept per person (admins edit them in the **Actions** tab; each alarm chooses which ones it runs):
+
+| Kind | What it does |
+|---|---|
+| Light | Lights or areas on with a brightness, colour temperature and transition; or a **fade** like a sunrise from a start to an end brightness and colour temperature (default 1 % to 100 %, 2200 K to 5000 K) over some minutes, one step every 30 seconds. A light changed by hand leaves the fade. |
+| Turn on, Turn off | Any entity that turns on and off (switch, fan, input_boolean, media player, climate, humidifier, light). |
+| Climate | An HVAC mode, and a temperature if set. |
+| Cover | A position (default open), at once or slowly over some minutes. A cover moved by hand leaves the slow opening. |
+| Press | A button or input_button. |
+| Run | A script (with variables, if migrated from a 0.2 script group) or a scene. |
+
+Each action has an offset (minutes before or after the alarm; an alarm can override it), its own conditions (for example "Alex at home", so no lights in an empty house), a switch **Action {action}** to turn it off everywhere, and "When": **only while asleep** (the default before and at the alarm: an action before the alarm is skipped if the person is already awake; one after the alarm runs only if the alarm rang) or **always** (the default after the alarm: the coffee maker runs even when the person woke early). **Test** runs it now.
+
+An action never delays or stops a ring: a failing call is logged and shown on the action ("last: failed ..."), and the event `wakeup_action` reports each run. A fade or slow cover stops changing when the ring ends (stopped, awake or the ring length is over); nothing is undone. A restart in the middle resumes it where the clock says it should be; an action is never run twice for one alarm.
+
+Example (made-up names): a work alarm at 06:00 Sun to Thu with "Heater on" 30 minutes before, "Open shades" 20 minutes before over 5 minutes, and "Coffee maker" pressed 10 minutes after, always.
+
+## After a restart
+
+An alarm missed by at most 10 minutes while Home Assistant was down rings once after start; an action due while it was down runs late within the same 10 minutes. A "once" alarm missed while Home Assistant was down switches off, whether or not it was rung late.
+
+A ring that was going on survives a reload of the integration and a restart of Home Assistant: Wake-up rings again under a fresh `ring_id` with the minutes left (if the ring was snoozed: when the snooze ends). A stored Indefinite ring is kept for at most 12 hours.
 
 ## The Wake-up view
 
-The view is one screen for everything: choose the person, see the next alarms, add and change alarms with a time wheel, prayer alarms, snooze and ring settings, asleep sensors, ring devices and their ways, wake groups, sounds, and the look. While someone's alarm rings, it shows large **Snooze** and **Stop** buttons instead.
+The view is one screen for everything, with the tabs **Alarms**, **Triggers**, **Actions**, **Devices**, **Sounds** and **Settings**. Every entity is chosen with a searchable picker. While someone's alarm rings, it shows large **Snooze** and **Stop** buttons instead.
 
 - **Sidebar page:** **Wake-up** in the sidebar (turn it off with the hub setting "Show Wake-up in the sidebar"). The address `/wakeup?person=<id>` opens one person, where `<id>` is the person's sub-entry ID (listed in the integration's diagnostics download; Android phones that open the view get this address by themselves).
 - **Dashboard card:** add the card **Wake-up** from the card picker, or in YAML:
@@ -100,7 +163,7 @@ mode: full
 
 The card shows the card's `person` if set, else the person linked to the logged-in user, else the first; the person picker switches it. Nothing has to be added to the dashboard resources: the integration loads the card itself.
 
-Who can do what: every user can change alarms, prayer settings, snooze and ring settings, and stop or snooze a ring. Ring devices, wake groups, asleep sensors, adding and removing people, and uploading, renaming and deleting sounds are for admins.
+Who can do what: every user can add and change any person's alarms (with their own conditions), place and defaults, and stop or snooze a ring; a person's default asleep conditions are changed by that person or an admin. Triggers, actions, ring devices, adding and removing people, and uploading, renaming and deleting sounds are for admins.
 
 **Look:** the accent colour follows your Home Assistant theme; the view's settings offer other colours and the mode Auto (follows the device), Light or Dark, for the whole home (admins) or for yourself.
 
@@ -110,17 +173,19 @@ Each ring device has one way, chosen in the view (**Devices**) or in Reconfigure
 
 | Way | What happens | Repeats |
 |---|---|---|
-| Phone, iPhone | A critical alert (rings even when muted or in a focus) with the chosen sound and volume, with Snooze and Stop buttons (Snooze only while snoozes are left). | Every 30 s. |
-| Phone, Android | A high-priority notification on the alarm stream (rings in silent and vibrate mode), with Snooze and Stop buttons (Snooze only while snoozes are left). Optionally the alarm volume is set to full first ("Alarm volume to full", on by default), and the Wake-up view opens on the phone ("Sound and open the view", the default; or "Sound only"). | Every 30 s. |
+| Phone, iPhone | A critical alert (rings even when muted or in a focus) with the chosen sound and volume, with Snooze and Stop buttons (Snooze only while the alarm has snooze on and snoozes are left). | Every 30 s. |
+| Phone, Android | A high-priority notification on the alarm stream (rings in silent and vibrate mode), with Snooze and Stop buttons (as above). Optionally the alarm volume is set to full first ("Alarm volume to full", on by default), and the Wake-up view opens on the phone ("Sound and open the view", the default; or "Sound only"). | Every 30 s. |
 | Media player | Plays the sound from the Wake-up folder at the device's volume (as an announcement where the player supports it); the volume before the ring is set back at the end. | When the player stops playing, or every N seconds if set. |
 | TTS | Speaks a message on a media player, for example "Good morning {name}. It is {time}." (`{name}`, `{alarm}`, `{time}` are filled in). | Every 30 s. |
 | Siren | Turns the siren on, with a tone and volume where it supports them. | Turned on again if it went off. |
-| Alexa | An announcement (or TTS) on the speaker through Alexa Media Player, with the message as above. | Every 30 s. |
+| Alexa | Through Alexa Media Player: an announcement or spoken text with the message as above, or an **Alexa sound**. | Every 30 s. |
 | Script | Calls your script with the variables of [The script way](#the-script-way). | Once; again after a reload or a restart (during a snooze the script itself waits and goes on). |
 
-Each device also has a repeat interval (0 = the way's default), a volume and, where the way plays a file, its own sound pool. One failing device never stops the others; the sensor **Ring targets** shows which devices rang and why one failed. If nothing could ring at all, Wake-up shows a notification in Home Assistant.
+**Echo devices play Alexa's own sounds, not uploads.** With "Alexa sound" an Echo plays one of Amazon's built-in sounds (the view offers a list, for example a church bell or an alarm tone), chosen per device or per alarm; it cannot play a file from the Wake-up folder. If no Alexa sound is chosen, it plays a built-in church bell, so an Echo never stays silent.
 
-Phones get a last note without sound when the ring ends ("Finally! Good morning." when the person woke up, "No response after N min" when the duration ended) and a note when snoozed ("Snoozed until 06:35, 2 left"). On Android the alarm notification is removed on stop and snooze.
+Each device also has a repeat interval (0 = the way's default), a volume and, where the way plays a file, its own sound pool. One failing device never stops the others; the sensor **Ring devices that rang** shows which devices rang and why one failed. If nothing could ring at all, Wake-up shows a notification in Home Assistant.
+
+Phones get a last note without sound when the ring ends ("Finally! Good morning." when the person woke up, "No response after N min" when the ring length ended) and a note when snoozed ("Snoozed until 06:35, 2 left"). On Android the alarm notification is removed on stop and snooze.
 
 ## Phones
 
@@ -149,13 +214,10 @@ Sounds live in the folder `wakeup` of your local media (**Media > My media > wak
 
 A rename keeps the extension and updates every alarm, device and pool that uses the sound; names with `#` or `?` are refused (media players cannot fetch them). A rename is refused while an alarm rings. A deleted sound counts as `random` wherever it was chosen.
 
-Which sound rings: the alarm's sound, else the device's sound, else a random one from the device's pool, else from the person's pool (one switch per sound).
+Which sound rings: the device's sound chosen in the alarm (Rings on), else the alarm's sound, else the device's sound, else a random one from the device's pool, else from the person's pool (one switch per sound). Echo devices set to Alexa sound play Amazon's built-in sounds instead (see [Ways of alarming](#ways-of-alarming)).
 
-## Wake groups and the sunrise fade
+Files are not converted on upload. For a file an iPhone cannot play (another format, or longer than 30 seconds), an admin can make an **iPhone copy** in the Sounds tab: a 30-second `.caf` made with FFmpeg (the FFmpeg integration's binary, or `ffmpeg` on the path); without FFmpeg, convert it on a computer. The **?** in the Sounds tab explains which device plays what.
 
-A wake group is a set of lights (or areas) to turn on and entities to turn off, run at the lights time when the person is at home, asleep, in the home's city, and every "only when" entity of the group is active. Its way is **Lights** (Wake-up does it) or **Script** (your script, see [The wake group script](#the-wake-group-script)).
-
-With **Fade** on, the lights rise like a sunrise from a start to an end brightness and colour temperature (default 1 % to 100 %, 2200 K to 5000 K) over the fade time (default the lights lead), one step every 30 seconds. A light you change by hand, or that an automation changes, leaves the fade; the others go on. The fade stops when the ring ends (stopped, awake or the duration is over), and the lights stay as they are. Without fade the lights turn on once with the group's brightness, colour temperature and transition.
 
 ## Entities
 
@@ -163,43 +225,46 @@ Each person gets a device named "<person> wake-up". Entity IDs follow the device
 
 | Platform | Entity | Purpose |
 |---|---|---|
-| binary_sensor | Asleep | On while the person counts as asleep. Attributes `assumed`, `sensors`. |
-| binary_sensor | Ringing | On while an alarm is active (ringing or snoozed). Attributes `ring_id`, `alarm`, `kind`, `prayer`, `started`, `deadline`, `snoozes`, `snooze_limit`, `snoozes_left`, `snoozed_until`. |
+| binary_sensor | Asleep | On while the person's default conditions say asleep; during a ring it stays on until the ring ends. Attributes `assumed`, `entities`. |
+| binary_sensor | Ringing | On while an alarm is active (ringing or snoozed). Attributes `ring_id`, `alarm`, `alarm_id`, `kind`, `started`, `deadline`, `snoozes`, `snooze_limit`, `snoozes_left`, `snoozed_until`. |
 | sensor | Alarm state | `idle`, `ringing` or `snoozed`. |
-| sensor | Next alarm, Next Fajr alarm, Next Dhuhr alarm | Timestamps. Attributes `alarm`, `kind`, `estimated`. |
+| sensor | Next alarm | Timestamp of the person's next alarm. Attributes `alarm`, `kind` (`clock` or `trigger`), `trigger`, `estimated`. |
 | sensor | Snoozes left, Snoozed until | Snooze counter and snooze end (timestamp). |
-| sensor | Ring targets | How many ring devices rang in the current (or last) ring. Attribute `devices`: each device's way and result. |
-| button | Stop, Snooze, Test, New alarm, Restore deleted alarm | Stop or snooze the current alarm, ring a one-minute test, add a clock alarm, bring back the newest deleted one. |
-| sensor | Deleted alarms | How many deleted clock alarms can be restored. Attribute `alarms` (names, newest last). |
-| number | Before Fajr, Before Dhuhr, Before Jummah | Prayer offsets in minutes. |
-| number | Lights lead | Minutes before the alarm that the wake groups run (0: at the alarm time). If the alarm is planned inside this window, they run at once, still only once per alarm. |
-| number | Snooze minutes, Snooze limit | Default 5 minutes, at most 3 snoozes. |
-| select | City | One option per Islamic Prayer Times entry. |
-| select | Ring duration | 5 to 60 minutes in 5-minute steps, or Indefinite. Default 30. |
-| switch | Fajr, Dhuhr, Jummah | Prayer alarms on or off. |
-| switch | Clock alarms, Prayer alarms | Master switches (default on): off plans no alarm of that kind; the single switches keep their state. |
-| switch | Ring when asleep is unknown | On (default): with no readable asleep sensor the person counts as asleep. Off: no ring then. |
-| switch | One per asleep sensor | Use this sensor. |
-| switch, select, number | One switch, one sound select and one volume per ring device | Ring this device; its sound (`random` from its pool, or one sound); its volume in percent (a later different volume saved in Reconfigure replaces it). |
-| switch | One per wake group | Run this group. |
-| switch | One per sound | The sound is in the person's pool. |
+| sensor | Ring devices that rang | How many ring devices rang in the current (or last) ring. Attribute `devices`: each device's way and result. |
+| sensor | Deleted alarms | How many deleted alarms can be restored. Attribute `alarms` (names, newest last). |
+| button | Stop, Snooze, Test alarm, New alarm, Restore deleted alarm | Stop or snooze the current alarm, ring a one-minute test, add a clock alarm, bring back the newest deleted one. |
+| select | Place | The person's place (one option per place of the triggers). After an upgrade from 0.2 it keeps the entity ID of the old City select. |
+| select | Ring duration | Default ring length: 5 to 60 minutes in 5-minute steps, or Indefinite. Default 30. |
+| switch | Snooze | Default snooze on or off. |
+| number | Snooze length, Snoozes allowed | Default 5 minutes, at most 3 snoozes. |
+| switch | Alarms | Master switch (default on): off plans no alarm; the single alarm switches keep their state. |
+| switch | Ring when asleep is unknown | On (default): when no condition can be read the person counts as asleep. Off: no ring then. |
+| switch | Action {action} | The action runs (for every alarm that chose it). |
+| switch, select, number | Ring {device}, {device} sound, {device} volume | Ring this device; its sound (`random` from its pool, or one sound); its volume in percent. |
+| switch | Sound {sound} | The sound is in the person's pool. |
 
-Per clock alarm:
+Per alarm:
 
 | Platform | Entity | Purpose |
 |---|---|---|
 | switch | The alarm's name | Alarm on or off. A "once" alarm switches itself off after ringing. |
-| time | Time | The alarm time. |
-| select | Repeat | `every_day`, `sun_thu`, `fri_sat`, `mon_fri`, `sat_sun`, `once`, `custom` (weekdays set in the view or Reconfigure). |
-| select | Sound | `random` from the person's pool, or one sound. |
-| button | Delete | Removes the alarm (Restore deleted alarm brings it back; the last 10 are kept). |
+| time | {alarm} time | The alarm time (clock alarms). |
+| select | {alarm} trigger | The trigger (alarms on a trigger). |
+| number | {alarm} offset | Minutes before (negative) or after the trigger, -720 to 720 (alarms on a trigger; 0 or more for a trigger "When something happens"). |
+| select | {alarm} repeat | `every_day`, `sun_thu`, `fri_sat`, `mon_fri`, `sat_sun`, `once`, `custom` (weekdays set in the view). |
+| select | {alarm} sound | `random` from the person's pool, or one sound. |
+| sensor | {alarm} next | Timestamp of this alarm's next ring. Attributes `estimated`, `trigger`, `asleep`. |
+| button | Delete {alarm} | Removes the alarm (Restore deleted alarm brings it back; the last 10 are kept). |
+
+Triggers, actions, conditions, per-alarm devices and per-alarm ring and snooze settings are edited in the view.
 
 ## Events
 
 Wake-up fires:
 
-- `wakeup_alarm` with `person`, `alarm`, `kind` (`clock`, `prayer` or `test`), `prayer` and `ring_id`, when an alarm starts.
+- `wakeup_alarm` with `person`, `alarm` (name), `alarm_id`, `kind` (`clock`, `trigger` or `test`), `trigger` (its name) and `ring_id`, when an alarm starts.
 - `wakeup_ring_ended` with `person`, `ring_id` and `reason` (`awake`, `stopped`, `duration` or `superseded` by a newer alarm), when a ring ends.
+- `wakeup_action` with `person`, `alarm` (the alarm's ID), `action` (the action's ID), `result` (`done`, `skipped` or `failed`) and `reason`, for every action run.
 - `wakeup_stop` and `wakeup_snooze` with `person` and `source: wakeup`, when it stops or snoozes, so scripts that listen to events follow.
 
 Wake-up listens to:
@@ -207,14 +272,14 @@ Wake-up listens to:
 - `mobile_app_notification_action` with action `WAKEUP_STOP` or `WAKEUP_SNOOZE` (the phone's notification buttons; the person is found by `action_data.person` or by the notification tag).
 - `wakeup_stop` and `wakeup_snooze` with `person`.
 
-Events with `source: wakeup` are ignored, and so are events that name another person. A snooze over the snooze limit is refused and the ring goes on; dashboards can show "No snoozes left" from the Snoozes left sensor.
+Events with `source: wakeup` are ignored, and so are events that name another person. A snooze over the alarm's snooze limit, or for an alarm with snooze off, is refused and the ring goes on; dashboards can show "No snoozes left" from the Snoozes left sensor.
 
 ## Services
 
 | Service | Field | Effect |
 |---|---|---|
 | `wakeup.stop` | `person` | Stops the person's current alarm. |
-| `wakeup.snooze` | `person` | Snoozes the person's current alarm, within the snooze limit. |
+| `wakeup.snooze` | `person` | Snoozes the person's current alarm, within its snooze limit. |
 
 ```yaml
 action: wakeup.stop
@@ -222,9 +287,24 @@ data:
   person: person.alex
 ```
 
+Example automation (made-up names): set Alex's place from a zone, so the prayer alarms follow when travelling.
+
+```yaml
+triggers:
+  - trigger: zone
+    entity_id: person.alex
+    zone: zone.city_b
+    event: enter
+actions:
+  - action: select.select_option
+    target:
+      entity_id: select.alex_wake_up_place  # select.alex_wake_up_city after an upgrade from 0.2
+    data:
+      option: City B
+```
 ## The script way
 
-You only need this if a ring device uses the way **Script** (for example after the update from 0.1). At the alarm time Wake-up calls `script.turn_on` on the device's script with these `variables`; devices on the same script with the same sounds, volume and repeat share one call:
+You only need this if a ring device uses the way **Script** (for example a device kept on its 0.1 script). At the alarm time Wake-up calls `script.turn_on` on the device's script with these `variables`; devices on the same script with the same sounds, volume and repeat share one call:
 
 | Variable | Meaning |
 |---|---|
@@ -236,7 +316,7 @@ You only need this if a ring device uses the way **Script** (for example after t
 | `sounds` | List of sound names to choose from. Omitted when empty. |
 | `duration_minutes` | Ring duration; `0` means indefinite. |
 | `title` | The alarm's name. |
-| `snooze_minutes`, `snooze_limit` | The person's snooze settings. |
+| `snooze_minutes`, `snooze_limit` | The alarm's snooze settings (`snooze_limit` 0 when its snooze is off). |
 | `volume` | Only when set for the device. |
 | `repeat_every` | Seconds between repeats, only when set for the device. |
 | `ringing_flag`, `snooze_timer` | Only when set in the person's settings (optional `input_boolean` and `timer` helpers). |
@@ -249,23 +329,25 @@ The script should keep ringing only while all of these hold, and end as soon as 
 
 While `snoozed_until` (an attribute of the Ringing sensor) lies in the future, the script should stay silent and resume when it passes. Several runs can be active at once (one per device group, and one per person), so the script should use `mode: parallel` and read only the entities it was given. A run must never end, snooze or ring again because of an event that names another person.
 
-## The wake group script
+## The script action (from 0.2 wake groups)
 
-For a wake group of the way **Script**, at the lights time Wake-up calls `script.turn_on` on the group's script with:
+A 0.2 wake group of the way **Script** becomes a script action that calls `script.turn_on` on the group's script with the same variables as before, so the 0.2 wake group script keeps working:
 
 | Variable | Meaning |
 |---|---|
 | `name` | The wake group's name. |
 | `lights` | Light entities to turn on. |
 | `light_areas` | Areas whose lights to turn on. |
-| `brightness_pct` | Brightness in percent. |
-| `color_temp_kelvin` | Colour temperature in kelvin. |
-| `transition` | Transition in seconds. |
+| `brightness_pct` | Brightness in percent (when set). |
+| `color_temp_kelvin` | Colour temperature in kelvin (when set). |
+| `transition` | Transition in seconds (when set). |
 | `turn_off` | Entities to turn off. |
+
+A script action made in the view calls the script without variables. Built-in light, turn on and turn off actions do the same without a script.
 
 ## Example scripts
 
-The scripts below are **examples** for the script ways, not part of the integration, and not needed with the built-in ways. They do not work unchanged: edit the `phones` map at the top of the ringing script (each person's phone notify service) and adjust the sound handling to your devices.
+The scripts below are **examples** for the script way and the script action, not part of the integration, and not needed with the built-in ways. They do not work unchanged: edit the `phones` map at the top of the ringing script (each person's phone notify service) and adjust the sound handling to your devices.
 
 ### Example ringing script
 
@@ -376,7 +458,7 @@ Notes on the example:
 - A newer alarm for the same person gets a new `ring_id`; the older run sees the change and ends.
 - The `action_data` block makes the phone's buttons send `WAKEUP_STOP` and `WAKEUP_SNOOZE` with the person, which Wake-up handles itself.
 
-### Example wake group script
+### Example wake script (for a script action)
 
 ```yaml
 # Example only. Save as script.wake_lights.
@@ -411,9 +493,21 @@ sequence:
 
 ## Diagnostics
 
-The integration's diagnostics download (on the Wake-up entry) contains the options, the person sub-entries, the stored dashboard values and the planned schedule.
+The integration's diagnostics download (on the Wake-up entry) contains the options (with the triggers), the person sub-entries, the stored dashboard values and the planned schedule.
 
 ## Changelog
+
+**0.3.0** (unreleased)
+- Alarms are fully their own: per alarm a clock time or a trigger plus an offset, repeat days, ring devices with their own sounds, ring length, snooze on or off with its minutes and count, asleep conditions and actions. The person's settings are defaults an alarm can override.
+- Triggers: named time sources from any entity (a timestamp or time-of-day entity, with an optional attribute, or a state or number change with an optional time window). Prayer alarms are no longer built in; they are triggers on the Islamic Prayer Times sensors.
+- Places: triggers can have a place, and the person's place (the select "Place", formerly "City") moves their alarms to that place's triggers.
+- Actions replace wake groups: lights (with the sunrise fade), turn on or off, climate, covers (at once or slowly), buttons, scripts and scenes, each with an offset before or after the alarm, its own conditions, "only while asleep" or "always", and a Test button. The event `wakeup_action` reports each run.
+- Asleep conditions replace asleep sensors: entity state, number, zone and time window, all or any, per alarm or the person's default; an entity the alarm's own action changes is checked once.
+- Echo devices can play Alexa's built-in sounds (Alexa way, "Alexa sound").
+- The view has the tabs Alarms, Triggers, Actions, Devices, Sounds and Settings; a searchable entity picker everywhere; an iPhone copy of a sound with FFmpeg; the page no longer slides under an iPhone's status bar.
+- New entities per alarm: `{alarm} trigger`, `{alarm} offset`, `{alarm} next`; per person `Snooze` and the master `Alarms`. Removed: the prayer offset numbers and switches (their entity IDs move to the migrated prayer alarms' switches), Lights lead, Next Fajr and Next Dhuhr alarm, the asleep-sensor and wake-group switches, Clock alarms and Prayer alarms.
+- Reconfigure keeps the person and the ring devices; alarms, triggers, actions and conditions are edited in the view.
+- Upgrading from 0.2 migrates prayer alarms, clock alarms, asleep sensors and wake groups (see [Upgrading from 0.2](#upgrading-from-02)); going back to 0.2 needs a backup.
 
 **0.2.0** (2026-12-01)
 - Wake-up rings the devices itself, with a way of alarming per device: iPhone critical alert, Android alarm stream (optionally opening the Wake-up view), media player, TTS, siren, Alexa, or a script. Snooze and Stop buttons on the phones; a last note when the ring ends; a notification when nothing could ring; the sensor "Ring targets".
