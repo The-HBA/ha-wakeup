@@ -392,6 +392,18 @@ export const styles = css`
     font-size: var(--wk-fs-2);
     color: var(--wk-text-2);
   }
+  /* v0.6: a running countdown's chips under the time ("18:42 left", "+ 5 min", "Cancel"). */
+  .cdchips {
+    grid-column: 1 / 3;
+    margin-top: var(--wk-s2);
+  }
+  .cdleft {
+    font-variant-numeric: tabular-nums;
+  }
+  .cdleft svg {
+    width: var(--wk-icon-s);
+    height: var(--wk-icon-s);
+  }
 
   /* ----- toggles ----- */
   .tg {
@@ -1238,6 +1250,22 @@ export const styles = css`
     margin-top: var(--wk-s3);
     text-align: center;
   }
+  /* v0.6: what rang a timer alarm ("Pasta: Kitchen speaker finished"). */
+  .r-det {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--wk-s2);
+    margin-top: var(--wk-s2);
+    font-size: var(--wk-fs-name);
+    font-weight: 500;
+    text-align: center;
+  }
+  .r-det svg {
+    flex: none;
+    width: var(--wk-icon);
+    height: var(--wk-icon);
+  }
   .r-btns {
     display: flex;
     flex-direction: column;
@@ -1293,7 +1321,7 @@ export const styles = css`
     display: grid;
     container-type: inline-size;
     grid-template-columns: minmax(0, 1fr) min(var(--wk-ring-btns-bed), var(--wk-ring-btns-share));
-    grid-template-rows: auto 1fr auto auto;
+    grid-template-rows: auto 1fr auto auto auto;
     column-gap: var(--wk-s6);
     align-items: center;
     padding: var(--wk-s5) var(--wk-s6);
@@ -1301,6 +1329,7 @@ export const styles = css`
   .ring.wide .r-top,
   .ring.wide .r-time,
   .ring.wide .r-sub,
+  .ring.wide .r-det,
   .ring.wide .r-foot {
     grid-column: 1;
     margin: 0;
@@ -1312,9 +1341,12 @@ export const styles = css`
   .ring.wide .r-foot {
     margin-top: var(--wk-s2);
   }
+  .ring.wide .r-det {
+    justify-content: flex-start;
+  }
   .ring.wide .r-btns {
     grid-column: 2;
-    grid-row: 1 / 5;
+    grid-row: 1 / 6;
     margin: 0;
     padding: 0;
     justify-content: center;

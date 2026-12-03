@@ -27,10 +27,11 @@ export function renderRinging(app: WakeupApp, person: Person): TemplateResult {
   return html`<div
     class="ring ${app.layout === "bedside" ? "wide" : ""} ${app.isPanel ? "in-panel" : ""}"
     role="alertdialog"
-    aria-label="${ring.name} for ${person.name}"
+    aria-label="${ring.name} for ${person.name}${ring.detail ? `: ${ring.detail}` : ""}"
   >
     <div class="r-top">${icon("alarm")} <span>${person.name} · ${ring.name}</span></div>
     <div class="r-time num">${clock(app.now, app.zone)}</div>
+    ${ring.detail ? html`<div class="r-det" data-detail>${icon("timer")} ${ring.detail}</div>` : nothing}
     <div class="r-sub">${status}</div>
     <div class="r-btns">
       ${(snoozeOn && left > 0) || snoozed

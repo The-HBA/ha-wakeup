@@ -4,6 +4,7 @@ import type { ActionConfig, ActionKind, AlarmView, EventTriggerConfig, Person, P
 import type { IconName } from "./icons";
 import { entityName } from "./entity-picker";
 import { clock, daysOf, minutesText, offsetText, plural, two, weekdayOf } from "./format";
+import { countdownLine, runningEnds, shownEnds } from "./countdown";
 
 export function triggers(app: WakeupApp): TriggerView[] {
   return app.snapshot?.hub.triggers ?? [];
@@ -25,7 +26,7 @@ export function placeByName(app: WakeupApp, name: string): PlaceView | undefined
 }
 
 export function triggerIcon(config: TriggerConfig): IconName {
-  if (config.kind === "event") return "bolt";
+  if (config.kind === "event") return isTimerConfig(config.trigger) ? "timer" : "bolt";
   return config.entity.startsWith("sun.") ? "sun" : "clock";
 }
 
@@ -41,7 +42,8 @@ export function triggerReads(app: WakeupApp, config: TriggerConfig): string {
   }
   const t = config.trigger;
   if (isTimerConfig(t)) {
-    return `When ${t.target.entity_id.map((e) => entityName(app.hass, e)).join(" or ")} finishes`;
+    const names = t.target.entity_id.map((e) => entityName(app.hass, e)).join(" or ");
+    return t.platform === "timer_list.timer_finished" ? `When a timer of ${names} finishes` : `When ${names} finishes`;
   }
   const entity = Array.isArray(t.entity_id) ? t.entity_id[0] : t.entity_id;
   const name = entityName(app.hass, entity ?? "");
@@ -112,8 +114,15 @@ export function actionTime(offset: number): string {
 export function whenLine(app: WakeupApp, alarm: AlarmView): string {
   const when = alarm.config.when;
   if (when.kind === "clock") return "Set time";
-  if (when.kind === "countdown") return `Countdown, ${when.minutes} min`; // P6.S4 draws countdown rows
+  if (when.kind === "countdown") return countdownLine(alarm.minutes ?? when.minutes, shownEnds(alarm), app.now);
   if (alarm.held) return offsetText(alarm.offset ?? when.offset, triggerById(app, when.trigger)?.config.label ?? "its trigger");
+  const timer = timerTrigger(app, alarm);
+  if (timer) {
+    // "When Kitchen timer finishes", "5 min after Kitchen timer finishes" (DESIGN.md "v0.6 screens" 1).
+    const reads = triggerReads(app, timer.config);
+    const offset = alarm.offset ?? when.offset;
+    return offset ? `${minutesText(offset)} after ${reads.replace(/^When /, "")}` : reads;
+  }
   const name = alarm.effective.trigger_name ?? triggerById(app, when.trigger)?.name ?? "a deleted trigger";
   const place = alarm.effective.trigger && alarm.effective.trigger !== when.trigger ? " (your place)" : "";
   return offsetText(alarm.offset ?? when.offset, `${name}${place}`);
@@ -141,6 +150,14 @@ export function resolveTrigger(
 /** The person's alarms held off while their place is `place` (the Settings hint, DESIGN.md v0.4 10). */
 export function heldIn(app: WakeupApp, person: Person, place: string | null): AlarmView[] {
   return person.alarms.filter((a) => a.config.when.kind === "trigger" && !!resolveTrigger(app, person, a.config.when.trigger, place).held);
+}
+
+/** The timer trigger an alarm rings on (after the place rule), or undefined. */
+export function timerTrigger(app: WakeupApp, alarm: AlarmView): TriggerView | undefined {
+  const when = alarm.config.when;
+  if (when.kind !== "trigger") return undefined;
+  const t = triggerById(app, alarm.effective.trigger ?? when.trigger);
+  return t?.config.kind === "event" && isTimerConfig(t.config.trigger) ? t : undefined;
 }
 
 /** The alarm is on an event trigger (no known next time). */
@@ -181,6 +198,11 @@ const DAY = 86_400_000;
  */
 export function ringMs(app: WakeupApp, person: Person, draft: Draft): number | null {
   const saved = draft.id ? person.alarms.find((a) => a.config.id === draft.id) : undefined;
+  if (draft.whenKind === "countdown") {
+    // A countdown rings when it ends: the saved end while it runs, else its length from now.
+    const ends = saved ? runningEnds(saved, app.now) : null;
+    return ends ? Date.parse(ends) : app.now + draft.minutes * MINUTE;
+  }
   if (draft.whenKind === "clock") {
     const time = `${two(draft.hour)}:${two(draft.minute)}`;
     const days = daysOf(draft.repeat, draft.days);

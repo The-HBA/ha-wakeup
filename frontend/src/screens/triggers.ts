@@ -5,7 +5,7 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { TrigDraft, WakeupApp } from "../app";
-import type { EventTriggerConfig, Person, PlaceView, TriggerConfig, TriggerView, WithoutId } from "../types";
+import type { EventTriggerConfig, Person, PlaceView, TimerTriggerConfig, TriggerConfig, TriggerView, WithoutId } from "../types";
 import { entityName, type EntityFilter } from "../entity-picker";
 import { listWords, plural, whenText } from "../format";
 import { heldBy, missingTwin } from "../held";
@@ -15,6 +15,16 @@ import { isTimerConfig, placeName, triggerIcon, triggerReads, triggers } from ".
 
 const PREVIEW_PAUSE_MS = 500;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^\d{2}:\d{2}(:\d{2})?$/;
+
+/** Timer helpers and timer lists (a satellite's voice timers), for "A timer finishes" (v0.6). */
+export const TIMER_ENTITY: EntityFilter = (id) => id.startsWith("timer.") || id.startsWith("timer_list.");
+
+/** The trigger platform of a timer entity, or null for any other entity. */
+export function timerPlatform(entity: string): TimerTriggerConfig["platform"] | null {
+  if (entity.startsWith("timer.")) return "timer.finished";
+  if (entity.startsWith("timer_list.")) return "timer_list.timer_finished";
+  return null;
+}
 
 /** Entities that hold a time: timestamp sensors, sun, input_datetime, time (DESIGN.md v0.3 10). */
 export const TIME_ENTITY: EntityFilter = (id, attrs) => {
@@ -32,6 +42,11 @@ function timeAttributes(app: WakeupApp, entity: string): string[] {
 
 function nextLine(app: WakeupApp, t: TriggerView): TemplateResult {
   const used = t.used_by.length ? `Used by ${plural(t.used_by.length, "alarm")}` : "Not used";
+  if (t.config.kind === "event" && isTimerConfig(t.config.trigger)) {
+    // "Not known ahead", "running, finishes 14:32" or "2 running" (DESIGN.md "v0.6 screens" 4).
+    const value = t.error ?? (t.value && t.value !== "idle" && t.value !== "0 running" ? t.value : "Not known ahead");
+    return html`<span class="${t.error ? "warn" : "acc"}">${value}</span> · ${used}`;
+  }
   if (t.config.kind === "event") return html`<span class="acc">When it happens</span> · ${used}`;
   if (t.error) return html`<span class="warn">${t.error}</span> · ${used}`;
   if (!t.next) return html`No time yet · ${used}`;
@@ -235,6 +250,7 @@ export function openTrigger(app: WakeupApp, index: number | null, preset: { plac
     value: "on",
     forMinutes: 0,
     preview: null,
+    when: "state",
   };
   const c = view?.config;
   if (c) {
@@ -246,7 +262,7 @@ export function openTrigger(app: WakeupApp, index: number | null, preset: { plac
       draft.entity = c.entity;
       draft.attribute = c.attribute ?? "";
     } else if (isTimerConfig(c.trigger)) {
-      // The "A timer finishes" form comes with P6.S4; until then the timer shows in the entity box.
+      draft.when = "timer";
       draft.entity = c.trigger.target.entity_id[0] ?? "";
       draft.timer = c.trigger;
     } else {
@@ -255,6 +271,7 @@ export function openTrigger(app: WakeupApp, index: number | null, preset: { plac
       draft.entity = (Array.isArray(t.entity_id) ? t.entity_id[0] : t.entity_id) ?? "";
       draft.forMinutes = (t.for?.hours ?? 0) * 60 + (t.for?.minutes ?? 0);
       if (t.platform === "numeric_state") {
+        draft.when = "number";
         draft.op = t.above !== undefined ? "above" : "below";
         draft.value = String(t.above ?? t.below ?? "");
       } else {
@@ -274,8 +291,13 @@ function draftTrigger(d: TrigDraft, place: string | null): WithoutId<TriggerConf
   if (!label || !d.entity) return null;
   const base = { ...(d.id ? { id: d.id } : {}), label, place };
   if (d.kind === "entity_time") return { ...base, kind: "entity_time", entity: d.entity, attribute: d.attribute || null };
-  // Never turn a timer trigger into a state trigger on the timer (it would never fire).
-  if (d.timer && d.timer.target.entity_id[0] === d.entity) return { ...base, kind: "event", trigger: d.timer };
+  if (d.when === "timer") {
+    // A timer helper or a timer list (#62); the other timers of a saved one stay while its first is unchanged.
+    const platform = timerPlatform(d.entity);
+    if (!platform) return null;
+    if (d.timer && d.timer.platform === platform && d.timer.target.entity_id[0] === d.entity) return { ...base, kind: "event", trigger: d.timer };
+    return { ...base, kind: "event", trigger: { platform, target: { entity_id: [d.entity] }, options: {} } };
+  }
   let trigger: EventTriggerConfig;
   // Keep what the form does not show (from, more entities, the other bound, seconds) when unchanged.
   // Only when it still reads the same first entity (a `from` state belongs to that entity).
@@ -406,12 +428,42 @@ function placeLine(app: WakeupApp, d: TrigDraft): string {
   return `Alarms on ${label} use this one while their person is in ${where}.${used}`;
 }
 
+/** "When" of an event trigger: a state changes, a number, a timer finishes (DESIGN.md "v0.6 screens" 5). */
+function eventWhen(app: WakeupApp, d: TrigDraft): TemplateResult {
+  const choices: { value: TrigDraft["when"]; label: string }[] = [
+    { value: "state", label: "A state changes" },
+    { value: "number", label: "A number" },
+    { value: "timer", label: "A timer finishes" },
+  ];
+  const pick = (when: TrigDraft["when"]): void => {
+    if (when === d.when) return;
+    // The entity box keeps a fitting entity only: a timer for a timer, anything else for the others.
+    const fits = when === "timer" ? !!timerPlatform(d.entity) : !timerPlatform(d.entity);
+    set(app, { when, op: when === "number" ? "above" : "to", value: when === "state" ? "on" : "", entity: fits ? d.entity : "" });
+  };
+  return html`<span class="lbl">When</span>
+    <div class="chips" role="radiogroup" aria-label="When">
+      ${choices.map(
+        (c) => html`<button class="rep ${d.when === c.value ? "on" : ""}" role="radio" aria-checked=${d.when === c.value ? "true" : "false"}
+          data-when=${c.value} @click=${() => pick(c.value)}>${c.label}</button>`,
+      )}
+    </div>`;
+}
+
+/** The timer note; the voice timers of a satellite only when the home has timer lists. */
+function timerNote(app: WakeupApp): string {
+  const lists = Object.keys(app.hass?.states ?? {}).some((id) => id.startsWith("timer_list."));
+  const which = lists ? "Timer helpers, and the voice timers of a satellite (Home Assistant 2026.12 or newer)." : "Timer helpers.";
+  return `${which} An alarm on it rings each time a timer finishes; a cancelled timer never rings.`;
+}
+
 export function renderTriggerForm(app: WakeupApp): TemplateResult {
   const d = app.trigDraft;
   if (!d) return html``;
   const attrs = d.kind === "entity_time" && d.entity ? timeAttributes(app, d.entity) : [];
   const unit = app.hass?.states?.[d.entity]?.attributes.unit_of_measurement;
   const used = d.index === null ? 0 : (triggers(app)[d.index]?.used_by.length ?? 0);
+  const timer = d.kind === "event" && d.when === "timer";
   return html`<div class="ebar sh">
       <button class="lnk" @click=${() => app.closeSheet()}>Cancel</button>
       <h2>${d.index === null ? "Add trigger" : "Change trigger"}</h2>
@@ -428,14 +480,15 @@ export function renderTriggerForm(app: WakeupApp): TemplateResult {
           { value: "event", label: "When something happens" },
         ],
         d.kind,
-        (v) => set(app, { kind: v, entity: "", attribute: "", preview: null }),
+        (v) => set(app, { kind: v, entity: "", attribute: "", preview: null, when: "state", op: "to", value: "on" }),
         "Kind",
       )}
-      <span class="lbl">Entity</span>
+      ${d.kind === "event" ? eventWhen(app, d) : nothing}
+      <span class="lbl">${timer ? "Timer" : "Entity"}</span>
       <wk-entity-picker
-        label="Entity"
+        label=${timer ? "Timer" : "Entity"}
         .source=${app.states}
-        .filter=${d.kind === "entity_time" ? TIME_ENTITY : null}
+        .filter=${d.kind === "entity_time" ? TIME_ENTITY : timer ? TIMER_ENTITY : null}
         .value=${d.entity}
         @picked=${(e: CustomEvent<{ value: string }>) => {
           const entity = e.detail.value;
@@ -456,23 +509,25 @@ export function renderTriggerForm(app: WakeupApp): TemplateResult {
               </select>
               ${icon("down")}
             </div>`
-        : html`<span class="lbl">When it</span>
-            ${segments(
-              [
-                { value: "to", label: "changes to" },
-                { value: "above", label: "goes above" },
-                { value: "below", label: "goes below" },
-              ],
-              d.op,
-              (v) => set(app, { op: v, value: v === "to" ? "on" : "" }),
-              "When it",
-            )}
-            <input class="in" aria-label="Value" inputmode=${d.op === "to" ? "text" : "decimal"}
-              placeholder=${d.op === "to" ? "on" : typeof unit === "string" ? `a number in ${unit}` : "a number"}
-              .value=${d.value} @input=${(e: Event) => set(app, { value: (e.target as HTMLInputElement).value.trim() })} />
-            <span class="lbl">For at least</span>
-            ${stepper(d.forMinutes, "For at least, minutes", 0, 240, 1, (v) => set(app, { forMinutes: v }), "min")}
-            <div class="s">Its time is not known ahead: alarms on it ring after it happens, inside their own time window.</div>`}
+        : timer
+          ? html`<div class="s" data-note="timer">${timerNote(app)}</div>`
+          : html`${d.when === "number"
+                ? segments(
+                    [
+                      { value: "above", label: "goes above" },
+                      { value: "below", label: "goes below" },
+                    ],
+                    d.op === "below" ? "below" : "above",
+                    (v) => set(app, { op: v }),
+                    "When it",
+                  )
+                : html`<span class="lbl">Changes to</span>`}
+              <input class="in" aria-label="Value" inputmode=${d.op === "to" ? "text" : "decimal"}
+                placeholder=${d.op === "to" ? "on" : typeof unit === "string" ? `a number in ${unit}` : "a number"}
+                .value=${d.value} @input=${(e: Event) => set(app, { value: (e.target as HTMLInputElement).value.trim() })} />
+              <span class="lbl">For at least</span>
+              ${stepper(d.forMinutes, "For at least, minutes", 0, 240, 1, (v) => set(app, { forMinutes: v }), "min")}
+              <div class="s">Its time is not known ahead: alarms on it ring after it happens, inside their own time window.</div>`}
       <span class="lbl">Place</span>
       ${placeChips(app, d)}
       <div class="s now">${d.preview ? `${d.preview} ` : ""}${placeLine(app, d)}</div>

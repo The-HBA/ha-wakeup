@@ -47,6 +47,7 @@ import { refreshAsleepCheck, renderAsleepForm } from "./screens/asleep";
 import { renderSettings, renderLook } from "./screens/settings";
 import { renderPicker, renderRestore } from "./screens/people";
 import { openSetup, renderSetup, wantsSetup, type SetupFlow } from "./screens/setup";
+import { anyCounting } from "./countdown";
 
 /** The parts of Home Assistant's `hass` object the view uses. */
 export interface HassConnection {
@@ -92,12 +93,14 @@ export const TABS: { tab: Tab; label: string }[] = [
 export interface Draft {
   id: string | null;
   name: string;
-  whenKind: "clock" | "trigger";
+  whenKind: "clock" | "trigger" | "countdown";
   hour: number;
   minute: number;
   trigger: string | null;
   /** Whole minutes, 0 or more; `before` makes it negative. */
   offset: number;
+  /** A countdown's length, 1..720 minutes (v0.6). */
+  minutes: number;
   before: boolean;
   repeat: Repeat;
   days: Weekday[];
@@ -163,7 +166,9 @@ export interface TrigDraft {
   preview: string | null;
   /** The event trigger as it was: fields the form does not show (from, more entities, seconds) are kept. */
   orig?: EventTriggerConfig;
-  /** A timer trigger as it was: kept unchanged while the entity box still shows its first timer (its form comes with P6.S4). */
+  /** "When" of an event trigger (v0.6): a state changes, a number, or a timer finishes. */
+  when: "state" | "number" | "timer";
+  /** A timer trigger as it was: its other entities are kept while the first is unchanged. */
   timer?: TimerTriggerConfig;
 }
 
@@ -410,13 +415,17 @@ export class WakeupApp extends LitElement {
     this.toggleAttribute("tight", width < TIGHT_WIDTH);
   }
 
-  /** Tick at each minute change (at most every 30 s) while the page is visible. */
+  /**
+   * Tick at each minute change (at most every 30 s) while the page is visible; each second while a
+   * countdown runs (its live "18:42 left", DESIGN.md "v0.6 screens" 1).
+   */
   private schedule(): void {
     window.clearTimeout(this.timer);
     if (!this.isConnected || document.visibilityState === "hidden") return;
     this.now = Date.now();
-    const toMinute = 60_000 - (this.now % 60_000) + 50;
-    this.timer = window.setTimeout(() => this.schedule(), Math.min(TICK_MS, toMinute));
+    const counting = this.people.some((p) => anyCounting(p.alarms, this.now));
+    const toNext = counting ? 1_000 - (this.now % 1_000) + 20 : 60_000 - (this.now % 60_000) + 50;
+    this.timer = window.setTimeout(() => this.schedule(), Math.min(TICK_MS, toNext));
   }
 
   // ----- the subscription -----
@@ -462,8 +471,11 @@ export class WakeupApp extends LitElement {
     // While the entry reloads, keep the last full snapshot.
     if (!snapshot.loaded && this.snapshot) return;
     const first = !this.snapshot;
+    const counting = this.people.some((p) => anyCounting(p.alarms, this.now));
     this.snapshot = snapshot;
     this.pending = {};
+    // A countdown started or stopped: tick each second, or back to each minute.
+    if (counting !== this.people.some((p) => anyCounting(p.alarms, this.now))) this.schedule();
     if (first) this.tabFromUrl();
     if (!this.flow && !this.flowClosed && wantsSetup(this)) openSetup(this);
   }

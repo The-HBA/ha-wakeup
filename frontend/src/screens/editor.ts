@@ -32,15 +32,20 @@ import { entriesRight, entriesSummary, renderEntries } from "./entries";
 import { asleepNowText } from "./asleep";
 import { extraKind } from "../asleep";
 import { addNamedSet, openSet } from "./sets";
-import { resolveTrigger, ringMs, triggerById, triggers } from "../words";
+import { isTimerConfig, resolveTrigger, ringMs, triggerById, triggerReads, triggers } from "../words";
 import type { PickItem } from "../entity-picker";
 import { whenText } from "../format";
+import { runningEnds } from "../countdown";
 import { ALEXA_SOUNDS, alexaLabel, hasVolume, isAlexaSound, noVolumeText } from "./devices";
 
 const OFFSET_MAX = 720;
 /** The sections that fold (Q17); the first card (name, when, repeat) always stays open. */
 export const SECTIONS = ["asleep", "devices", "ring", "actions"] as const;
 const DURATIONS: RingMinutes[] = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, "indefinite"];
+/** A countdown's length (v0.6): 1..720 minutes; a new one starts at 20; the chips (DESIGN.md "v0.6 screens" 2). */
+const COUNTDOWN_START = 20;
+const COUNTDOWN_MAX = 720;
+const COUNTDOWN_CHIPS = [10, 20, 30, 45, 60, 90];
 
 
 function set(app: WakeupApp, changes: Partial<Draft>): void {
@@ -61,6 +66,7 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
       trigger: null,
       offset: 0,
       before: false,
+      minutes: COUNTDOWN_START,
       repeat: "once",
       days: [],
       window: null,
@@ -82,12 +88,13 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
   return {
     id: c.id,
     name: c.name,
-    whenKind: c.when.kind === "countdown" ? "clock" : c.when.kind, // the Countdown segment comes in P6.S4
+    whenKind: c.when.kind,
     hour: hour || 0,
     minute: minute || 0,
     trigger: c.when.kind === "trigger" ? c.when.trigger : null,
     offset: Math.abs(offset),
     before: offset < 0,
+    minutes: c.when.kind === "countdown" ? (alarm.minutes ?? c.when.minutes) : COUNTDOWN_START,
     repeat: alarm.repeat,
     days: alarm.repeat === "custom" ? dayNames(c.days) : [],
     window: c.window,
@@ -129,6 +136,12 @@ function preview(app: WakeupApp, person: Person, draft: Draft): TemplateResult |
   const { trigger, held } = resolveTrigger(app, person, draft.trigger);
   if (held) return nothing;
   if (!trigger) return nothing;
+  if (trigger.config.kind === "event" && isTimerConfig(trigger.config.trigger)) {
+    // Every finish rings (#62): "Rings each time Kitchen timer finishes; a cancelled timer never rings."
+    const what = triggerReads(app, trigger.config).replace(/^When /, "");
+    return html`<div class="s">Rings ${draft.offset ? `${minutesText(draft.offset)} after` : "each time"} ${what}${draft.offset ? ", each time" : ""}; a
+      cancelled timer never rings.</div>`;
+  }
   if (trigger.config.kind === "event") {
     return html`<div class="s">Rings ${draft.offset ? `${minutesText(draft.offset)} after` : "when"} ${trigger.name} happens; its time is not known ahead.</div>`;
   }
@@ -231,6 +244,58 @@ function whenTrigger(app: WakeupApp, person: Person, draft: Draft): TemplateResu
             : html`<div class="s">Off: it rings whenever the trigger happens.</div>`}
         </div>`
       : nothing}`;
+}
+
+// ----- when: a countdown (v0.6, DESIGN.md "v0.6 screens" 2) -----
+
+/**
+ * The When segments. A new alarm switched to Countdown starts with "Always ring (no conditions)"
+ * (ARCHITECTURE.md "Countdown alarms": a nap often fails a night-time asleep check); switched
+ * back while those are untouched, it gets the person's defaults again.
+ */
+export function pickWhen(app: WakeupApp, draft: Draft, kind: Draft["whenKind"]): void {
+  const changes: Partial<Draft> = { whenKind: kind };
+  if (!draft.id) {
+    const always = !draft.ring_asleep && !!draft.conditions && "none" in draft.conditions;
+    if (kind === "countdown" && draft.ring_asleep && draft.conditions === null) Object.assign(changes, { ring_asleep: false, conditions: { none: true } });
+    else if (kind !== "countdown" && draft.whenKind === "countdown" && always) Object.assign(changes, { ring_asleep: true, conditions: null });
+  }
+  set(app, changes);
+}
+
+/** "Ring after": the minutes (− and + step 1 under 10, else 5), the chips, and what switching on does. */
+function whenCountdown(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
+  const saved = draft.id ? person.alarms.find((a) => a.config.id === draft.id) : undefined;
+  const ends = saved ? runningEnds(saved, app.now) : null;
+  const name = draft.name.trim() || "Countdown";
+  const step = (dir: number): number => (draft.minutes < 10 || (dir < 0 && draft.minutes <= 10) ? 1 : 5);
+  const change = (v: number): void => set(app, { minutes: Math.min(COUNTDOWN_MAX, Math.max(1, v)) });
+  let state: TemplateResult;
+  if (ends) {
+    const moved = saved && (saved.minutes ?? draft.minutes) !== draft.minutes ? " A new length counts from the next start." : "";
+    state = html`Running now: rings at <b class="acc">${clock(ends, app.zone)}</b>.${moved}`;
+  } else if (!draft.id) {
+    state = html`Saving starts it: rings at <b class="acc">${clock(app.now + draft.minutes * 60_000, app.zone)}</b>.`;
+  } else {
+    state = html`Off now: switch it on in the list to start it.`;
+  }
+  return html`<div class="f" data-section="countdown">
+    <span class="lbl">Ring after</span>
+    <div class="stepper" role="group" aria-label="Ring after, minutes">
+      <button class="ib" aria-label="Less" ?disabled=${draft.minutes <= 1} @click=${() => change(draft.minutes - step(-1))}>${icon("minus")}</button>
+      <span class="sv num" aria-live="polite">${draft.minutes}<small>min</small></span>
+      <button class="ib" aria-label="More" ?disabled=${draft.minutes >= COUNTDOWN_MAX} @click=${() => change(draft.minutes + step(1))}>${icon("plus")}</button>
+    </div>
+    <div class="chips" role="radiogroup" aria-label="Ring after">
+      ${COUNTDOWN_CHIPS.map(
+        (m) => html`<button class="rep ${draft.minutes === m ? "on" : ""}" role="radio" aria-checked=${draft.minutes === m ? "true" : "false"}
+          @click=${() => change(m)}>${m}</button>`,
+      )}
+    </div>
+    <div class="s">
+      Starts when you switch it on (here, a dashboard or "turn on ${name}" by voice), then rings once and switches off. ${state}
+    </div>
+  </div>`;
 }
 
 // ----- repeat -----
@@ -563,6 +628,7 @@ function extrasWords(person: Person, draft: Draft): string {
 }
 
 function asleepSummary(person: Person, draft: Draft): string {
+  if (!draft.ring_asleep && extraKind(draft.conditions) === "none") return "Always ring (no conditions)";
   return `${draft.ring_asleep ? "While asleep" : "Awake or asleep"} · ${extrasWords(person, draft)}`;
 }
 
@@ -600,12 +666,20 @@ function ringsOnlyWhen(app: WakeupApp, person: Person, draft: Draft): TemplateRe
     });
   };
   const may = app.mayChange(person);
+  const always = !draft.ring_asleep && kind === "none";
   const body = (): TemplateResult => html`<div class="card form" data-section="asleep">
+    ${always
+      ? html`<div class="f" data-always>
+          <div class="pn">Always ring (no conditions)</div>
+          <div class="s">${draft.whenKind === "countdown" ? "New countdowns ring without asleep conditions; " : ""}switch on Ring only while asleep, or choose
+            conditions below, to change that.</div>
+        </div>`
+      : nothing}
     <div class="f row0">
       <span class="pn">Ring only while asleep</span>
       ${toggle(draft.ring_asleep, "Ring only while asleep", (v) => set(app, { ring_asleep: v }))}
     </div>
-    <div class="f s ${draft.ring_asleep ? "" : "warn"}" data-asleep-line>
+    <div class="f s ${draft.ring_asleep || always ? "" : "warn"}" data-asleep-line>
       ${draft.ring_asleep
         ? html`${asleepNowText(app, person)} Change it in Settings, Asleep.`
         : html`${icon("info")} Off: it rings even when ${person.name} is awake.`}
@@ -676,9 +750,12 @@ function changesOf(app: WakeupApp, draft: Draft): AllCommands["wakeup/alarm/upda
     when:
       draft.whenKind === "clock"
         ? { kind: "clock", time: `${two(draft.hour)}:${two(draft.minute)}` }
-        : { kind: "trigger", trigger: draft.trigger ?? "", offset },
-    repeat: draft.repeat,
-    days: draft.repeat === "custom" ? dayNumbers(draft.days) : [],
+        : draft.whenKind === "countdown"
+          ? { kind: "countdown", minutes: draft.minutes }
+          : { kind: "trigger", trigger: draft.trigger ?? "", offset },
+    // A countdown rings once (ARCHITECTURE.md "Countdown alarms"): no repeat, no days.
+    repeat: draft.whenKind === "countdown" ? "once" : draft.repeat,
+    days: draft.whenKind !== "countdown" && draft.repeat === "custom" ? dayNumbers(draft.days) : [],
     window: draft.whenKind === "trigger" && event ? draft.window : null,
     ring_asleep: draft.ring_asleep,
     conditions: draft.conditions,
@@ -706,6 +783,7 @@ async function save(app: WakeupApp, person: Person, draft: Draft): Promise<void>
   const changes = changesOf(app, draft);
   const name = changes.name ?? "";
   if (!name && draft.whenKind === "trigger") changes.name = triggerById(app, draft.trigger)?.config.label ?? "Alarm";
+  if (!name && draft.whenKind === "countdown") changes.name = "Countdown"; // a countdown needs a name (#73)
   let ok: unknown;
   if (draft.id) {
     ok = await app.call("wakeup/alarm/update", { person: person.id, alarm: draft.id, changes });
@@ -716,7 +794,10 @@ async function save(app: WakeupApp, person: Person, draft: Draft): Promise<void>
   if (ok) {
     app.draft = null;
     app.setUi("alarmSetName", null);
-    app.toast(draft.id ? "Alarm saved" : draft.whenKind === "clock" ? `Alarm set for ${two(draft.hour)}:${two(draft.minute)}` : "Alarm added");
+    let done = draft.id ? "Alarm saved" : "Alarm added";
+    if (!draft.id && draft.whenKind === "clock") done = `Alarm set for ${two(draft.hour)}:${two(draft.minute)}`;
+    if (!draft.id && draft.whenKind === "countdown") done = `${changes.name || "Countdown"} started: rings at ${clock(app.now + draft.minutes * 60_000, app.zone)}`;
+    app.toast(done);
   }
 }
 
@@ -739,7 +820,7 @@ function whenCard(app: WakeupApp, person: Person, draft: Draft): TemplateResult 
         id="wk-name"
         class="in"
         .value=${draft.name}
-        placeholder=${draft.whenKind === "trigger" ? (triggerById(app, draft.trigger)?.config.label ?? "Alarm") : "Alarm"}
+        placeholder=${draft.whenKind === "trigger" ? (triggerById(app, draft.trigger)?.config.label ?? "Alarm") : draft.whenKind === "countdown" ? "Countdown" : "Alarm"}
         maxlength="40"
         @input=${(e: Event) => set(app, { name: (e.target as HTMLInputElement).value })}
       />
@@ -750,19 +831,23 @@ function whenCard(app: WakeupApp, person: Person, draft: Draft): TemplateResult 
         [
           { value: "clock", label: "Time" },
           { value: "trigger", label: "Trigger" },
+          { value: "countdown", label: "Countdown" },
         ],
         draft.whenKind,
-        (v) => set(app, { whenKind: v }),
+        (v) => pickWhen(app, draft, v),
         "When",
       )}
       ${draft.whenKind === "clock" ? clockBoxes(app, draft) : nothing}
     </div>
     ${draft.whenKind === "trigger" ? whenTrigger(app, person, draft) : nothing}
-    <div class="f">
-      <span class="lbl">Repeat</span>
-      ${repeat(app, draft)}
-      ${draft.whenKind === "trigger" ? html`<div class="s">Repeat days count the day it rings.</div>` : nothing}
-    </div>
+    ${draft.whenKind === "countdown" ? whenCountdown(app, person, draft) : nothing}
+    ${draft.whenKind === "countdown"
+      ? nothing
+      : html`<div class="f">
+          <span class="lbl">Repeat</span>
+          ${repeat(app, draft)}
+          ${draft.whenKind === "trigger" ? html`<div class="s">Repeat days count the day it rings.</div>` : nothing}
+        </div>`}
   </div>`;
 }
 

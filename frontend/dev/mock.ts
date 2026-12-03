@@ -22,6 +22,8 @@
  * actplaces=<place ids>, actnewplace=<name> (with action), setupmore=1 (setup=5), setupplace=<name> (setup=6),
  * whereis=<place id> (Alex's place; default p_b).
  * v0.5 (P5.S7): fit=1 (Fajr, a2, with two devices and two actions: the big-screen editor's check).
+ * v0.6 (P6.S4): v06=1 (countdowns c1 Nap running and c2 Long nap off, a6 Pasta on a timer, timer
+ * triggers), ring=timer, whenkind=countdown (with editor=new), trigwhen=timer (with trigger).
  */
 import "../src/index";
 import type { WakeupApp, Tab } from "../src/app";
@@ -58,15 +60,26 @@ import { openEntry } from "../src/screens/entries";
 import { openSet } from "../src/screens/sets";
 import { addAnother, openSetup, setupNext } from "../src/screens/setup";
 import { openAsleep } from "../src/screens/asleep";
-import { SECTIONS } from "../src/screens/editor";
+import { pickWhen, SECTIONS } from "../src/screens/editor";
 
 const params = new URLSearchParams(window.location.search);
 
-// A fixed clock, so screenshots show the same times (Tuesday 22:14, UTC+3).
+// v0.6 (P6.S4): `v06=1` adds a running countdown (Nap), an off one (Long nap), an alarm on a timer
+// (Pasta) and two timer triggers; `ring=timer` rings Pasta. Made-up names (RULES.md 1).
+const v06 = !!params.get("v06") || params.get("ring") === "timer";
+
+// A fixed clock, so screenshots show the same times (Tuesday 22:14, UTC+3; v0.6 screens Wednesday 14:14).
 const realDateNow = Date.now.bind(Date);
 const startReal = realDateNow();
 const startFake = Date.parse(
-  params.get("now") ?? (params.get("ring") && params.get("ring") !== "none" ? "2026-12-02T06:02:00+03:00" : "2026-12-01T22:14:00+03:00"),
+  params.get("now") ??
+    (params.get("ring") === "timer"
+      ? "2026-12-02T18:41:00+03:00"
+      : params.get("ring") && params.get("ring") !== "none"
+        ? "2026-12-02T06:02:00+03:00"
+        : v06
+          ? "2026-12-02T14:14:18+03:00"
+          : "2026-12-01T22:14:00+03:00"),
 );
 Date.now = () => startFake + (realDateNow() - startReal);
 
@@ -119,6 +132,11 @@ add("tts.home_cloud", "unknown", "Home Cloud", {});
 add("vacuum.robot", "docked", "Robot vacuum", {}, "living");
 add("sensor.outdoor_lux", "640", "Outdoor light", { unit_of_measurement: "lx", device_class: "illuminance" });
 add("sensor.bedroom_temperature", "22.5", "Bedroom temperature", { unit_of_measurement: "°C" }, "bedroom");
+if (v06) {
+  add("timer.kitchen", "idle", "Kitchen timer", { duration: "0:10:00", editable: true }, "kitchen");
+  add("timer.tea", "idle", "Tea timer", { duration: "0:04:00", editable: true }, "kitchen");
+  add("timer_list.living_room_satellite", "2", "Living room satellite", {}, "living");
+}
 add("sun.sun", "below_horizon", "Sun", { next_rising: "2026-12-02T06:01:00+03:00", next_setting: "2026-12-02T16:58:00+03:00" });
 const prayerTimes: Record<string, [string, string]> = {
   fajr: ["2026-12-02T04:32:00+03:00", "2026-12-02T04:41:00+03:00"],
@@ -181,6 +199,26 @@ const hubTriggers: TriggerView[] = params.get("notriggers") || firstRun
         { id: "t_light", label: "Sunlight", place: null, kind: "event", trigger: { platform: "numeric_state", entity_id: "sensor.outdoor_lux", above: 2000 } },
         null,
       ),
+      ...(v06
+        ? [
+            trig(
+              { id: "t_kitchen", label: "Kitchen timer finishes", place: null, kind: "event", trigger: { platform: "timer.finished", target: { entity_id: ["timer.kitchen"] }, options: {} } },
+              null,
+              { value: "idle" },
+            ),
+            trig(
+              {
+                id: "t_voice",
+                label: "Living room voice timers",
+                place: null,
+                kind: "event",
+                trigger: { platform: "timer_list.timer_finished", target: { entity_id: ["timer_list.living_room_satellite"] }, options: {} },
+              },
+              null,
+              { value: "2 running" },
+            ),
+          ]
+        : []),
     ];
 
 // ----- devices -----
@@ -245,7 +283,7 @@ function devicesText(person: Person, config: AlarmConfig): string {
 }
 
 /** The AlarmView the integration would send for a config (simplified). */
-function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; sound?: string } = {}, old?: AlarmView): AlarmView {
+function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; sound?: string; ends?: string | null } = {}, old?: AlarmView): AlarmView {
   const when = config.when;
   const chosen = when.kind === "trigger" ? hubTriggers.find((t) => t.config.id === when.trigger) : undefined;
   // The place rule: a placed trigger follows the person's place to the same label there, else the alarm is held.
@@ -264,9 +302,18 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
     const [h, m] = when.time.split(":").map(Number);
     const d = new Date(Date.now());
     const today = Date.parse(`2026-12-01T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+03:00`);
-    next = new Date(today + (today < d.getTime() ? 86_400_000 : 0)).toISOString();
+    let ms = today;
+    while (ms < d.getTime()) ms += 86_400_000;
+    next = new Date(ms).toISOString();
   }
   const enabled = values.enabled ?? old?.enabled ?? true;
+  // A countdown runs while on: switching on starts it from now, off clears it (ARCHITECTURE.md "Countdown alarms").
+  let ends: string | null = null;
+  if (when.kind === "countdown" && enabled) {
+    ends = values.ends !== undefined ? values.ends : (old?.ends ?? null);
+    if (!ends || Date.parse(ends) <= Date.now()) ends = new Date(Date.now() + when.minutes * 60_000).toISOString();
+    next = ends;
+  }
   const d = person.defaults;
   return {
     config,
@@ -278,7 +325,7 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
     trigger: when.kind === "trigger" ? when.trigger : null,
     offset: when.kind === "trigger" ? when.offset : 0,
     minutes: when.kind === "countdown" ? when.minutes : null,
-    ends: null,
+    ends,
     effective: {
       trigger: trigger?.config.id ?? null,
       trigger_name: trigger?.name ?? null,
@@ -413,7 +460,16 @@ const alex: Person = {
   sound_on: {},
 };
 
-const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
+const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string; ends?: string | null }][] = [
+  ...(v06
+    ? ([
+        [
+          alarmConfig({ id: "c1", name: "Nap", when: { kind: "countdown", minutes: 20 }, repeat: "once", ring_asleep: false, conditions: { none: true },
+            devices: [{ device: "d1", sound: null, volume: null }] }),
+          { ends: "2026-12-02T14:32:00+03:00" },
+        ],
+      ] as [AlarmConfig, { enabled?: boolean; ends?: string | null }][])
+    : []),
   [
     alarmConfig({
       id: "a1",
@@ -494,6 +550,20 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
     }),
     { enabled: false },
   ],
+  ...(v06
+    ? ([
+        [
+          alarmConfig({ id: "a6", name: "Pasta", when: { kind: "trigger", trigger: "t_kitchen", offset: 0 }, ring_asleep: false, conditions: { none: true },
+            devices: [{ device: "d3", sound: null, volume: null }] }),
+          {},
+        ],
+        [
+          alarmConfig({ id: "c2", name: "Long nap", when: { kind: "countdown", minutes: 45 }, repeat: "once", ring_asleep: false, conditions: { none: true },
+            devices: [{ device: "d1", sound: null, volume: null }] }),
+          { enabled: false },
+        ],
+      ] as [AlarmConfig, { enabled?: boolean }][])
+    : []),
 ];
 alex.alarms = alexConfigs.map(([c, v]) => view(alex, c, v));
 alex.trash = [{ config: alarmConfig({ id: "a9", name: "Nap", when: { kind: "clock", time: "15:30" }, repeat: "once" }), time: "15:30", repeat: "once" }];
@@ -552,7 +622,25 @@ function refreshNext(person: Person): void {
 }
 
 const ringState = params.get("ring") ?? "none";
-if (ringState !== "none") {
+if (ringState === "timer") {
+  alex.state = "ringing";
+  alex.ring = {
+    ring_id: "r2",
+    name: "Pasta",
+    alarm: "a6",
+    kind: "trigger",
+    started: "2026-12-02T18:40:00+03:00",
+    deadline: "2026-12-02T19:10:00+03:00",
+    snooze_on: true,
+    snoozes: 0,
+    snooze_limit: 3,
+    snoozes_left: 3,
+    snoozed_until: null,
+    snooze_minutes: 5,
+    detail: "Kitchen timer finished",
+    devices: ["Echo Show"],
+  };
+} else if (ringState !== "none") {
   alex.state = ringState === "snoozed" ? "snoozed" : "ringing";
   alex.ring = {
     ring_id: "r1",
@@ -765,8 +853,20 @@ function answer(msg: Message): unknown {
       if (index < 0) throw { code: "not_found", message: "Alarm not found" };
       const old = person.alarms[index];
       const { enabled, sound, ...rest } = msg.changes as { enabled?: boolean; sound?: string } & Partial<AlarmConfig>;
-      person.alarms[index] = view(person, { ...old.config, ...rest }, { enabled, sound }, old);
+      // Off clears a countdown's end; on starts it anew when it is not running (view()).
+      person.alarms[index] = view(person, { ...old.config, ...rest }, { enabled, sound, ...(enabled === false ? { ends: null } : {}) }, old);
       return {};
+    }
+    case "wakeup/countdown/extend": {
+      const person = find(msg.person);
+      const alarm = person.alarms.find((a) => a.config.id === msg.alarm);
+      if (!alarm) throw { code: "not_found", message: "Alarm not found" };
+      if (!alarm.enabled || !alarm.ends || Date.parse(alarm.ends) <= Date.now()) {
+        throw { code: "not_allowed", message: `${alarm.config.name} is not counting down` };
+      }
+      const ends = new Date(Date.parse(alarm.ends) + Number(msg.minutes) * 60_000).toISOString();
+      person.alarms = person.alarms.map((a) => (a === alarm ? view(person, a.config, { ends }, a) : a));
+      return { ends };
     }
     case "wakeup/alarm/delete": {
       const person = find(msg.person);
@@ -1324,6 +1424,8 @@ async function main(): Promise<void> {
   await el.updateComplete;
   const editor = params.get("editor");
   if (editor) el.openEditor(editor === "new" ? null : editor);
+  // whenkind=countdown (v0.6, with editor=new): the Countdown segment chosen, as a tap does.
+  if (params.get("whenkind") === "countdown" && el.draft) pickWhen(el, el.draft, "countdown");
   // open=all|<sections>: the editor's sections unfolded (Q17; a saved alarm opens folded).
   const open = params.get("open");
   if (open && el.draft) el.draft = { ...el.draft, open: open === "all" ? [...SECTIONS] : open.split(",") };
@@ -1409,7 +1511,11 @@ async function main(): Promise<void> {
     openTrigger(el, trigger === "new" ? null : Number(trigger), preset);
     if (params.get("trignewplace") && el.trigDraft) el.trigDraft = { ...el.trigDraft, newPlace: params.get("trignewplace") };
     const kind = params.get("trigkind");
-    if (kind && el.trigDraft) el.trigDraft = { ...el.trigDraft, kind: kind as "event", label: "Sunlight", entity: "sensor.outdoor_lux", op: "above", value: "2000", forMinutes: 2 };
+    if (kind && el.trigDraft) el.trigDraft = { ...el.trigDraft, kind: kind as "event", label: "Sunlight", entity: "sensor.outdoor_lux", when: "number", op: "above", value: "2000", forMinutes: 2 };
+    // trigwhen=timer (v0.6): "A timer finishes" with the satellite's timer list chosen.
+    if (params.get("trigwhen") === "timer" && el.trigDraft) {
+      el.trigDraft = { ...el.trigDraft, kind: "event", label: "Living room voice timers", entity: "timer_list.living_room_satellite", when: "timer", op: "to", value: "" };
+    }
   }
   const action = params.get("action");
   if (action) openAction(el, action === "new" ? null : Number(action));

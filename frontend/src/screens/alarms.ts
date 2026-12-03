@@ -5,7 +5,8 @@ import type { AlarmView, Person } from "../types";
 import { clock, repeatText, until } from "../format";
 import { icon } from "../icons";
 import { avatar, section, toggle } from "../ui";
-import { heldText, isEvent, ringsLine, triggerById, whenLine } from "../words";
+import { heldText, isEvent, ringsLine, timerTrigger, triggerById, whenLine } from "../words";
+import { lengthText, leftText, nextCountdown, shownEnds } from "../countdown";
 
 /** "Night · in 1 h 53 min · Echo Show". */
 function nextText(app: WakeupApp, person: Person): string {
@@ -16,19 +17,57 @@ function nextText(app: WakeupApp, person: Person): string {
   return parts.join(" · ");
 }
 
+/** "18:42 left" (counting down), "+ 5 min" and "Cancel" while the next alarm is a running countdown. */
+function countdownChips(app: WakeupApp, person: Person): TemplateResult | typeof nothing {
+  const running = nextCountdown(person.next, person.alarms, app.now);
+  if (!running) return nothing;
+  const { alarm, ends } = running;
+  const name = alarm.config.name || "Countdown";
+  const extend = async (): Promise<void> => {
+    const answer = await app.call("wakeup/countdown/extend", { person: person.id, alarm: alarm.config.id, minutes: 5 });
+    if (answer && typeof answer.ends === "string") app.toast(`${name} rings at ${clock(answer.ends, app.zone)}`);
+  };
+  const cancel = async (): Promise<void> => {
+    const key = `alarm:${alarm.config.id}`;
+    app.pending = { ...app.pending, [key]: false };
+    const ok = await app.call("wakeup/alarm/update", { person: person.id, alarm: alarm.config.id, changes: { enabled: false } });
+    if (ok) app.toast(`${name} cancelled`);
+  };
+  return html`<div class="chips cdchips" role="group" aria-label="${name} countdown">
+    <span class="rep on cdleft num" role="timer" aria-label="${name}: ${leftText(ends, app.now)}">${icon("timer")} ${leftText(ends, app.now)}</span>
+    <button class="rep" data-action="extend" @click=${extend}>+ 5 min</button>
+    <button class="rep" data-action="cancel-countdown" @click=${cancel}>Cancel</button>
+  </div>`;
+}
+
 function nextCard(app: WakeupApp, person: Person): TemplateResult {
   const next = person.next;
   return html`<div class="hero">
     <div class="hero-l">Next alarm</div>
     <div class="hero-t num">${next ? clock(next.time, app.zone) : "--:--"}</div>
     <div class="hero-s">${nextText(app, person)}</div>
+    ${countdownChips(app, person)}
   </div>`;
+}
+
+/** The icon of a row's when line: a clock, a timer (countdowns and timer alarms) or a bolt. */
+function whenIcon(app: WakeupApp, alarm: AlarmView): TemplateResult {
+  const kind = alarm.config.when.kind;
+  if (kind === "clock") return icon("clock");
+  return icon(kind === "countdown" || timerTrigger(app, alarm) ? "timer" : "bolt");
 }
 
 /** The time shown in a row: the clock time, the next ring of a trigger alarm, "On event", or "--:--" (held). */
 function rowTime(app: WakeupApp, alarm: AlarmView): string {
   if (alarm.held) return "--:--";
-  if (alarm.config.when.kind === "clock") return alarm.time;
+  const when = alarm.config.when;
+  if (when.kind === "clock") return alarm.time;
+  if (when.kind === "countdown") {
+    // Running: the time it rings; off: its length (DESIGN.md "v0.6 screens" 1).
+    const ends = shownEnds(alarm);
+    return ends ? clock(ends, app.zone) : lengthText(alarm.minutes ?? when.minutes);
+  }
+  if (timerTrigger(app, alarm)) return "On timer";
   if (isEvent(app, alarm)) return "On event";
   if (alarm.next) return clock(alarm.next, app.zone);
   // Off: the time it would ring at, from the trigger's next time.
@@ -38,10 +77,13 @@ function rowTime(app: WakeupApp, alarm: AlarmView): string {
 
 /** The repeat, or an event alarm's window ("05:00 to 10:00"). */
 function rowRepeat(app: WakeupApp, alarm: AlarmView): string {
+  if (alarm.config.when.kind === "countdown") return "Once";
   const repeat = repeatText(alarm, app.now, app.zone);
   if (!isEvent(app, alarm)) return repeat;
   const w = alarm.config.window;
-  return w ? `${w.after} to ${w.before}` : repeat;
+  if (w) return `${w.after} to ${w.before}`;
+  // Every finish of a timer rings (#62); days still apply when set.
+  return timerTrigger(app, alarm) && alarm.repeat === "every_day" ? "Every time" : repeat;
 }
 
 export function alarmRow(app: WakeupApp, person: Person, alarm: AlarmView, compact = false): TemplateResult {
@@ -49,7 +91,7 @@ export function alarmRow(app: WakeupApp, person: Person, alarm: AlarmView, compa
   const on = app.val(key, alarm.enabled);
   const name = alarm.config.name || "Alarm";
   const time = rowTime(app, alarm);
-  const event = time === "On event";
+  const event = time === "On event" || time === "On timer";
   const when = alarm.config.when;
   const missing = when.kind === "trigger" && !triggerById(app, when.trigger);
   const error = alarm.error ?? heldText(app, person, alarm) ?? (missing ? "Its trigger was deleted: choose another one." : null);
@@ -65,7 +107,7 @@ export function alarmRow(app: WakeupApp, person: Person, alarm: AlarmView, compa
       <span class="s"><b class="nm">${name}</b> · ${rowRepeat(app, alarm)}</span>
       ${compact
         ? nothing
-        : html`<span class="s2">${icon(when.kind === "clock" ? "clock" : "bolt")} ${whenLine(app, alarm)}</span>
+        : html`<span class="s2">${whenIcon(app, alarm)} ${whenLine(app, alarm)}</span>
             <span class="s2">${icon("bell")} ${ringsLine(person, alarm)}</span>`}
       ${error ? html`<span class="s2 warn">${icon("info")} ${error}</span>` : nothing}
     </button>
