@@ -277,6 +277,15 @@ async function saveAlarm(app: WakeupApp): Promise<boolean> {
 }
 
 /** Page 5: the optional action, added to the library and to the first alarm with its time. */
+/** A name that says what the action does (owner, 2026-12-03): "Bedside lamp on", "Open Bedroom shades". */
+function actionName(c: WithoutId<ActionConfig>, thing: string): string {
+  const off = c.kind === "off" || (c.kind === "climate" && c.hvac_mode === "off") || (c.kind === "cover" && c.position === 0);
+  const words =
+    c.kind === "cover" ? `${off ? "Close" : "Open"} ${thing}` : c.kind === "press" ? `Press ${thing}` : c.kind === "script" ? `Run ${thing}`
+      : c.kind === "scene" ? `Scene ${thing}` : `${thing} ${off ? "off" : "on"}`;
+  return words.slice(0, 40);
+}
+
 async function saveAction(app: WakeupApp): Promise<boolean> {
   const flow = app.flow;
   const person = flowPerson(app);
@@ -284,7 +293,7 @@ async function saveAction(app: WakeupApp): Promise<boolean> {
   if (!flow || !person) return false;
   const entity = draft?.config.entities[0];
   if (!draft || !entity) return true;
-  const config = { ...draft.config, name: draft.config.name.trim() || entityName(app.hass, entity) } as WithoutId<ActionConfig>;
+  const config = { ...draft.config, name: draft.config.name.trim() || actionName(draft.config, entityName(app.hass, entity)) } as WithoutId<ActionConfig>;
   const list: WithoutId<ActionConfig>[] = person.actions.map((a) => a.config);
   const before = new Set(person.actions.map((a) => a.config.id));
   const index = flow.action ? list.findIndex((a) => a.id === flow.action) : -1;

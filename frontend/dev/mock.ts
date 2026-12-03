@@ -195,17 +195,17 @@ function act(config: ActionConfig, summary: string, on = true): ActionView {
 const zoneHome: ConditionSet = { condition: "and", conditions: [{ condition: "zone", entity_id: "person.alex", zone: "zone.home" }] };
 const alexActions: ActionView[] = [
   act(
-    { id: "x_lamp", name: "Bedside lamp", kind: "light", entities: ["light.bedside_lamp"], areas: [],
+    { id: "x_lamp", name: "Lights on", kind: "light", entities: ["light.bedside_lamp"], areas: [],
       fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
     "Light on, fade 1 % to 100 % over 15 min",
   ),
   act({ id: "x_ac", name: "AC off", kind: "climate", entities: ["climate.bedroom"], areas: [], hvac_mode: "off", temperature: null }, "Bedroom AC: off"),
   act({ id: "x_shades", name: "Open shades", kind: "cover", entities: ["cover.bedroom_shades"], areas: [], position: 100, ramp_minutes: 5 }, "Bedroom shades open over 5 min"),
-  act({ id: "x_heater", name: "Heater", kind: "on", entities: ["climate.bathroom_heater"], areas: [] }, "Bathroom heater on"),
-  act({ id: "x_coffee", name: "Coffee maker", kind: "press", entities: ["button.coffee_start"], areas: [] }, "Press Coffee maker start"),
+  act({ id: "x_heater", name: "Heater on", kind: "on", entities: ["climate.bathroom_heater"], areas: [] }, "Bathroom heater on"),
+  act({ id: "x_coffee", name: "Start coffee", kind: "press", entities: ["button.coffee_start"], areas: [] }, "Press Coffee maker start"),
   act({ id: "x_pc", name: "Wake PC", kind: "script", entities: ["script.wake_desktop"], areas: [] }, "Run script Wake desktop", false),
   act(
-    { id: "x_speak", name: "Good morning", kind: "service", entities: [], areas: [],
+    { id: "x_speak", name: "Announce wake-up", kind: "service", entities: [], areas: [],
       call: { action: "tts.speak", target: { entity_id: ["tts.home_cloud"] }, data: { media_player_entity_id: "media_player.bedroom_speaker", message: "Good morning, Alex. It is time to get up.", cache: true } } },
     "Speak on Home Cloud",
   ),
@@ -1168,7 +1168,7 @@ async function driveSetup(el: WakeupApp): Promise<void> {
     if (at === 5 && el.actDraft) {
       el.actDraft = {
         index: null,
-        config: { name: "Bedside lamp", kind: "light", entities: ["light.bedside_lamp"], areas: [], brightness_pct: 100, fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
+        config: { name: "Lights on", kind: "light", entities: ["light.bedside_lamp"], areas: [], brightness_pct: 100, fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
       };
     }
     await setupNext(el);
@@ -1183,7 +1183,7 @@ async function driveSetup(el: WakeupApp): Promise<void> {
   if (page === 5 && el.actDraft) {
     el.actDraft = {
       index: null,
-      config: { name: "Bedside lamp", kind: "light", entities: ["light.bedside_lamp"], areas: [], brightness_pct: 100, fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
+      config: { name: "Lights on", kind: "light", entities: ["light.bedside_lamp"], areas: [], brightness_pct: 100, fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
     };
   }
 }

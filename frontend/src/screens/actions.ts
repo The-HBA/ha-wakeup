@@ -264,7 +264,7 @@ export function renderActionForm(app: WakeupApp): TemplateResult {
         ? nothing
         : html`<div class="s">${any ? "Only an admin can change what this action calls." : "Any action is for admins: it runs without a user, so Home Assistant's admin-only actions would pass."}</div>`}
       <label class="lbl" for="wk-aname">Name</label>
-      <input id="wk-aname" class="in" maxlength="40" placeholder=${any ? "Good morning, Start the vacuum" : "Bedside lamp, Open shades"} .value=${c.name}
+      <input id="wk-aname" class="in" maxlength="40" placeholder=${any ? "Announce wake-up, Start vacuum" : "Lights on, Turn AC off"} .value=${c.name}
         @input=${(e: Event) => set(app, { name: (e.target as HTMLInputElement).value })} />
       ${any ? renderAnyAction(app, d) : entityPart(app, d)}
       <div class="s">When it runs, only while asleep or always, and its conditions are set in each alarm.</div>
