@@ -276,13 +276,12 @@ function fieldRow(app: WakeupApp, call: ServiceCallConfig, field: Field): Templa
   }
 }
 
-/** The "Any action" part of the action sheet: the action list, its target and its fields. */
 /** What a non-admin sees (a v0.4 note): the call as text, nothing to change (the save refuses it). */
 function readOnlyCall(app: WakeupApp, call: ServiceCallConfig): TemplateResult {
   const list = call.action ? fields(app, call.action) : [];
   const targets = call.target.entity_id ?? [];
-  const text = (v: unknown): string =>
-    Array.isArray(v) ? v.map((x) => (typeof x === "string" && x.includes(".") ? entityName(app.hass, x) : String(x))).join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v);
+  const one = (x: unknown): string => (typeof x === "string" && app.hass?.states?.[x] ? entityName(app.hass, x) : typeof x === "object" ? JSON.stringify(x) : String(x));
+  const text = (v: unknown): string => (Array.isArray(v) ? v.map(one).join(", ") : one(v));
   const data = Object.entries(call.data).filter(([, v]) => v !== undefined && v !== null && v !== "");
   return html`<div class="anyro" data-readonly="any-action">
     <span class="lbl">Action</span>
@@ -293,6 +292,7 @@ function readOnlyCall(app: WakeupApp, call: ServiceCallConfig): TemplateResult {
   </div>`;
 }
 
+/** The "Any action" part of the action sheet: the action list, its target and its fields. */
 export function renderAnyAction(app: WakeupApp, d: ActDraft): TemplateResult {
   loadNames(app);
   const call = d.config.call ?? EMPTY_CALL;

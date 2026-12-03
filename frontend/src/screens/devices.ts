@@ -83,7 +83,7 @@ function detailText(app: WakeupApp, d: Device): string {
   const sound = app.val(`ring_sound:${d.key}`, d.sound);
   if (hasSound(d)) parts.push(sound === "random" ? "Random sound" : soundLabel(sound));
   const volume = app.val(`volume:${d.key}`, d.volume);
-  if (hasVolume(d) && volume !== null) parts.push(`volume ${Math.round(volume * 100)} %`);
+  if (hasVolume(d) && volume !== null) parts.push(`volume ${Math.round(volume * 100)}\u00a0%`);
   if (d.config.way === "siren" && d.config.tone) parts.push(`Tone: ${d.config.tone}`);
   if (isAlexaSound(d)) parts.push(alexaLabel(d.config.sounds?.[0] ?? ALEXA_SOUNDS[0].id));
   else if (d.config.way === "tts" || d.config.way === "alexa") parts.push(`"${d.config.message ?? DEFAULT_MESSAGE}"`);

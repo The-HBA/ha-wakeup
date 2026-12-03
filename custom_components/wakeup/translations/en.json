@@ -59,7 +59,7 @@
             "snooze_timer": "Snooze timer helper (optional)"
           },
           "data_description": {
-            "ring_devices": "The person (their tracked phones), mobile app notify entities or media players. Empty: the person's phones.",
+            "ring_devices": "The person (all of their devices with the Companion app), mobile app notify entities or media players. Empty: all of the person's devices.",
             "ringing_flag": "An input_boolean the ringing script turns on while the alarm is active (passed as ringing_flag).",
             "snooze_timer": "A timer the ringing script starts for each snooze (passed as snooze_timer)."
           }
@@ -79,7 +79,7 @@
             "snooze_timer": "Snooze timer helper (optional)"
           },
           "data_description": {
-            "ring_devices": "The person (their tracked phones), mobile app notify entities or media players. Empty: the person's phones.",
+            "ring_devices": "The person (all of their devices with the Companion app), mobile app notify entities or media players. Empty: all of the person's devices.",
             "ringing_flag": "An input_boolean the ringing script turns on while the alarm is active (passed as ringing_flag).",
             "snooze_timer": "A timer the ringing script starts for each snooze (passed as snooze_timer)."
           }

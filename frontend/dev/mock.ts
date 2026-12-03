@@ -564,7 +564,7 @@ function soundFile(name: string, size: number, seconds: number): SoundFile {
   };
 }
 
-const files: SoundFile[] = [soundFile("Morning birds.wav", 1_200_000, 28), soundFile("Soft bells.mp3", 600_000, 41), soundFile("Soft bells iPhone.wav", 2_800_000, 29), soundFile("Rooster.ogg", 300_000, 9)];
+const files: SoundFile[] = [soundFile("Morning birds.wav", 1_200_000, 28), soundFile("Soft bells.mp3", 600_000, 41), soundFile("Soft bells iPhone.wav", 3_900_000, 41), soundFile("Rooster.ogg", 300_000, 9)];
 
 function soundsList(): SoundsList {
   return {
