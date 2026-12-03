@@ -292,8 +292,13 @@ def action_summary(hass: HomeAssistant, action: dict[str, Any], offset: int = 0)
         if fading := action.get("fade"):
             minutes = model.fade_minutes(fading, offset)
             parts.append(f"fade {fading.get('start_pct')} % to {fading.get('end_pct')} % over {minutes} min")
-        elif action.get("brightness_pct") is not None:
-            parts.append(f"{action['brightness_pct']} %")
+        else:
+            if action.get("brightness_pct") is not None:
+                parts.append(f"{action['brightness_pct']} %")
+            if action.get("color_temp_kelvin"):
+                parts.append(f"{action['color_temp_kelvin']} K")
+            elif action.get("rgb_color"):
+                parts.append("colour #{:02X}{:02X}{:02X}".format(*action["rgb_color"]))
         return ", ".join(parts)
     if kind in ("on", "off"):
         return f"{names} {kind}"

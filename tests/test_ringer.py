@@ -9,7 +9,7 @@ from unittest.mock import patch
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -452,18 +452,26 @@ async def test_wake_group_lights_way(hass, make_v2, freezer) -> None:
         "turn_off": ["switch.bedroom_ac"],
         "fade": False,
     }
+    # P5.S4: with a colour temperature, the area's lights are judged one by one by their colour
+    # modes (ARCHITECTURE.md "Light actions"), so the call names them instead of the area.
+    bedroom = ar.async_get(hass).async_create("Bedroom")
+    ceiling = er.async_get(hass).async_get_or_create("light", "demo", "ceiling", suggested_object_id="bedroom_ceiling")
+    er.async_get(hass).async_update_entity(ceiling.entity_id, area_id=bedroom.id)
+    hass.states.async_set(ceiling.entity_id, "off", {"supported_color_modes": ["color_temp"]})
+    group["light_areas"] = [bedroom.id]
     entry = make_v2([{"id": "d1", "entity": PERSON, "way": "phone"}], wake_groups=[group])
     await setup_entry(hass, entry)
     await choose_actions(hass, entry, await add_alarm(hass, entry, "06:30:00"))  # the light and "Bedroom off" actions
     await move(hass, freezer, local(2026, 11, 26, 6, 25))
     assert [c.data for c in off] == [{"entity_id": ["switch.bedroom_ac"]}]
-    assert on[0].data == {
-        "entity_id": ["light.bedside"],
-        "area_id": ["bedroom"],
-        "brightness_pct": 60,
-        "color_temp_kelvin": 3000,
-        "transition": 10,
-    }
+    assert [c.data for c in on] == [
+        {
+            "entity_id": ["light.bedside", ceiling.entity_id],
+            "brightness_pct": 60,
+            "color_temp_kelvin": 3000,
+            "transition": 10,
+        }
+    ]
 
 
 # ----- migration -----------------------------------------------------------------------------

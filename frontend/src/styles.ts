@@ -1686,6 +1686,47 @@ export const styles = css`
   .f > .lbl + .stepper {
     align-self: flex-start;
   }
+  /* Light actions (DESIGN.md v0.5, Action form): swatches, the fade's ramp, the custom colour. */
+  .dot {
+    display: inline-block;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1px solid var(--wk-divider);
+  }
+  .dot.big {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--wk-s2);
+  }
+  .sw-l {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wk-s2);
+  }
+  .ramp {
+    position: relative;
+    height: 10px;
+    border-radius: 5px;
+    overflow: hidden;
+    margin: var(--wk-s2) 0;
+    border: 1px solid var(--wk-divider);
+  }
+  .ramp i {
+    position: absolute;
+    inset: 0;
+  }
+  .hexrow {
+    justify-content: flex-start;
+    gap: var(--wk-s3);
+  }
+  .hexrow .pn {
+    flex: 1;
+  }
+  .hexrow .in.short {
+    width: 7.5em;
+  }
   /* 24 h number boxes of time windows (DESIGN.md v0.4 17). */
   .trow24 {
     display: flex;

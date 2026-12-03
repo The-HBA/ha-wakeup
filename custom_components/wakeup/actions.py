@@ -156,17 +156,74 @@ def _has_position(hass: HomeAssistant, cover: str) -> bool:
     return bool(int(features or 0) & CoverEntityFeature.SET_POSITION)
 
 
-def service_calls(hass: HomeAssistant, action: dict[str, Any], *, now: bool = False) -> list[tuple[str, str, dict[str, Any]]]:
+# Colour modes that take a colour (Home Assistant also turns a colour temperature into one).
+COLOUR_MODES = frozenset({"hs", "xy", "rgb", "rgbw", "rgbww"})
+COLOUR_KEYS = ("color_temp_kelvin", "rgb_color")
+
+
+def light_takes(hass: HomeAssistant, light: str, *, fading: bool = False) -> frozenset[str] | None:
+    """The colour keys a light takes by its ``supported_color_modes``; None: not known (all are sent).
+    ``fading``: a fade's values, judged as ``fade.light_caps`` does (kelvin only with color_temp)."""
+    state = hass.states.get(light)
+    modes = state.attributes.get("supported_color_modes") if state is not None else None
+    if not modes:
+        return None
+    names = {str(m) for m in modes}
+    takes = set()
+    if "color_temp" in names or (names & COLOUR_MODES and not fading):
+        takes.add("color_temp_kelvin")
+    if names & COLOUR_MODES:
+        takes.add("rgb_color")
+    return frozenset(takes)
+
+
+def _light_calls(
+    hass: HomeAssistant,
+    action: dict[str, Any],
+    data: dict[str, Any],
+    lights: list[str] | None,
+    dropped: list[tuple[str, str]] | None,
+    fading: bool = False,
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """``light.turn_on`` with ``data``. With a colour, each light gets only what its modes take
+    (one call per kind of light); ``dropped`` collects (light, key) left out."""
+    entities = list(action.get("entities") or [])
+    colour = [k for k in COLOUR_KEYS if k in data]
+    if not colour:
+        targets: dict[str, Any] = {}
+        if entities:
+            targets["entity_id"] = entities
+        if action.get("areas"):
+            targets["area_id"] = list(action["areas"])
+        return [("light", "turn_on", {**targets, **data})]
+    groups: dict[tuple[str, ...], list[str]] = {}
+    for light in entities if lights is None else lights:
+        takes = light_takes(hass, light, fading=fading)
+        left = tuple(k for k in colour if takes is not None and k not in takes)
+        if dropped is not None:
+            dropped.extend((light, k) for k in left)
+        groups.setdefault(left, []).append(light)
+    return [
+        ("light", "turn_on", {"entity_id": group, **{k: v for k, v in data.items() if k not in left}})
+        for left, group in groups.items()
+    ]
+
+
+def service_calls(
+    hass: HomeAssistant,
+    action: dict[str, Any],
+    *,
+    now: bool = False,
+    lights: list[str] | None = None,
+    dropped: list[tuple[str, str]] | None = None,
+) -> list[tuple[str, str, dict[str, Any]]]:
     """The service calls of an action at once (no ramp). ``now`` (the Test button): a light fade
-    sends its end values and a cover ramp goes straight to its position."""
+    sends its end values and a cover ramp goes straight to its position. ``lights``: a light
+    action's lights with those of its areas, judged one by one when a colour is sent."""
     kind = action.get("kind")
     entities = list(action.get("entities") or [])
     if kind == "light":
         data: dict[str, Any] = {}
-        if entities:
-            data["entity_id"] = entities
-        if action.get("areas"):
-            data["area_id"] = list(action["areas"])
         fading = action.get("fade")
         if fading and now:
             spec = fade.FadeSpec.from_fade(fading)
@@ -177,7 +234,9 @@ def service_calls(hass: HomeAssistant, action: dict[str, Any], *, now: bool = Fa
             for key in ("color_temp_kelvin", "transition"):
                 if action.get(key):
                     data[key] = action[key]
-        return [("light", "turn_on", data)]
+            if action.get("rgb_color") is not None and not data.get("color_temp_kelvin"):
+                data["rgb_color"] = list(action["rgb_color"])
+        return _light_calls(hass, action, data, lights, dropped, fading=bool(fading and now))
     if kind in ("on", "off"):
         return [("homeassistant", f"turn_{kind}", {"entity_id": entities})]
     if kind == "climate":
@@ -224,6 +283,7 @@ class ActionRunner:
         # Each alarm entry's own conditions, by set key ``<alarm id>:<action id>``.
         self.sets: dict[str, conditions.CompiledSet] = {}
         self.ramps: dict[str, fade.FadeRun | fade.CoverRamp] = {}  # by run key
+        self._dropped_logged: set[tuple[str, str]] = set()  # (light, key) logged once (#67)
         self.last: dict[str, dict[str, Any]] = {}  # by action id: {at, alarm, result, reason}
         self._stopped = False
 
@@ -387,7 +447,10 @@ class ActionRunner:
         if run is not None and kind == "light" and action.get("fade"):
             await self._async_start_fade(action, run)
             return DONE, None
-        calls = service_calls(self.hass, action, now=run is None)
+        dropped: list[tuple[str, str]] = []
+        lights = self.lights(action) if kind == "light" else None
+        calls = service_calls(self.hass, action, now=run is None, lights=lights, dropped=dropped)
+        self._log_dropped(action, dropped)
         if run is not None and kind == "cover" and int(action.get("ramp_minutes") or 0) > 0:
             ramped = [c for c in action.get("entities") or [] if _has_position(self.hass, c)]
             if ramped:
@@ -410,6 +473,15 @@ class ActionRunner:
                 _LOGGER.warning("%s: the action %s: %s.%s failed: %s", self.c.name, action.get("name"), domain, service, err)
                 errors.append(f"{domain}.{service}: {err or type(err).__name__}")
         return (FAILED, "; ".join(errors)) if errors else (DONE, None)
+
+    def _log_dropped(self, action: dict[str, Any], dropped: list[tuple[str, str]]) -> None:
+        """A colour a light cannot take: logged once per light and kind while Home Assistant runs."""
+        for light, key in dropped:
+            if (light, key) in self._dropped_logged:
+                continue
+            self._dropped_logged.add((light, key))
+            what = "colour temperature" if key == "color_temp_kelvin" else "colour"
+            _LOGGER.warning("%s: %s takes no %s; the action %s sends it the rest", self.c.name, light, what, action.get("name"))
 
     async def _async_run_script(self, action: dict[str, Any], script: Script | None) -> tuple[str, str | None]:
         """Run an "Any action" under Wake-up's own Context; a failure is reported, never raised."""

@@ -252,6 +252,8 @@ export interface ActionConfig {
   // light
   brightness_pct?: number | null;
   color_temp_kelvin?: number | null;
+  /** Or a colour [r, g, b] 0 to 255, never both (sent only to lights that take it). */
+  rgb_color?: number[] | null;
   transition?: number | null;
   fade?: LightFade | null;
   // climate

@@ -4,7 +4,7 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { ActDraft, WakeupApp } from "../app";
-import type { ActionConfig, ActionKind, ActionView, Person, WithoutId } from "../types";
+import type { ActionConfig, ActionKind, ActionView, LightFade, Person, WithoutId } from "../types";
 import { entityName } from "../entity-picker";
 import { icon } from "../icons";
 import { section, segments, stepper, toggle } from "../ui";
@@ -12,6 +12,7 @@ import { actionIcon, kindForEntity, whatOnly } from "../words";
 import { listWords, possessive } from "../format";
 import { openEntry } from "./entries";
 import { EMPTY_CALL, callProblem, renderAnyAction } from "./any-action";
+import { COLOURS, KELVIN_DEFAULT, KELVIN_MAX, KELVIN_MIN, WHITES, colourMode, hexToRgb, kelvinCss, lightNote, lightTakes, rgbToHex, type ColourMode } from "../light";
 
 /** Domains an action can change (ARCHITECTURE.md "Actions"): the kinds' own and those with turn_on/turn_off. */
 const ACTION_DOMAINS = new Set(["light", "cover", "climate", "button", "input_button", "script", "scene", "switch", "fan", "input_boolean", "media_player", "humidifier", "siren", "valve", "water_heater", "vacuum"]);
@@ -37,10 +38,11 @@ export function renderActions(app: WakeupApp, person: Person): TemplateResult {
               <span class="pn">${a.config.name}</span>
               <span class="s">${whatOnly(a)}</span>
               <span class="s2">${usedBy(a.used_by)}</span>
+              <span class="s2 ${on ? "" : "warn"}" data-switchword>${on ? "On for every alarm" : "Paused for every alarm"}</span>
               ${failed ? html`<span class="s2 warn">Last run: ${failed}</span>` : nothing}
             </span>
           </button>
-          ${toggle(on, `${a.config.name} on for every alarm`, (v) =>
+          ${toggle(on, `${a.config.name}: on for every alarm`, (v) =>
             void app.setSettings({ action_on: { [a.config.id]: v } }, key, v),
           )}
         </div>`;
@@ -50,8 +52,8 @@ export function renderActions(app: WakeupApp, person: Person): TemplateResult {
         : html`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating, runs a script or any Home Assistant action.</div>`}
     </div>
     <div class="hint">
-      An action says what to do. Each alarm sets when it runs, whether only while asleep, and its conditions. The switch turns an action off
-      for every alarm.
+      An action says what to do. Each alarm sets when it runs, whether only while asleep, and its conditions. The switch pauses an action
+      for every alarm; it is an entity too, so an automation can pause it.
     </div>
   `;
 }
@@ -85,6 +87,7 @@ export function kindFields(kind: ActionKind, entity: string, app: WakeupApp): Pa
   const clear = {
     brightness_pct: undefined,
     color_temp_kelvin: undefined,
+    rgb_color: undefined,
     transition: undefined,
     fade: undefined,
     hvac_mode: undefined,
@@ -114,11 +117,7 @@ export function doChips(app: WakeupApp, d: ActDraft): TemplateResult {
           ${chip("On", !c.fade, () => set(app, { fade: null, brightness_pct: c.brightness_pct ?? 100 }))}
           ${chip("Fade like a sunrise", !!c.fade, () => set(app, { fade: { ...FADE } }))}
         </div>
-        ${c.fade
-          ? html`<div class="s">From ${c.fade.start_pct} %, ${c.fade.start_kelvin} K to ${c.fade.end_pct} %, ${c.fade.end_kelvin} K. Over the time before
-              the alarm, or 15 min when it runs at or after the alarm.</div>`
-          : html`<div class="f row0 tight"><span class="pn">Brightness</span>
-              ${stepper(c.brightness_pct ?? 100, "Brightness", 1, 100, 5, (v) => set(app, { brightness_pct: v }), "%")}</div>`}`;
+        ${c.fade ? fadePart(app, c.fade) : lightOnPart(app, d)}`;
     case "cover": {
       const position = c.position ?? 100;
       const which = position === 100 ? "open" : position === 0 ? "close" : "set";
@@ -159,6 +158,99 @@ export function doChips(app: WakeupApp, d: ActDraft): TemplateResult {
         ${chip("Turn off", c.kind === "off", () => set(app, { kind: "off" }))}
       </div>`;
   }
+}
+
+const dot = (css: string, big = false): TemplateResult => html`<i class="dot ${big ? "big" : ""}" style="background:${css}"></i>`;
+const pctSnap = (v: number): number => Math.max(1, Math.min(100, Math.round(v / 5) * 5));
+
+/** Light On: brightness, then a colour temperature or a colour (DESIGN.md v0.5, Action form). */
+function lightOnPart(app: WakeupApp, d: ActDraft): TemplateResult {
+  const c = d.config;
+  const entity = c.entities[0] ?? "";
+  // Judged only for one light: with several or an area, each light gets what it takes (actions.py).
+  const takes = entity && c.entities.length === 1 && !c.areas.length ? lightTakes(app.hass?.states?.[entity]?.attributes) : null;
+  const mode = colourMode(c);
+  const pick = (m: ColourMode): void => {
+    if (m === mode) return;
+    if (m === "none") set(app, { color_temp_kelvin: null, rgb_color: null });
+    else if (m === "temperature") set(app, { color_temp_kelvin: KELVIN_DEFAULT, rgb_color: null });
+    else set(app, { color_temp_kelvin: null, rgb_color: [...COLOURS[1].rgb] });
+  };
+  const kelvin = c.color_temp_kelvin ?? KELVIN_DEFAULT;
+  const rgb = c.rgb_color ?? COLOURS[1].rgb;
+  const hex = rgbToHex(rgb);
+  const note = lightNote(entityName(app.hass, entity), takes, mode);
+  // Red only when the light cannot do what is chosen; otherwise the line only informs.
+  const short = !!takes && ((mode === "colour" && !takes.colour) || (mode !== "none" && !takes.kelvin));
+  const cchip = (label: string, css: string, on: boolean, choose: () => void): TemplateResult =>
+    html`<button class="rep cc ${on ? "on" : ""}" role="radio" aria-checked=${on ? "true" : "false"} @click=${choose}>${dot(css)}${label}</button>`;
+  return html`<div class="f row0 tight"><span class="pn">Brightness</span>
+      ${stepper(c.brightness_pct ?? 100, "Brightness", 1, 100, 5, (v) => set(app, { brightness_pct: pctSnap(v) }), "%")}</div>
+    <span class="lbl">Colour</span>
+    ${segments(
+      [
+        { value: "none" as const, label: "Unchanged" },
+        { value: "temperature" as const, label: "Temperature", disabled: takes?.kelvin === false && mode !== "temperature" },
+        { value: "colour" as const, label: "Colour", disabled: takes?.colour === false && mode !== "colour" },
+      ],
+      mode,
+      pick,
+      "Colour",
+    )}
+    ${mode === "temperature"
+      ? html`<div class="f row0 tight"><span class="pn sw-l">${dot(kelvinCss(kelvin))}Temperature</span>
+            ${stepper(kelvin, "Temperature", KELVIN_MIN, KELVIN_MAX, 100, (v) => set(app, { color_temp_kelvin: v }), "K")}</div>
+          <div class="chips" role="radiogroup" aria-label="White">
+            ${WHITES.map((w) => cchip(w.name, kelvinCss(w.kelvin), kelvin === w.kelvin, () => set(app, { color_temp_kelvin: w.kelvin })))}
+          </div>
+          <div class="s">2000 K is candle-warm, 6500 K is daylight.</div>`
+      : nothing}
+    ${mode === "colour"
+      ? html`<div class="chips" role="radiogroup" aria-label="Colour">
+            ${COLOURS.map((x) => cchip(x.name, `rgb(${x.rgb.join(", ")})`, hex === rgbToHex(x.rgb), () => set(app, { rgb_color: [...x.rgb] })))}
+          </div>
+          <label class="f row0 tight hexrow"><span class="pn">Custom</span>${dot(hex, true)}
+            <input class="in short num" maxlength="7" aria-label="Custom colour, #RRGGBB" .value=${hex}
+              @change=${(e: Event) => {
+                const input = e.target as HTMLInputElement;
+                const value = hexToRgb(input.value);
+                if (value) set(app, { rgb_color: value });
+                else {
+                  input.value = hex;
+                  app.toast("Type a colour as #RRGGBB, for example #FF9500");
+                }
+              }} /></label>`
+      : nothing}
+    ${note ? html`<div class="s ${short ? "warn" : ""}">${note}</div>` : nothing}`;
+}
+
+/** The fade's values per action: over (until the alarm or a set time), start and end. */
+function fadePart(app: WakeupApp, f: LightFade): TemplateResult {
+  const put = (changes: Partial<LightFade>): void => set(app, { fade: { ...f, ...changes } });
+  const row = (label: string, value: number, low: number, high: number, step: number, unit: string, change: (v: number) => void, swatch = ""): TemplateResult =>
+    html`<div class="f row0 tight"><span class="pn sw-l">${swatch ? dot(swatch) : nothing}${label}</span>${stepper(value, label, low, high, step, change, unit)}</div>`;
+  return html`<div class="ramp" style="background:linear-gradient(90deg, ${kelvinCss(f.start_kelvin)} 0%, ${kelvinCss(f.end_kelvin)} 100%)"
+      aria-hidden="true"><i style="background:linear-gradient(90deg, rgba(0,0,0,${(1 - f.start_pct / 100).toFixed(2)}), rgba(0,0,0,${(1 - f.end_pct / 100).toFixed(2)}))"></i></div>
+    <span class="lbl">Over</span>
+    ${segments(
+      [
+        { value: "auto" as const, label: "Until the alarm" },
+        { value: "set" as const, label: "Set time" },
+      ],
+      f.minutes === null || f.minutes === undefined ? "auto" : "set",
+      (v) => put({ minutes: v === "set" ? (f.minutes ?? 15) : null }),
+      "Fade over",
+    )}
+    ${f.minutes !== null && f.minutes !== undefined
+      ? row("Minutes", f.minutes, 5, 240, 5, "min", (v) => put({ minutes: v }))
+      : html`<div class="s">The time from the action to the alarm (an action 20 min before fades for 20 min); 15 min when it runs at or after the alarm.</div>`}
+    <span class="lbl">Start</span>
+    ${row("Brightness", f.start_pct, 1, 100, 5, "%", (v) => put({ start_pct: pctSnap(v) }))}
+    ${row("Temperature", f.start_kelvin, KELVIN_MIN, KELVIN_MAX, 100, "K", (v) => put({ start_kelvin: v }), kelvinCss(f.start_kelvin))}
+    <span class="lbl">End</span>
+    ${row("Brightness", f.end_pct, 1, 100, 5, "%", (v) => put({ end_pct: pctSnap(v) }))}
+    ${row("Temperature", f.end_kelvin, KELVIN_MIN, KELVIN_MAX, 100, "K", (v) => put({ end_kelvin: v }), kelvinCss(f.end_kelvin))}
+    <div class="s">A light without colour temperature fades its brightness only. Changing the light by hand ends its fade.</div>`;
 }
 
 async function save(app: WakeupApp, remove = false): Promise<void> {

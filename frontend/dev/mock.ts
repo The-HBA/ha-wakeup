@@ -10,7 +10,8 @@
  * (with editor), entry=<action id> (with editor: that entry's sheet, or a new one), entrycustom=1,
  * copyactions=1 (with editor), setname=<text> (the "Save as a named set" field open),
  * condkind=state|numeric|zone|time, query=<text typed into the first picker>,
- * trigger=<index>|new, trigkind=entity_time|event, action=<index>|new,
+ * trigger=<index>|new, trigkind=entity_time|event, action=<index>|new, lightdo=on, lightcolour=temperature|colour,
+ * lightentity=<light>, fademinutes=<n> (with action: the light form),
  * ring=ringing|snoozed|none, theme=light|dark (Home Assistant's dark mode), mode=auto|light|dark,
  * accent=theme|<hex without #>, admin=1|0, now=<ISO time>, person=<subentry id> (read by the view),
  * notriggers=1 (a home without triggers), firstrun=1 (a first-run home: no people, places or triggers;
@@ -97,7 +98,8 @@ add("binary_sensor.bedroom_door", "off", "Bedroom door", { device_class: "door" 
 add("climate.bedroom", "cool", "Bedroom AC", { hvac_modes: ["off", "cool", "heat", "fan_only", "auto"] }, "bedroom");
 add("climate.bathroom_heater", "off", "Bathroom heater", { hvac_modes: ["off", "heat"] });
 add("cover.bedroom_shades", "closed", "Bedroom shades", { current_position: 0 }, "bedroom");
-add("light.bedside_lamp", "off", "Bedside lamp", {}, "bedroom");
+add("light.bedside_lamp", "off", "Bedside lamp", { supported_color_modes: ["color_temp", "hs"], min_color_temp_kelvin: 2000, max_color_temp_kelvin: 6500 }, "bedroom");
+add("light.hall_light", "off", "Hall light", { supported_color_modes: ["color_temp"], min_color_temp_kelvin: 2700, max_color_temp_kelvin: 6500 });
 add("light.bedroom_ceiling", "off", "Bedroom ceiling", {}, "bedroom");
 add("switch.coffee_maker", "off", "Coffee maker", {}, "kitchen");
 add("button.coffee_start", "unknown", "Coffee maker start", {}, "kitchen");
@@ -1283,6 +1285,19 @@ async function main(): Promise<void> {
   }
   const action = params.get("action");
   if (action) openAction(el, action === "new" ? null : Number(action));
+  // Light actions (P5.S4): lightdo=on, lightcolour=temperature|colour, lightentity=<light>, fademinutes=<n>.
+  if (el.actDraft && (params.get("lightdo") || params.get("lightentity") || params.get("fademinutes"))) {
+    const c = { ...el.actDraft.config };
+    const entity = params.get("lightentity");
+    if (entity) Object.assign(c, { entities: [entity], name: "Hall lights on" });
+    if (params.get("lightdo") === "on") Object.assign(c, { fade: null, brightness_pct: 80 });
+    const colour = params.get("lightcolour");
+    if (colour === "temperature") Object.assign(c, { color_temp_kelvin: 3000, rgb_color: null });
+    if (colour === "colour") Object.assign(c, { color_temp_kelvin: null, rgb_color: [255, 149, 0] });
+    const minutes = params.get("fademinutes");
+    if (minutes && c.kind === "light" && c.fade) c.fade = { ...c.fade, minutes: Number(minutes) };
+    el.actDraft = { ...el.actDraft, config: c };
+  }
   // "Any action": any=1 opens that part, service=<domain.service> chooses an action.
   if (params.get("any") && el.actDraft) {
     const service = params.get("service") ?? "";
@@ -1299,10 +1314,12 @@ async function main(): Promise<void> {
   await typeQuery(el);
   await document.fonts.ready;
   await el.updateComplete;
-  // sheetscroll=1: the open sheet scrolled to its end (the lower fields of a long form).
+  // sheetscroll=1: the open sheet scrolled to its end (the lower fields of a long form); 0.5: half way.
   if (params.get("sheetscroll")) {
     const sheet = el.renderRoot.querySelector(".sheet");
-    if (sheet) sheet.scrollTop = sheet.scrollHeight;
+    // A number (0 to 1) scrolls that part of the way (the middle of a long form).
+    const part = Number(params.get("sheetscroll"));
+    if (sheet) sheet.scrollTop = part > 0 && part < 1 ? (sheet.scrollHeight - sheet.clientHeight) * part : sheet.scrollHeight;
   }
   document.body.dataset.ready = "1";
 }

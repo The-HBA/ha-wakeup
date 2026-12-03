@@ -66,7 +66,7 @@ export function renderEntries(app: WakeupApp, person: Person, draft: Draft): Tem
             <span class="rl">
               <span class="pn">${view.config.name}</span>
               <span class="s">${entryLine(app, person, entry, isEventAlarm(app, draft))}</span>
-              ${view.on ? nothing : html`<span class="s2 warn">Off for every alarm (Actions)</span>`}
+              ${view.on ? nothing : html`<span class="s2 warn">Paused for every alarm (Actions)</span>`}
             </span>
             ${icon("chev")}
           </button>`,

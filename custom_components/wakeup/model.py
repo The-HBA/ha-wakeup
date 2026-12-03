@@ -184,6 +184,7 @@ class Action(TypedDict):
     areas: list[str]
     brightness_pct: NotRequired[int | None]
     color_temp_kelvin: NotRequired[int | None]
+    rgb_color: NotRequired[list[int] | None]
     transition: NotRequired[float | None]
     fade: NotRequired[dict[str, Any] | None]
     hvac_mode: NotRequired[str]
@@ -601,6 +602,12 @@ def _fade(value: Any, where: str) -> dict[str, Any]:
     return fade
 
 
+def _rgb(value: Any, where: str) -> list[int]:
+    if not isinstance(value, list) or len(value) != 3:
+        raise _fail(where, "must be [red, green, blue]")
+    return [_int(v, where, 0, 255) for v in value]
+
+
 def is_template(value: str) -> bool:
     """True for a text Home Assistant would read as a template (as ``template.is_template_string``)."""
     return "{" in value and ("{{" in value or "{%" in value or "{#" in value)
@@ -696,6 +703,10 @@ def _action_body(data: dict[str, Any]) -> dict[str, Any]:
         for key, low, high in (("brightness_pct", 0, 100), ("color_temp_kelvin", 1000, 10000)):
             if key in data:
                 checked[key] = None if data[key] is None else _int(data[key], f"{where} {key}", low, high)
+        if "rgb_color" in data:
+            checked["rgb_color"] = None if data["rgb_color"] is None else _rgb(data["rgb_color"], f"{where} rgb_color")
+        if checked.get("rgb_color") is not None and checked.get("color_temp_kelvin") is not None:
+            raise _fail(where, "a light takes either a colour temperature or a colour, not both")
         if "transition" in data:
             checked["transition"] = None if data["transition"] is None else _number(data["transition"], f"{where} transition", 0, 3600)
         if "fade" in data:
