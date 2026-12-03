@@ -1,11 +1,12 @@
 /** Devices tab: ring devices, their way options, volume and sound, test, remove, and "Add a device". */
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
-import type { Device, DeviceConfig, Person, Way } from "../types";
+import type { Device, DeviceConfig, NotifyButton, NotifyConfig, Person, Way } from "../types";
 import type { PickItem } from "../entity-picker";
 import { possessive, soundLabel } from "../format";
 import { icon, type IconName } from "../icons";
-import { section, segments, select, toggle } from "../ui";
+import { autoRepeat, fill, notifySummary, previewButtons, repeatSounds, withDefaults } from "../notify";
+import { section, segments, select, stepper, toggle } from "../ui";
 import { renderSounds } from "./sounds";
 
 const WAY_ICON: Record<Way, IconName> = {
@@ -50,9 +51,47 @@ function hasSound(d: Device): boolean {
   return way === "media" || way === "script" || (way === "phone" && d.os !== "android");
 }
 
-function hasVolume(d: Device): boolean {
+/** A phone way: its notification has options (P5.S3). */
+export function isPhone(d: Device): boolean {
+  return d.config.way === "phone";
+}
+
+/** Ways with a volume Wake-up sets: an iPhone critical alert, a player, TTS, Alexa, a siren (a script
+ * sets its own; Android uses its alarm volume, "Alarm volume to full"). */
+export function hasVolume(d: Device): boolean {
   const way = d.config.way;
-  return way === "media" || way === "tts" || way === "siren" || (way === "phone" && d.os === "ios");
+  if (way === "phone") return d.os === "ios" && withDefaults(d.config.notify).critical;
+  return way === "media" || way === "tts" || way === "siren" || way === "alexa";
+}
+
+/** Why a device has no volume slider, in a few words (the editor's Rings on). */
+export function noVolumeText(d: Device): string {
+  if (d.config.way === "script") return "Volume: set in the script.";
+  if (isAndroid(d)) return d.config.alarm_stream_max ?? true ? "Volume: alarm volume to full (Devices)." : "Volume: the device's alarm volume.";
+  if (d.config.way === "phone" && d.os === "ios") return "Volume: the phone's ringer (not a critical alert).";
+  return "Volume: the device's own.";
+}
+
+/** Seconds between notifications without a set repeat, and the words for it (Q18). */
+export function repeatInfo(app: WakeupApp, person: Person, d: Device): { seconds: number; why: string } {
+  if (isAndroid(d)) return { seconds: 30, why: "Android plays the sound set on the device" };
+  const hub = app.snapshot?.hub;
+  const sound = app.val(`ring_sound:${d.key}`, d.sound);
+  const all = hub?.sounds ?? [];
+  const pool = all.filter((s) => app.val(`sound_on:${s}`, person.sound_on[s] ?? true));
+  const names = repeatSounds(sound, d.config.sounds ?? [], pool, all);
+  const files = app.sounds?.files ?? [];
+  const seconds = autoRepeat(names.map((n) => files.find((f) => f.name === n)?.seconds ?? null));
+  const why =
+    names.length === 1
+      ? `the length of ${soundLabel(names[0])}`
+      : "the longest of the sounds it picks from (each ring waits for the sound it picked)";
+  return { seconds, why };
+}
+
+function repeatText(app: WakeupApp, person: Person, d: Device): string {
+  const set = d.config.repeat_seconds;
+  return `every ${set ? set : repeatInfo(app, person, d).seconds}\u00a0s`;
 }
 
 export function wayText(d: Device): string {
@@ -116,7 +155,24 @@ function expanded(app: WakeupApp, person: Person, d: Device): TemplateResult {
   const sounds = [{ value: "random", label: "Random" }, ...(hub?.sounds ?? []).map((s) => ({ value: s, label: soundLabel(s) }))];
   const sound = app.val(`ring_sound:${d.key}`, d.sound);
   const tones = app.targets?.sirens.find((s) => s.entity === d.config.entity)?.tones ?? [];
+  const mine = app.mayChange(person);
   return html`<div class="exp" id="dev-${d.id}">
+    ${mine
+      ? html`<label class="lbl" for="name-${d.id}">Name</label>
+          <input
+            id="name-${d.id}"
+            class="in"
+            maxlength="40"
+            .value=${d.config.name ?? d.label}
+            @change=${(e: Event) => {
+              const value = (e.target as HTMLInputElement).value.trim();
+              change(app, person, d, { name: value && value !== d.label ? value : value ? d.config.name ?? null : null });
+            }}
+          />
+          <div class="s">Wake-up's own name for this device; Home Assistant's name stays.${d.config.name
+            ? html` <button class="lnk inl" @click=${() => change(app, person, d, { name: null })}>Use the usual name</button>`
+            : nothing}</div>`
+      : nothing}
     ${isAndroid(d) && admin
       ? html`<span class="lbl">When it rings</span>
           ${segments(
@@ -206,6 +262,15 @@ function expanded(app: WakeupApp, person: Person, d: Device): TemplateResult {
             (v) => change(app, person, d, { tone: v || undefined }),
             "Tone",
           )}`
+      : nothing}
+    ${isPhone(d) && mine
+      ? html`<button class="rowbtn nrow" data-action="notify" @click=${() => openNotify(app, d)}>
+          <span class="rl">
+            <span class="pn">Notification</span>
+            <span class="s">${notifySummary(withDefaults(d.config.notify), repeatText(app, person, d))}</span>
+          </span>
+          ${icon("chev")}
+        </button>`
       : nothing}
     <div class="exp-btns">
       <button class="btn" data-action="test-device" @click=${() => void app.testRing(d.id)}>Test this device</button>
@@ -360,4 +425,131 @@ export function renderAddDevice(app: WakeupApp): TemplateResult {
         <div class="s pad-v">${free.length} to choose from: type to search, then tap one to add it.</div>`
       : html`<div class="card flat pad s">Nothing of this kind to add.</div>`}
   `;
+}
+
+// ----- the Notification sheet (a phone way's options, P5.S3) -----
+
+function openNotify(app: WakeupApp, d: Device): void {
+  app.notifyDraft = { device: d.id, notify: { ...(d.config.notify ?? {}) }, repeat: d.config.repeat_seconds || null };
+  app.sheet = "notify";
+  void app.loadSounds();
+}
+
+function saveNotify(app: WakeupApp): void {
+  const draft = app.notifyDraft;
+  const person = app.person;
+  const d = person?.devices.find((x) => x.id === draft?.device);
+  if (!draft || !person || !d) return;
+  const clean: NotifyConfig = {};
+  for (const [k, v] of Object.entries(draft.notify) as [keyof NotifyConfig, unknown][]) {
+    if (v !== undefined && v !== null && v !== "") (clean as Record<string, unknown>)[k] = typeof v === "string" ? v.trim() : v;
+  }
+  change(app, person, d, { notify: Object.keys(clean).length ? clean : null, repeat_seconds: draft.repeat });
+  app.closeSheet();
+}
+
+export function renderNotifyForm(app: WakeupApp): TemplateResult {
+  const draft = app.notifyDraft;
+  const person = app.person;
+  const d = person?.devices.find((x) => x.id === draft?.device);
+  if (!draft || !person || !d) return html``;
+  const n = withDefaults(draft.notify);
+  const set = (changes: Partial<NotifyConfig>): void => {
+    app.notifyDraft = { ...draft, notify: { ...draft.notify, ...changes } };
+  };
+  const text = (key: "title" | "message" | "awake_text" | "timeout_text", label: string, hint?: string): TemplateResult =>
+    html`<label class="lbl" for="wk-n-${key}">${label}</label>
+      <input
+        id="wk-n-${key}"
+        class="in"
+        maxlength="120"
+        .value=${n[key]}
+        @input=${(e: Event) => set({ [key]: (e.target as HTMLInputElement).value })}
+      />
+      ${hint ? html`<div class="s">${hint}</div>` : nothing}`;
+  const now = new Date();
+  const fields = {
+    alarm: person.alarms[0]?.config.name ?? "Alarm",
+    time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+    person: person.name,
+    minutes: String(person.defaults.ring_duration === "indefinite" ? 30 : person.defaults.ring_duration),
+  };
+  const buttons = previewButtons(n.buttons, person.defaults.snooze_minutes, person.defaults.snooze_on);
+  const toggleButton = (b: NotifyButton): void =>
+    set({ buttons: n.buttons.includes(b) ? n.buttons.filter((x) => x !== b) : (["snooze", "stop"] as NotifyButton[]).filter((x) => x === b || n.buttons.includes(x)) });
+  const auto = repeatInfo(app, person, d);
+  const android = isAndroid(d);
+  const ios = d.os === "ios";
+  return html`<div class="ebar sh">
+      <button class="lnk" @click=${() => app.closeSheet()}>Cancel</button>
+      <h2>Notification on ${d.label}</h2>
+      <button class="lnk strong" data-action="save-notify" @click=${() => saveNotify(app)}>Done</button>
+    </div>
+    <div class="form-sheet">
+      <div class="f0 tw">
+        <span class="lbl m0">Critical alert</span>
+        ${toggle(n.critical, "Critical alert", (v) => set({ critical: v }))}
+      </div>
+      <div class="s">
+        ${n.critical
+          ? android
+            ? "Rings on the alarm channel, through silent mode and Do Not Disturb."
+            : "Rings through silent mode and Focus at its own volume."
+          : android
+            ? "A normal notification with high importance: it follows silent mode and Do Not Disturb."
+            : ios
+              ? "A time-sensitive notification: it follows silent mode and the ringer volume."
+              : "A time-sensitive notification (iPhone) or a normal high-importance one (Android); it follows silent mode."}
+      </div>
+      ${text("title", "Title")}
+      ${text("message", "Message", "{alarm}, {time} and {person} are filled in.")}
+      <span class="lbl">Preview</span>
+      <div class="npv" aria-label="Preview">
+        <div class="nh"><span class="ap">W</span><b>WAKE-UP</b><span class="s m0">${n.critical ? "Critical alert" : ios ? "Time sensitive" : "Notification"} · now</span></div>
+        <div class="nt">${fill(n.title, fields)}</div>
+        <div class="nm">${fill(n.message, fields)}</div>
+        ${buttons.length ? html`<div class="nb">${buttons.map((b) => html`<span>${b}</span>`)}</div>` : nothing}
+      </div>
+      <span class="lbl">Buttons</span>
+      <div class="chips" role="group" aria-label="Buttons">
+        ${(["snooze", "stop"] as NotifyButton[]).map((b) => {
+          const on = n.buttons.includes(b);
+          return html`<button class="rep ${on ? "on" : ""}" role="checkbox" aria-checked=${on ? "true" : "false"} @click=${() => toggleButton(b)}>
+            ${b === "snooze" ? "Snooze" : "Stop"}
+          </button>`;
+        })}
+      </div>
+      <div class="s">Snooze shows only while snoozes are left.${n.buttons.length ? "" : " Without buttons, stop it from this view or by waking up."}</div>
+      <span class="lbl">Repeat every</span>
+      ${segments(
+        [
+          { value: "auto", label: "Sound length" },
+          { value: "set", label: "Set time" },
+        ],
+        draft.repeat ? "set" : "auto",
+        (v) => (app.notifyDraft = { ...draft, repeat: v === "set" ? draft.repeat || auto.seconds : null }),
+        "Repeat every",
+      )}
+      ${draft.repeat
+        ? html`<div class="f0 tw">
+              <span class="s m0">A new notification every</span>
+              ${stepper(draft.repeat, "Seconds between notifications", 15, 300, 5, (v) => (app.notifyDraft = { ...draft, repeat: v }), "s")}
+            </div>
+            <div class="s">Each one replaces the last; on an iPhone that starts its sound again.</div>`
+        : android
+          ? html`<div class="s">A new notification every <b class="acc">30\u00a0s</b>: Android plays the sound set on the device.</div>`
+          : html`<div class="s">
+              A new notification every <b class="acc">${auto.seconds}\u00a0s</b>: ${auto.why}, at least 30\u00a0s, so a
+              long sound is not cut by the next one.
+            </div>`}
+      <div class="f0 tw">
+        <span class="lbl m0">Final note</span>
+        ${toggle(n.final_note, "Final note", (v) => set({ final_note: v }))}
+      </div>
+      ${n.final_note
+        ? html`${text("awake_text", "When awake")}
+            ${text("timeout_text", "When nobody answered", "{minutes} is the ring's length. A quiet note when the ring ends.")}`
+        : nothing}
+      <div class="s">${android ? "When the ring ends, Android's alarm notification is cleared, so its sound stops." : "An iPhone's critical alert plays its sound to the end."}</div>
+    </div>`;
 }

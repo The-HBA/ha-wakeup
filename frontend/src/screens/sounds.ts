@@ -113,10 +113,43 @@ function notes(file: SoundFile): TemplateResult {
   return html`${parts.map((p, i) => html`${i ? " · " : ""}${p}`)}`;
 }
 
-/** The folder already has "<stem> iPhone.wav" for this file. */
-function hasCopy(list: SoundsList, file: SoundFile): boolean {
+/** The folder's "<stem> iPhone.wav" for this file, if it has one. */
+function copyOf(list: SoundsList, file: SoundFile): SoundFile | undefined {
   const stem = file.name.replace(/\.[^.]+$/, "");
-  return list.files.some((f) => f.name === `${stem} iPhone.wav`);
+  return list.files.find((f) => f.name === `${stem} iPhone.wav`);
+}
+
+/** "For iPhone" (Q19): makes the iPhone copy when the format needs one and ffmpeg is there (admins),
+ * then opens the import steps for the file an iPhone plays. */
+async function forIphone(app: WakeupApp, list: SoundsList, file: SoundFile): Promise<void> {
+  if (app.ui.help === file.name) {
+    app.setUi("help", null);
+    return;
+  }
+  if (!file.iphone_ok && !copyOf(list, file) && app.admin && list.ffmpeg_ok) await iphoneCopy(app, file);
+  app.setUi("help", file.name);
+}
+
+function iphoneHelp(app: WakeupApp, list: SoundsList, file: SoundFile, iphone: unknown): TemplateResult {
+  const target = file.iphone_ok ? file : copyOf(list, file);
+  return html`<div class="help">
+    <b>For iPhone</b>
+    ${target
+      ? html`${target === file
+            ? nothing
+            : html`<p>An iPhone cannot play ${file.name.replace(/^.*\./, "")}: import <b>${target.name}</b>, the whole sound as .wav.</p>`}
+          <a class="btn small" href=${target.url} download=${target.name}>${icon("download")} Download ${target.name}</a>
+          ${helpBlock(iphone)}
+          <p>Then choose ${target.name} as the sound for the iPhone here.</p>`
+      : html`<p class="warn">This format plays the default sound on an iPhone.</p>
+          <p>
+            ${!app.admin
+              ? "An admin can make an iPhone copy here."
+              : list.ffmpeg_ok
+                ? "The iPhone copy could not be made; try again."
+                : "No ffmpeg in Home Assistant: convert it to .wav on a computer, then upload it."}
+          </p>`}
+  </div>`;
 }
 
 function fileRow(app: WakeupApp, list: SoundsList, file: SoundFile): TemplateResult {
@@ -161,18 +194,7 @@ function fileRow(app: WakeupApp, list: SoundsList, file: SoundFile): TemplateRes
             ${iphone ? html`<div class="s">${helpBlock((iphone as unknown as Record<string, unknown>).rename_note)}</div>` : nothing}`
           : html`<span class="pn">${file.name}</span>
               <span class="s">${notes(file)}</span>
-              ${admin && !file.iphone_ok && !hasCopy(list, file)
-                ? list.ffmpeg_ok
-                  ? html`<button
-                      class="lnk small-lnk"
-                      data-action="iphone-copy"
-                      ?disabled=${app.ui.copying === file.name}
-                      @click=${() => void iphoneCopy(app, file)}
-                    >
-                      ${icon("copy")} ${app.ui.copying === file.name ? "Making an iPhone copy…" : "Make an iPhone copy"}
-                    </button>`
-                  : html`<span class="s">No ffmpeg in Home Assistant: convert it on a computer for an iPhone.</span>`
-                : nothing}`}
+`}
         ${confirming
           ? html`<div class="exp-btns">
               <button class="btn danger-btn" @click=${() => void removeFile(app, file)}>Delete the file</button>
@@ -182,10 +204,13 @@ function fileRow(app: WakeupApp, list: SoundsList, file: SoundFile): TemplateRes
         ${iphone && !renaming
           ? html`<button
               class="lnk small"
+              data-action="for-iphone"
               aria-expanded=${helpOpen ? "true" : "false"}
-              @click=${() => app.setUi("help", helpOpen ? null : file.name)}
+              ?disabled=${app.ui.copying === file.name}
+              @click=${() => void forIphone(app, list, file)}
             >
-              Put it on an iPhone ${icon(helpOpen ? "up" : "down")}
+              ${icon("phone")} ${app.ui.copying === file.name ? "Making an iPhone copy…" : "For iPhone"}
+              ${app.ui.copying === file.name ? nothing : icon(helpOpen ? "up" : "down")}
             </button>`
           : nothing}
       </div>
@@ -200,14 +225,7 @@ function fileRow(app: WakeupApp, list: SoundsList, file: SoundFile): TemplateRes
           </span>`
         : nothing}
     </div>
-    ${helpOpen && iphone && !renaming
-      ? html`<div class="help">
-          <b>Put it on an iPhone</b>
-          ${file.iphone_ok ? nothing : html`<p class="warn">This format plays the default sound on an iPhone.</p>`}
-          <a class="btn small" href=${file.url} download=${file.name}>${icon("download")} Download</a>
-          ${helpBlock(iphone)}
-        </div>`
-      : nothing}</div>`;
+    ${helpOpen && iphone && !renaming ? iphoneHelp(app, list, file, iphone) : nothing}</div>`;
 }
 
 function uploadArea(app: WakeupApp, list: SoundsList): TemplateResult {

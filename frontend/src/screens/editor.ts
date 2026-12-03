@@ -31,7 +31,7 @@ import { addNamedSet, openSet } from "./sets";
 import { resolveTrigger, ringMs, triggerById, triggers } from "../words";
 import type { PickItem } from "../entity-picker";
 import { whenText } from "../format";
-import { ALEXA_SOUNDS, alexaLabel, isAlexaSound } from "./devices";
+import { ALEXA_SOUNDS, alexaLabel, hasVolume, isAlexaSound, noVolumeText } from "./devices";
 
 const OFFSET_MAX = 720;
 const DURATIONS: RingMinutes[] = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, "indefinite"];
@@ -351,6 +351,7 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
         ${pick && sounds && !pick.sound && usualSound(app, d)
           ? html`<span class="s">Plays ${usualSound(app, d)}, the sound set for ${d.label} in Devices.</span>`
           : nothing}
+        ${pick ? volumeRow(app, d, pick, (volume) => set(app, { devices: chosen.map((c) => (c.device === d.id ? { ...c, volume } : c)) })) : nothing}
       </div>`;
     })}
     <div class="f s">
@@ -359,6 +360,37 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
         ? html`<span class="tag">Default</span> ${possessive(person.name)} devices that are on.`
         : html`<button class="lnk inl" @click=${() => set(app, { devices: null })}>Use ${possessive(person.name)} devices</button>`}
     </div>
+  </div>`;
+}
+
+/** The alarm's volume for one device (P5.S3): unset follows the device's; a script sets its own. */
+function volumeRow(app: WakeupApp, d: Device, pick: AlarmDevice, change: (volume: number | null) => void): TemplateResult {
+  if (!hasVolume(d)) return html`<span class="s">${noVolumeText(d)}</span>`;
+  const own = app.val(`volume:${d.key}`, d.volume);
+  const ownWords = own === null ? (d.config.way === "phone" ? "100\u00a0%" : "as it is set") : `${Math.round(own * 100)}\u00a0%`;
+  const pct = Math.round((pick.volume ?? own ?? 1) * 100);
+  return html`<div class="vol">
+    <div class="row0">
+      <label class="s m0" for="avol-${d.id}">
+        ${pick.volume === null ? `Device's volume (${ownWords})` : `Volume ${pct}\u00a0% for this alarm`}
+      </label>
+      ${pick.volume !== null ? html`<button class="lnk inl" @click=${() => change(null)}>Use the device's</button>` : nothing}
+    </div>
+    <input
+      id="avol-${d.id}"
+      class="slider"
+      type="range"
+      min="0"
+      max="100"
+      step="5"
+      .value=${String(pct)}
+      style="--val: ${pct}%"
+      @input=${(e: Event) => {
+        const input = e.target as HTMLInputElement;
+        input.style.setProperty("--val", `${input.value}%`);
+      }}
+      @change=${(e: Event) => change(parseInt((e.target as HTMLInputElement).value, 10) / 100)}
+    />
   </div>`;
 }
 

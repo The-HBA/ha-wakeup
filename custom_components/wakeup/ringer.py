@@ -187,7 +187,8 @@ class RingLoop:
                 found_targets.append(target)
         runs = []
         for script, items in by_script.items():
-            rows = [(plan.ref, plan.sounds, plan.volume, plan.repeat or None) for plan, _k, _l in items]
+            # A script sets its own volume: only the device's (v0.1's variable), never an alarm's (P5.S3).
+            rows = [(plan.ref, plan.sounds, c.device_volume(plan.ref), plan.repeat or None) for plan, _k, _l in items]
             for run in engine.group_runs(rows):
                 members = [(k, label) for plan, k, label in items if plan.ref in run.devices]
                 runs.append(ScriptRun(script, [k for k, _ in members], [label for _, label in members], run))
@@ -281,7 +282,9 @@ class RingLoop:
         return None
 
     def _save_volume(self, target: ways.Target) -> None:
-        if target.way not in (ways.WAY_MEDIA, ways.WAY_TTS) or target.volume is None:
+        if target.way not in (ways.WAY_MEDIA, ways.WAY_TTS, ways.WAY_ALEXA) or target.volume is None:
+            return
+        if not target.options.get("volume_ok", target.way != ways.WAY_ALEXA):
             return
         if not target.entity or target.entity in self.saved_volumes:
             return

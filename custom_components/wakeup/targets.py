@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import slugify
 
-from . import sounds as sound_files, ways
+from . import audio, sounds as sound_files, ways
 from .const import (
     DEV_ALARM_MAX,
     DEV_ALEXA_TYPE,
@@ -23,6 +23,8 @@ from .const import (
     DEV_ENTITY,
     DEV_ID,
     DEV_MESSAGE,
+    DEV_NAME,
+    DEV_NOTIFY,
     DEV_OPEN_VIEW,
     DEV_SOUNDS,
     DEV_TONE,
@@ -127,10 +129,17 @@ def phone_from_notify(hass: HomeAssistant, entity: str) -> Phone | None:
 
 
 def device_label(hass: HomeAssistant, device: dict[str, Any]) -> str:
-    """A readable name for a ring device."""
+    """A readable name for a ring device: Wake-up's own name first (RULES.md 19), never a renamed entity.
+
+    A person's phones without a name are "All of <person>'s devices"."""
+    if device.get(DEV_NAME):
+        return str(device[DEV_NAME])
     entity = device.get(DEV_ENTITY)
     if entity:
         state = hass.states.get(entity)
+        if entity.startswith("person.") and device.get(DEV_WAY) in (None, ways.WAY_PHONE):
+            name = state.name if state is not None and state.name else entity.split(".", 1)[1]
+            return f"All of {name}'s devices"
         if state is not None and state.name:
             return state.name
         return entity
@@ -149,6 +158,15 @@ def _require_state(hass: HomeAssistant, entity: str | None) -> str:
     if not entity or hass.states.get(entity) is None:
         raise TargetError(f"{entity or 'no entity'} does not exist")
     return entity
+
+
+async def _sound_seconds(hass: HomeAssistant, name: str) -> float | None:
+    """The length of a sound in the Wake-up folder; None for a typed name or an unreadable file."""
+    path = sound_files.folder(hass)
+    if path is None or not sound_files.valid_name(name):
+        return None
+    file = path / name
+    return await hass.async_add_executor_job(lambda: audio.seconds(file) if file.is_file() else None)
 
 
 async def async_resolve(
@@ -192,6 +210,11 @@ async def async_resolve(
             "alarm_stream_max": device.get(DEV_ALARM_MAX, True) is not False,
         }
         sound = random.choice(sounds) if sounds else None
+        notify = dict(device.get(DEV_NOTIFY) or {})
+        repeat_for = {}  # Q18: no set repeat: the sound's length (at least 30 s); Android plays its own
+        if not repeat:
+            seconds = await _sound_seconds(hass, sound) if sound else None
+            repeat_for = {"ios": ways.phone_repeat(seconds), None: ways.phone_repeat(seconds)}
         targets = []
         missing = []
         for phone in phones:
@@ -200,11 +223,16 @@ async def async_resolve(
                 continue
             targets.append(
                 ways.Target(
-                    **{**base, "label": phone.name if len(phones) > 1 else label},
+                    **{
+                        **base,
+                        "label": phone.name if len(phones) > 1 else label,
+                        "repeat_seconds": repeat or repeat_for.get(phone.os, 0),
+                    },
                     service=phone.service,
                     os=phone.os,
                     sound=sound,
                     options=dict(options),
+                    notify=dict(notify),
                 )
             )
         if not targets:
@@ -273,7 +301,10 @@ async def async_resolve(
                 **base,
                 entity=entity,
                 sound=ids[0] if ids else ways.ALEXA_DEFAULT_SOUND,
-                options={"alexa_type": ways.ALEXA_SOUND},
+                options={
+                    "alexa_type": ways.ALEXA_SOUND,
+                    "volume_ok": bool(_features(hass, entity) & MEDIA_VOLUME_SET),
+                },
             )
         ]
     if way == ways.WAY_ALEXA:
@@ -283,7 +314,11 @@ async def async_resolve(
             ways.Target(
                 **base,
                 entity=entity,
-                options={"message": device.get(DEV_MESSAGE), "alexa_type": device.get(DEV_ALEXA_TYPE)},
+                options={
+                    "message": device.get(DEV_MESSAGE),
+                    "alexa_type": device.get(DEV_ALEXA_TYPE),
+                    "volume_ok": bool(_features(hass, entity) & MEDIA_VOLUME_SET),
+                },
             )
         ]
     raise TargetError(f"unknown way {way}")

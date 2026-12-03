@@ -298,6 +298,53 @@ def _name(value: Any, where: str) -> str:
     return name
 
 
+# ----- ring devices: Wake-up's own name and the phone notification options (P5.S3) -----
+
+DEVICE_NAME_MAX = 40
+NOTIFY_TEXT_MAX = 120
+NOTIFY_BUTTONS = ("snooze", "stop")  # ways.BUTTONS, in the order they show
+_NOTIFY_TEXTS = ("title", "message", "awake_text", "timeout_text")
+_NOTIFY_FLAGS = ("critical", "final_note")
+
+
+def validate_device_name(value: Any, where: str = "device name") -> str | None:
+    """Wake-up's own label for a ring device (RULES.md 19): trimmed, 1 to 40 characters, or None."""
+    if value is None:
+        return None
+    name = _text(value, where, empty=True).strip()
+    if len(name) > DEVICE_NAME_MAX:
+        raise _fail(where, f"must be at most {DEVICE_NAME_MAX} characters")
+    return name or None
+
+
+def validate_notify(value: Any, where: str = "notification") -> dict[str, Any] | None:
+    """A phone way's notification options; None for the defaults. Texts trimmed (empty: None)."""
+    if value is None:
+        return None
+    data = _mapping(value, where)
+    unknown = set(data) - {*_NOTIFY_TEXTS, *_NOTIFY_FLAGS, "buttons"}
+    if unknown:
+        raise _fail(where, f"unknown field {sorted(unknown)[0]!r}")
+    out: dict[str, Any] = {}
+    for key in _NOTIFY_FLAGS:
+        if key in data:
+            if not isinstance(data[key], bool):
+                raise _fail(f"{where} {key}", "must be true or false")
+            out[key] = data[key]
+    for key in _NOTIFY_TEXTS:
+        if key in data:
+            text = None if data[key] is None else _text(data[key], f"{where} {key}", empty=True).strip()
+            if text and len(text) > NOTIFY_TEXT_MAX:
+                raise _fail(f"{where} {key}", f"must be at most {NOTIFY_TEXT_MAX} characters")
+            out[key] = text or None
+    if "buttons" in data:
+        buttons = data["buttons"]
+        if not isinstance(buttons, list) or any(b not in NOTIFY_BUTTONS for b in buttons):
+            raise _fail(f"{where} buttons", f"must be a list of {', '.join(NOTIFY_BUTTONS)}")
+        out["buttons"] = [b for b in NOTIFY_BUTTONS if b in buttons]
+    return out
+
+
 def label_key(label: Any) -> str:
     """How labels and names compare (v0.4): trimmed and ignoring case."""
     return str(label or "").strip().casefold()

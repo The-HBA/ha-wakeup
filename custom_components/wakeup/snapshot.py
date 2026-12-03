@@ -313,6 +313,8 @@ def action_summary(hass: HomeAssistant, action: dict[str, Any], offset: int = 0)
 
 
 def _device_word(c: PersonController, device: dict[str, Any]) -> str:
+    if device.get("name"):
+        return str(device["name"])  # Wake-up's own name (RULES.md 19)
     if device.get(DEV_ENTITY) == c.person and device.get(DEV_WAY) == ways.WAY_PHONE:
         return f"all of {c.name}'s devices"  # in a sentence: "Rings on all of Alex's devices"
     return target_lookup.device_label(c.hass, device)

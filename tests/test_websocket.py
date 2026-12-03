@@ -280,7 +280,7 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
     (device,) = person["devices"]
     assert set(device) == DEVICE
     assert device["config"] == {"id": "d0", "entity": PERSON, "way": "phone"}
-    assert device["key"] == PERSON and device["target"] == "person" and device["label"] == "Alex"
+    assert device["key"] == PERSON and device["target"] == "person" and device["label"] == "All of Alex's devices"  # RULES.md 19
     assert device["on"] is True and device["sound"] == "random" and device["result"] is not None
     await ok(client, type="wakeup/ring/stop", person=sid)
 

@@ -7,6 +7,8 @@ a list of ``(domain, service, data)`` calls, run in order for one target.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
+import re
 from typing import Any
 
 WAY_PHONE = "phone"
@@ -38,6 +40,20 @@ ACTION_STOP = "WAKEUP_STOP"
 ACTION_SNOOZE = "WAKEUP_SNOOZE"
 
 DEFAULT_MESSAGE = "Good morning {name}. It is {time}."
+# Phone notification options (ARCHITECTURE.md, "Devices and notifications"): a ring device's
+# ``notify`` dict; a missing key takes its default here.
+DEFAULT_TITLE = "{alarm}"
+DEFAULT_PHONE_MESSAGE = "Wake up, it is {time}"
+DEFAULT_AWAKE_TEXT = "Finally! Good morning."
+DEFAULT_TIMEOUT_TEXT = "No response after {minutes} min"
+BUTTON_SNOOZE = "snooze"
+BUTTON_STOP = "stop"
+BUTTONS = (BUTTON_SNOOZE, BUTTON_STOP)
+# Android: the channel of a ring with critical off (a normal, high-importance notification).
+ANDROID_CHANNEL = "Wake-up"
+# A phone without a set repeat sends the next notification when its sound has played, at least
+# this often (Q18): a repeat replaces the notification and would restart a long sound.
+PHONE_MIN_REPEAT = 30
 # Seconds between two rounds when the device sets none. 0: the way decides (media players
 # ring again when they stop playing, sirens when they turn off, scripts once).
 DEFAULT_REPEAT = {
@@ -128,6 +144,7 @@ class Target:
     volume: float | None = None
     repeat_seconds: int = 0
     options: dict[str, Any] = field(default_factory=dict)
+    notify: dict[str, Any] = field(default_factory=dict)  # phone notification options
 
     @property
     def repeat(self) -> int:
@@ -144,51 +161,89 @@ def message_text(template: str | None, ring: Ring) -> str:
         return text
 
 
-def phone_actions(ring: Ring) -> list[dict[str, str]]:
-    """The notification buttons: Snooze only while snoozes are left (#33)."""
+def phone_repeat(seconds: float | None) -> int:
+    """A phone's seconds between notifications when none is set: the sound's length, at least 30 (Q18)."""
+    if not seconds or seconds <= PHONE_MIN_REPEAT:
+        return PHONE_MIN_REPEAT
+    return math.ceil(seconds)
+
+
+def notify_text(template: str | None, default: str, ring: Ring, minutes: int | None = None) -> str:
+    """A phone title, message or final note with {alarm}, {time}, {person} (and {minutes}) filled in.
+
+    A field that is not known stays as typed, so a typo shows instead of losing the note."""
+    text = template or default
+    fields = {"alarm": ring.title, "time": ring.time, "person": ring.name, "name": ring.name}
+    if minutes is not None:
+        fields["minutes"] = str(minutes)
+    return re.sub(r"\{(\w+)\}", lambda m: fields.get(m.group(1), m.group(0)), text)
+
+
+def critical(target: Target) -> bool:
+    """True unless the device's notification options turn the critical alert off."""
+    return target.notify.get("critical", True) is not False
+
+
+def phone_actions(ring: Ring, buttons: list[str] | None = None) -> list[dict[str, str]]:
+    """The notification buttons chosen (default both): Snooze only while snoozes are left (#33)."""
+    chosen = BUTTONS if buttons is None else buttons
     actions = []
-    if ring.snoozes_left > 0 and ring.snooze_minutes > 0:
+    if BUTTON_SNOOZE in chosen and ring.snoozes_left > 0 and ring.snooze_minutes > 0:
         actions.append({"action": ACTION_SNOOZE, "title": f"Snooze {ring.snooze_minutes} min"})
-    actions.append({"action": ACTION_STOP, "title": "Stop"})
+    if BUTTON_STOP in chosen:
+        actions.append({"action": ACTION_STOP, "title": "Stop"})
     return actions
 
 
 def _ios_ring_data(target: Target, ring: Ring) -> dict[str, Any]:
-    volume = target.volume if target.volume is not None else 1.0
-    return {
-        "push": {
+    if critical(target):
+        volume = target.volume if target.volume is not None else 1.0
+        push: dict[str, Any] = {
             "sound": {"name": target.sound or "default", "critical": 1, "volume": volume},
             "interruption-level": "critical",
-        },
-        "actions": phone_actions(ring),
+        }
+    else:  # time-sensitive: through Focus where allowed, but silent mode and the ringer volume hold
+        push = {"sound": target.sound or "default", "interruption-level": "time-sensitive"}
+    return {
+        "push": push,
+        "actions": phone_actions(ring, target.notify.get("buttons")),
         "action_data": {"person": ring.person},
         "tag": ring.tag,
     }
 
 
-def _android_ring_data(ring: Ring) -> dict[str, Any]:
-    return {
+def _android_ring_data(target: Target, ring: Ring) -> dict[str, Any]:
+    data: dict[str, Any] = {
         "ttl": 0,
         "priority": "high",
-        "channel": "alarm_stream",
+        "channel": "alarm_stream" if critical(target) else ANDROID_CHANNEL,
         "tag": ring.tag,
-        "actions": phone_actions(ring),
+        "actions": phone_actions(ring, target.notify.get("buttons")),
         "sticky": "true",
     }
+    if not critical(target):
+        data["importance"] = "high"
+    return data
 
 
 def _phone_ring(target: Target, ring: Ring, kind: str) -> list[Call]:
     service = target.service or ""
-    message = f"Wake up, it is {ring.time}"
+    title = notify_text(target.notify.get("title"), DEFAULT_TITLE, ring)
+    message = notify_text(target.notify.get("message"), DEFAULT_PHONE_MESSAGE, ring)
     if target.os == OS_IOS:
         data = _ios_ring_data(target, ring)
     elif target.os == OS_ANDROID:
-        data = _android_ring_data(ring)
+        data = _android_ring_data(target, ring)
     else:
         # Unknown OS: both payloads in one; each app ignores the other's keys.
-        data = {**_android_ring_data(ring), **_ios_ring_data(target, ring)}
+        data = {**_android_ring_data(target, ring), **_ios_ring_data(target, ring)}
     calls: list[Call] = []
-    if target.os == OS_ANDROID and kind == ROUND_START and target.options.get("alarm_stream_max", True):
+    if (
+        target.os == OS_ANDROID
+        and kind == ROUND_START
+        and critical(target)
+        and target.options.get("alarm_stream_max", True)
+    ):
         calls.append(
             (
                 "notify",
@@ -196,7 +251,7 @@ def _phone_ring(target: Target, ring: Ring, kind: str) -> list[Call]:
                 {"message": "command_volume_level", "data": {"media_stream": "alarm_stream", "command": 100}},
             )
         )
-    calls.append(("notify", service, {"title": ring.title, "message": message, "data": data}))
+    calls.append(("notify", service, {"title": title, "message": message, "data": data}))
     open_view = target.options.get("open_view", OPEN_SOUND_VIEW)
     if target.os == OS_ANDROID and kind in (ROUND_START, ROUND_SNOOZE_END) and open_view == OPEN_SOUND_VIEW:
         view = target.options.get("view_path") or "/wakeup"
@@ -249,6 +304,7 @@ def ring_calls(target: Target, ring: Ring, kind: str = ROUND_START) -> list[Call
         kind_ = target.options.get("alexa_type") or ALEXA_ANNOUNCE
         if kind_ == ALEXA_SOUND:
             return [
+                *_volume_call(target),
                 (
                     "media_player",
                     "play_media",
@@ -263,6 +319,7 @@ def ring_calls(target: Target, ring: Ring, kind: str = ROUND_START) -> list[Call
         if kind_ == ALEXA_ANNOUNCE:
             alexa_data["method"] = "all"
         return [
+            *_volume_call(target),
             (
                 "notify",
                 "alexa_media",
@@ -298,7 +355,8 @@ def _quiet_note(target: Target, ring: Ring, message: str) -> Call:
             "importance": "low",
             "push": {"sound": "none", "interruption-level": "active"},
         }
-    return ("notify", target.service or "", {"title": ring.title, "message": message, "data": data})
+    title = notify_text(target.notify.get("title"), DEFAULT_TITLE, ring)
+    return ("notify", target.service or "", {"title": title, "message": message, "data": data})
 
 
 def _media_cut(target: Target) -> list[Call]:
@@ -316,21 +374,22 @@ def snooze_calls(target: Target, ring: Ring, until: str, left: int) -> list[Call
     return _media_cut(target)
 
 
-FINAL_AWAKE = "Finally! Good morning."
+FINAL_AWAKE = DEFAULT_AWAKE_TEXT
 
 
 def end_calls(target: Target, ring: Ring, reason: str, minutes: int) -> list[Call]:
     """Cut the sound and send the final note (phones only; #33).
 
-    awake: "Finally! Good morning."; duration: "No response after N min"; stopped and
-    superseded: no note (Android's notification is cleared). An iPhone critical alert cannot
-    be cut; it ends when its sound ends.
+    awake: the awake text ("Finally! Good morning."); duration: the timeout text ("No response
+    after N min"); with the final note off, or stopped and superseded: no note (Android's
+    notification is cleared). An iPhone critical alert cannot be cut; it ends when its sound ends.
     """
     if target.way == WAY_PHONE:
-        if reason == "awake":
-            return [*_android_clear(target, ring), _quiet_note(target, ring, FINAL_AWAKE)]
-        if reason == "duration":
-            return [*_android_clear(target, ring), _quiet_note(target, ring, f"No response after {minutes} min")]
+        texts = {"awake": ("awake_text", DEFAULT_AWAKE_TEXT), "duration": ("timeout_text", DEFAULT_TIMEOUT_TEXT)}
+        if reason in texts and target.notify.get("final_note", True) is not False:
+            key, default = texts[reason]
+            text = notify_text(target.notify.get(key), default, ring, minutes)
+            return [*_android_clear(target, ring), _quiet_note(target, ring, text)]
         if target.os == OS_IOS:
             return []
         return [_clear(target, ring)]

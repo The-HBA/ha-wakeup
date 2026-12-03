@@ -23,14 +23,36 @@ export type Way = "phone" | "media" | "tts" | "siren" | "alexa" | "script";
 export type Target = "person" | "phone" | "media_player" | "siren" | "script" | "notify";
 
 /** A ring device as stored in the person subentry (ARCHITECTURE.md "Data shapes"). */
+export type NotifyButton = "snooze" | "stop";
+
+/** A phone way's notification options (P5.S3); a missing key takes its default (notify.ts NOTIFY_DEFAULTS). */
+export interface NotifyConfig {
+  /** Default true; false: iPhone time-sensitive, Android the normal channel with high importance. */
+  critical?: boolean;
+  /** Templates with {alarm}, {time}, {person}; null: the default. */
+  title?: string | null;
+  message?: string | null;
+  /** Default both; Snooze shows only while snoozes are left. */
+  buttons?: NotifyButton[];
+  final_note?: boolean;
+  /** The final notes; {minutes} is also filled in. */
+  awake_text?: string | null;
+  timeout_text?: string | null;
+}
+
 export interface DeviceConfig {
   id?: string;
+  /** Wake-up's own label, 1 to 40 characters (RULES.md 19); null: Home Assistant's name, or "All of <person>'s devices". */
+  name?: string | null;
+  /** Phone ways only. */
+  notify?: NotifyConfig | null;
   entity?: string;
   device_id?: string;
   way: Way;
   sounds?: string[];
   volume?: number | null;
-  repeat_seconds?: number;
+  /** Seconds between rounds; null or 0: the way decides (a phone: its sound's length, at least 30 s, Q18). */
+  repeat_seconds?: number | null;
   open_view?: "sound" | "sound_view";
   view_path?: string;
   alarm_stream_max?: boolean;

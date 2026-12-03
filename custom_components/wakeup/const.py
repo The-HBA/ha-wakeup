@@ -77,6 +77,8 @@ DEV_TONE: Final = "tone"
 DEV_ALEXA_TYPE: Final = "alexa_type"
 DEV_SOUNDS: Final = "sounds"
 DEV_VOLUME: Final = "volume"
+DEV_NAME: Final = "name"  # Wake-up's own label (RULES.md 19)
+DEV_NOTIFY: Final = "notify"  # phone notification options (P5.S3)
 DEV_REPEAT: Final = "repeat_seconds"
 
 # Version 2 wake group fields (read by the migration, migrate.py)

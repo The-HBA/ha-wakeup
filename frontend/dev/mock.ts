@@ -5,7 +5,7 @@
  *
  * URL parameters: el=panel|card, tab=alarms|triggers|actions|devices|sounds|settings,
  * editor=<alarm id>|new, picker=1, restore=1, adddevice=1, expand=<device id>,
- * help=<sound name>, soundshelp=1, look=1, pickaction=1 (with editor),
+ * help=<sound name>, soundshelp=1, notify=<device id>, look=1, pickaction=1 (with editor),
  * set=<set id>|new (the set sheet), condition=set:<index>|set:new (with set) or alarm:<index>|alarm:new
  * (with editor), entry=<action id> (with editor: that entry's sheet, or a new one), entrycustom=1,
  * copyactions=1 (with editor), setname=<text> (the "Save as a named set" field open),
@@ -180,10 +180,12 @@ function device(id: string, config: DeviceConfig, label: string, extra: Partial<
 }
 
 const alexDevices: Device[] = [
-  device("d1", { device_id: "dev_alex_iphone", way: "phone" }, "Alex's phone", { target: "phone", os: "ios", sound: "Morning birds.wav", volume: 0.8 }),
+  device("d1", { device_id: "dev_alex_iphone", way: "phone", name: "Alex's iPhone" }, "Alex's iPhone", { target: "phone", os: "ios", sound: "Morning birds.wav", volume: 0.8 }),
   device("d2", { device_id: "dev_bedside_tablet", way: "phone", open_view: "sound_view", alarm_stream_max: true }, "Bedside screen", { target: "phone", os: "android" }),
   device("d3", { entity: "media_player.echo_show", way: "alexa", alexa_type: "sound", sounds: ["amzn_sfx_church_bell_1x_02"] }, "Echo Show", { volume: 0.6 }),
   device("d4", { entity: "siren.hall_siren", way: "siren", tone: "chime" }, "Hall siren", { target: "siren", on: false }),
+  device("d5", { entity: "person.alex", way: "phone", notify: { critical: false, buttons: ["stop"] } }, "All of Alex's devices", { target: "person", on: false }),
+  device("d6", { entity: "script.hall_chime", way: "script" }, "Hall chime script", { target: "script", on: false }),
 ];
 
 // ----- actions -----
@@ -367,7 +369,7 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
       name: "Fajr",
       when: { kind: "trigger", trigger: "t_fajra", offset: -20 },
       devices: [
-        { device: "d1", sound: null, volume: null },
+        { device: "d1", sound: null, volume: 1 },
         { device: "d2", sound: null, volume: null },
       ],
       actions: [{ action: "x_lamp", offset: -15, when: null, conditions: { set: "cs_home" } }],
@@ -483,7 +485,7 @@ if (ringState !== "none") {
     snoozes_left: ringState === "snoozed" ? 2 : 3,
     snoozed_until: ringState === "snoozed" ? "2026-12-02T06:07:00+03:00" : null,
     snooze_minutes: 5,
-    devices: ["Alex's phone", "Bedside screen"],
+    devices: ["Alex's iPhone", "Bedside screen"],
   };
 }
 
@@ -628,6 +630,8 @@ let counter = 100;
 const newId = (): string => `n${(counter++).toString(16).padStart(7, "0")}`;
 
 function labelFor(config: DeviceConfig): string {
+  if (config.name) return config.name; // Wake-up's own name (RULES.md 19)
+  if (config.entity?.startsWith("person.")) return `All of ${states[config.entity]?.attributes.friendly_name ?? "the person"}'s devices`;
   const phone = targets.phones.find((p) => p.device_id === config.device_id);
   if (phone) return phone.name;
   const all = [...targets.media_players, ...targets.sirens, ...targets.scripts];
@@ -836,7 +840,7 @@ function answer(msg: Message): unknown {
       person.devices = (msg.devices as DeviceConfig[]).map((c) => {
         const old = person.devices.find((d) => d.id === c.id);
         const id = c.id ?? `d${counter++}`;
-        return old ? { ...old, config: { ...c, id } } : device(id, c, labelFor(c), { target: c.device_id ? "phone" : "media_player", os: c.device_id ? "android" : null, result: null });
+        return old ? { ...old, config: { ...c, id }, label: labelFor(c) } : device(id, c, labelFor(c), { target: c.device_id ? "phone" : "media_player", os: c.device_id ? "android" : null, result: null });
       });
       return {};
     }
@@ -1220,6 +1224,14 @@ async function main(): Promise<void> {
   if (expand) {
     await el.loadTargets();
     el.setUi("device", expand);
+  }
+  // notify=<device id>: that phone's Notification sheet (P5.S3).
+  const notifyFor = params.get("notify");
+  const notifyDevice = alexDevices.find((d) => d.id === notifyFor);
+  if (notifyDevice) {
+    await el.loadSounds();
+    el.notifyDraft = { device: notifyDevice.id, notify: { ...(notifyDevice.config.notify ?? {}) }, repeat: notifyDevice.config.repeat_seconds || null };
+    el.sheet = "notify";
   }
   const helpFor = params.get("help");
   if (helpFor) el.setUi("help", helpFor);

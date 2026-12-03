@@ -108,7 +108,7 @@ async def test_iphone_repeats_and_ends_awake_with_a_final_note(hass, make_v2, fr
     # The ring_targets sensor counts the device that rang.
     sensor = hass.states.get(entity_id(hass, entry, "ring_targets"))
     assert sensor.state == "1"
-    assert sensor.attributes["devices"] == {"Alex": {"way": "phone", "result": "ok"}}
+    assert sensor.attributes["devices"] == {"All of Alex's devices": {"way": "phone", "result": "ok"}}  # RULES.md 19
 
     await move(hass, freezer, local(2026, 11, 26, 6, 30, 30))
     assert len(calls) == 2  # an iPhone critical alert repeats every 30 s
@@ -427,7 +427,7 @@ async def test_person_without_a_phone_is_reported_and_stop_works(hass, make_v2, 
     await setup_entry(hass, entry)
     await press(hass, entity_id(hass, entry, "test"))
     note = persistent_notification._async_get_or_create_notifications(hass)[f"wakeup_nothing_rang_{sub_id(entry)}"]
-    assert "no Companion app phone found for Alex" in note["message"]
+    assert "no Companion app phone found for All of Alex's devices" in note["message"]
     assert hass.states.get(entity_id(hass, entry, "ringing")).state == "on"
     await press(hass, entity_id(hass, entry, "stop"))
     assert hass.states.get(entity_id(hass, entry, "ringing")).state == "off"

@@ -14,6 +14,7 @@ import type {
   AllCommands,
   Appearance,
   CardConfig,
+  NotifyConfig,
   ConditionsForm,
   Person,
   Repeat,
@@ -34,7 +35,7 @@ import "./entity-picker";
 import { renderAlarms, renderBedside } from "./screens/alarms";
 import { renderEditor, draftFor } from "./screens/editor";
 import { renderRinging } from "./screens/ringing";
-import { renderDevices, renderAddDevice } from "./screens/devices";
+import { renderDevices, renderAddDevice, renderNotifyForm } from "./screens/devices";
 import { renderSoundsHelp } from "./screens/sounds";
 import { renderTriggers, renderTriggerForm, renderPlaceForm } from "./screens/triggers";
 import { renderActions, renderActionForm, renderPickAction } from "./screens/actions";
@@ -181,6 +182,14 @@ export interface SetDraft {
   check: string | null;
 }
 
+/** A phone device's notification options in their sheet (P5.S3); Done writes them with the device list. */
+export interface NotifyDraft {
+  device: string;
+  notify: NotifyConfig;
+  /** Seconds between notifications; null: the sound's length (Q18). */
+  repeat: number | null;
+}
+
 /** The place being renamed in the place sheet. */
 export interface PlaceDraft {
   id: string | null;
@@ -205,6 +214,7 @@ export type Sheet =
   | "set"
   | "sounds-help"
   | "place"
+  | "notify"
   | "look";
 
 const UNDO_MS = 8000;
@@ -248,6 +258,7 @@ export class WakeupApp extends LitElement {
     trigDraft: { state: true },
     actDraft: { state: true },
     placeDraft: { state: true },
+    notifyDraft: { state: true },
     entDraft: { state: true },
     setDraft: { state: true },
     config: { state: true },
@@ -283,6 +294,7 @@ export class WakeupApp extends LitElement {
   trigDraft: TrigDraft | null = null;
   actDraft: ActDraft | null = null;
   placeDraft: PlaceDraft | null = null;
+  notifyDraft: NotifyDraft | null = null;
   entDraft: EntryDraft | null = null;
   setDraft: SetDraft | null = null;
   /** The setup flow while it is open (RULES.md 17). */
@@ -624,6 +636,7 @@ export class WakeupApp extends LitElement {
     this.trigDraft = null;
     this.actDraft = null;
     this.placeDraft = null;
+    this.notifyDraft = null;
     this.ui = { ...this.ui, addKind: null };
   }
 
@@ -770,6 +783,7 @@ export class WakeupApp extends LitElement {
       "sounds-help": () => ({ title: "About sounds", body: renderSoundsHelp(this) }),
       place: () => ({ title: "Place", body: renderPlaceForm(this), form: true }),
       look: () => ({ title: "Look of the view", body: renderLook(this) }),
+      notify: () => ({ title: "Notification", body: renderNotifyForm(this), form: true }),
     };
     const { title, body, form } = forms[sheet]();
     return html`<div class="scrim" @click=${close}></div>

@@ -774,6 +774,104 @@ export const styles = css`
   .f.exp-btns {
     margin: 0;
   }
+  /* P5.S3: the device panel's Notification row and sheet, the editor's volume per device. */
+  .nrow {
+    display: flex;
+    align-items: center;
+    gap: var(--wk-s2);
+    width: 100%;
+    margin-top: var(--wk-s3);
+    padding: var(--wk-s3) 0 0;
+    border-top: var(--wk-hair) solid var(--wk-divider);
+    text-align: left;
+    color: var(--wk-text);
+  }
+  .nrow .rl {
+    flex: 1;
+    min-width: 0;
+  }
+  .nrow svg {
+    color: var(--wk-text-2);
+    flex: none;
+  }
+  .f0.tw {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--wk-s3);
+    margin-top: var(--wk-s2);
+  }
+  .lbl.m0,
+  .s.m0 {
+    margin: 0;
+  }
+  .npv {
+    background: var(--wk-surface-2);
+    border-radius: var(--wk-radius-s);
+    padding: var(--wk-s3);
+    font-size: var(--wk-fs-body);
+    color: var(--wk-text);
+  }
+  .npv .nh {
+    display: flex;
+    align-items: center;
+    gap: var(--wk-s2);
+    font-size: var(--wk-fs-xs);
+    color: var(--wk-text-2);
+  }
+  .npv .nh b {
+    font-weight: 600;
+    letter-spacing: var(--wk-caps);
+  }
+  .npv .nh .s {
+    margin-left: auto;
+    font-size: var(--wk-fs-xs);
+  }
+  .npv .ap {
+    width: var(--wk-icon);
+    height: var(--wk-icon);
+    border-radius: var(--wk-s1);
+    background: var(--wk-accent);
+    color: var(--wk-accent-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+  }
+  .npv .nt {
+    font-weight: 600;
+    margin-top: var(--wk-s2);
+    overflow-wrap: anywhere;
+  }
+  .npv .nm {
+    margin-top: var(--wk-s1);
+    overflow-wrap: anywhere;
+  }
+  .npv .nb {
+    display: flex;
+    gap: var(--wk-s2);
+    margin-top: var(--wk-s2);
+  }
+  .npv .nb span {
+    flex: 1;
+    text-align: center;
+    padding: var(--wk-s2);
+    border-radius: var(--wk-radius-s);
+    background: var(--wk-surface);
+    font-weight: 500;
+  }
+  .vol {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s1);
+  }
+  .vol .row0 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--wk-s1) var(--wk-s2);
+  }
   .dk {
     display: flex;
     align-items: center;
@@ -1436,7 +1534,8 @@ export const styles = css`
     width: 100%;
     min-width: 0;
   }
-  .devpick > .s {
+  .devpick > .s,
+  .devpick > .vol {
     margin: 0 0 0 calc(var(--wk-icon-s) + var(--wk-s3));
   }
   .chk {

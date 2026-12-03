@@ -73,6 +73,8 @@ from .const import (
     DEV_DEVICE_ID,
     DEV_ENTITY,
     DEV_ID,
+    DEV_NAME,
+    DEV_NOTIFY,
     DEV_REPEAT,
     DEV_SCRIPT,
     DEV_SOUNDS,
@@ -329,6 +331,8 @@ DEVICE_CONFIG = vol.Schema(
         vol.Optional("message"): OPTIONAL_TEXT,
         vol.Optional("tone"): OPTIONAL_TEXT,
         vol.Optional("alexa_type"): vol.Any(None, vol.In([ways.ALEXA_ANNOUNCE, ways.ALEXA_TTS, ways.ALEXA_SOUND])),
+        vol.Optional("name"): vol.Any(None, str),  # checked by model.validate_device_name
+        vol.Optional("notify"): vol.Any(None, dict),  # checked by model.validate_notify
     }
 )
 
@@ -735,6 +739,15 @@ def _clean_device(hass: HomeAssistant, config: dict[str, Any]) -> dict[str, Any]
     device[DEV_REPEAT] = config.get("repeat_seconds") or None
     way_fields = {k: config[k] for k in WAY_KEYS.get(domain, ()) if k in config}
     _apply_way_fields(device, {**way_fields, DEV_WAY: way})
+    try:
+        name = model.validate_device_name(config.get("name"))
+        notify = model.validate_notify(config.get("notify")) if way == ways.WAY_PHONE else None
+    except model.ModelError as err:
+        raise _invalid(str(err)) from err
+    if name:
+        device[DEV_NAME] = name
+    if notify:
+        device[DEV_NOTIFY] = notify
     return device
 
 
