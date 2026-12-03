@@ -1,7 +1,7 @@
 """The length of a sound file, read from its headers (no Home Assistant imports; no libraries).
 
 Covers the formats a phone or the view cares about: wav, aiff, caf (iPhone critical alerts play
-at most 30 s of these), mp3 and flac. Anything unreadable gives None, never an error.
+these, at any length, L17), mp3 and flac. Anything unreadable gives None, never an error.
 """
 
 from __future__ import annotations

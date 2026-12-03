@@ -226,7 +226,7 @@ const alexDefaults = { place: alexPlace as string | null, ring_duration: "30", s
 function devicesText(person: Person, config: AlarmConfig): string {
   const chosen = config.devices ? config.devices.map((d) => d.device) : person.devices.filter((d) => d.on).map((d) => d.id);
   const words = chosen.map((id) => person.devices.find((d) => d.id === id)?.label).filter((n): n is string => !!n);
-  if (!person.devices.length) return `Rings on ${person.name}'s Companion phones`;
+  if (!person.devices.length) return `Rings on all of ${person.name}'s devices`;
   if (!words.length) return "Rings on no device";
   return words.length <= 2 ? `Rings on ${words.join(" and ")}` : `Rings on ${words.length} devices: ${words.join(", ")}`;
 }
@@ -489,6 +489,7 @@ if (ringState !== "none") {
 
 const snapshot: Snapshot = {
   loaded: true,
+  failed: null,
   version: "0.4.0",
   admin,
   me: firstRun ? { person: null, setup: params.get("skipsetup") ? "skipped" : null, see_everyone: admin } : { person: "sub_alex", setup: "done", see_everyone: admin },
@@ -518,11 +519,13 @@ refreshPlaces();
 /** The places' counts and hints, as the integration sends them. */
 function refreshPlaces(): void {
   for (const p of hubPlaces) {
-    const here = hubTriggers.filter((t) => t.config.place === p.id).map((t) => t.config.label);
-    const placed = hubTriggers.filter((t) => t.config.place && t.config.place !== p.id).map((t) => t.config.label);
+    // A counterpart has the same label and kind (resolve_trigger).
+    const key = (t: TriggerView): string => `${t.config.label.trim().toLowerCase()}|${t.config.kind}`;
+    const here = hubTriggers.filter((t) => t.config.place === p.id).map(key);
+    const placed = hubTriggers.filter((t) => t.config.place && t.config.place !== p.id && !here.includes(key(t)));
     p.triggers = here.length;
     p.people = snapshot.people.filter((x) => x.place === p.id).map((x) => x.name);
-    p.missing = [...new Set(placed.filter((l) => !here.includes(l)))];
+    p.missing = [...new Map(placed.map((t) => [t.config.label.trim().toLowerCase(), t.config.label.trim()])).values()];
   }
 }
 
@@ -531,20 +534,19 @@ function refreshPlaces(): void {
 const help = {
   iphone: {
     formats: ["wav", "caf", "aiff"],
-    max_seconds: 30,
     steps: [
       "Download the sound on the iPhone with its download link and save it to Files.",
       "Open the Home Assistant Companion app: Settings, Companion App, Notifications, Sounds.",
       "Tap Import custom sound and choose the downloaded file.",
       "Restart the iPhone once, so iOS finds the new sound.",
     ],
-    note: "Critical alerts play at most 30 seconds of a .wav, .caf or .aiff sound: a longer sound is cut at 30 seconds, and other formats play the default sound.",
+    note: "iPhones play a custom .wav, .caf or .aiff sound, imported in the Companion app; another format plays the default sound instead.",
     rename_note: "The iPhone knows a sound by its file name: after a rename, import it again.",
   },
   android:
     "Android phones ring on the alarm stream with the sound chosen on the phone: Settings, Companion App, Notification channels, alarm_stream, Sound. The files of this folder play on media players, not on Android phones.",
   not_converted:
-    "Uploads are stored as they are: Wake-up does not convert them, except the iPhone copy (a mono .wav of the first 29 seconds, made with Home Assistant's ffmpeg).",
+    "Uploads are stored as they are: Wake-up does not convert them, except the iPhone copy (a mono .wav of the whole sound, made with Home Assistant's ffmpeg).",
 };
 
 function soundFile(name: string, size: number, seconds: number): SoundFile {
@@ -557,7 +559,6 @@ function soundFile(name: string, size: number, seconds: number): SoundFile {
     type: lower.endsWith(".mp3") ? "audio/mpeg" : lower.endsWith(".wav") ? "audio/wav" : "audio/x-caf",
     playable: !lower.endsWith(".caf"),
     iphone_ok: iphone,
-    too_long: seconds > 30,
     media_id: `media-source://media_source/local/wakeup/${name}`,
     url: `/api/wakeup/sound/${encodeURIComponent(name)}?authSig=mock`,
   };
@@ -575,7 +576,6 @@ function soundsList(): SoundsList {
     typed: snapshot.hub.typed,
     sounds: snapshot.hub.sounds,
     types: { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".caf": "audio/x-caf", ".aiff": "audio/aiff", ".ogg": "audio/ogg", ".flac": "audio/flac", ".m4a": "audio/mp4" },
-    iphone_max_seconds: 30,
     ffmpeg_ok: true,
     help: help as unknown as SoundsList["help"],
   };
@@ -1202,6 +1202,12 @@ async function main(): Promise<void> {
   const editor = params.get("editor");
   if (editor) el.openEditor(editor === "new" ? null : editor);
   if (params.get("picker")) el.openPicker();
+  if (params.get("addperson")) el.setUi("addPerson", true);
+  if (params.get("removeperson")) el.setUi("removePerson", true);
+  if (params.get("failed")) {
+    // A reload that fails (v0.5): the view drops the last screen and says so.
+    for (const l of listeners) l({ ...(JSON.parse(JSON.stringify(snapshot)) as Snapshot), loaded: false, people: [], failed: "Config entry not ready" });
+  }
   if (params.get("restore")) el.sheet = "restore";
   if (params.get("look")) el.sheet = "look";
   if (params.get("pickaction")) el.sheet = "pick-action";

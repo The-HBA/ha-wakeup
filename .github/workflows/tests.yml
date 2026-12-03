@@ -44,6 +44,8 @@ jobs:
         run: npm --prefix frontend ci
       - name: Lint
         run: npm --prefix frontend run lint
+      - name: View logic tests
+        run: npm --prefix frontend test
       - name: Build
         run: npm --prefix frontend run build
       - name: The committed bundle matches the source

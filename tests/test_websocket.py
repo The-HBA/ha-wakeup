@@ -44,7 +44,7 @@ from .test_ringer import add_phone, messages
 pytestmark = pytest.mark.usefixtures("base_states")
 
 # The contract: source-code/frontend/src/types.ts (Snapshot and Commands, v0.4 since P4.S4).
-SNAPSHOT = {"loaded", "version", "admin", "me", "hub", "appearance", "people"}
+SNAPSHOT = {"loaded", "version", "admin", "me", "hub", "appearance", "people", "failed"}
 HUB = {"sounds", "typed", "panel", "tts_engine", "media_ok", "home_zone", "triggers", "places", "time_zone", "see_everyone"}
 ME = {"person", "setup", "see_everyone"}
 PLACE_VIEW = {"id", "name", "triggers", "people", "missing"}
@@ -265,7 +265,7 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
         "trigger_name": None,
         "ring_minutes": 30,
         "snooze": {"enabled": True, "minutes": 5, "count": 3},
-        "devices_text": "Rings on Alex's Companion phones",
+        "devices_text": "Rings on all of Alex's devices",
         "conditions_text": "Alex Focus is on or Alex bed is on",
         "defaults": ["ring_minutes", "snooze", "conditions", "devices"],
         "actions": [row["effective"]["actions"][0]],
@@ -292,11 +292,19 @@ async def test_snapshot_without_a_loaded_hub(hass, make_hub, hass_ws_client) -> 
     snap = await subscribe(client)
     assert set(snap) == SNAPSHOT and set(snap["hub"]) == HUB
     assert snap["loaded"] is False and snap["people"] == [] and snap["me"] == {"person": None, "setup": None, "see_everyone": True}
+    assert snap["failed"] is None  # unloaded (a reload in progress), not failed
     assert snap["hub"]["sounds"] == SOUNDS and snap["hub"]["media_ok"] is False
     assert build_snapshot(hass, None, None)["admin"] is False
+    # A setup that fails says so (the view then shows "Wake-up failed to load", not a stale screen).
+    with patch("custom_components.wakeup.WakeupHub.async_setup", side_effect=RuntimeError("broken")):
+        assert not await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    snap = await latest(hass, client)
+    assert snap["loaded"] is False and isinstance(snap["failed"], str) and snap["failed"]
+    await hass.config_entries.async_unload(entry.entry_id)
     await setup_entry(hass, entry)
     snap = await latest(hass, client)
-    assert snap["loaded"] is True and len(snap["people"]) == 1
+    assert snap["loaded"] is True and len(snap["people"]) == 1 and snap["failed"] is None
 
 
 async def test_fresh_snapshots_after_a_store_write_and_a_reload(hass, make_hub, hass_ws_client) -> None:
@@ -1152,6 +1160,18 @@ async def test_places_set_and_add(hass, hass_ws_client, hass_read_only_access_to
     places = {p["name"]: p for p in snap["hub"]["places"]}
     assert places["City B"] == {"id": city_b, "name": "City B", "triggers": 0, "people": ["Alex"], "missing": ["Fajr"]}
     assert places["City A"]["missing"] == [] and snap["people"][0]["place"] == city_b
+    # A "Fajr" of another kind in City B is no counterpart (resolve_trigger compares label and kind):
+    # Fajr stays missing there, and Alex's Fajr alarm stays held.
+    door_fajr = {"label": "fajr ", "place": city_b, "kind": "event", "trigger": {"platform": "state", "entity_id": DOOR, "to": "on"}}
+    await ok(reader, type="wakeup/triggers/add", trigger=door_fajr)
+    await hass.async_block_till_done()
+    snap = await subscribe(client)
+    places = {p["name"]: p for p in snap["hub"]["places"]}
+    assert places["City B"]["missing"] == ["Fajr"] and places["City B"]["triggers"] == 1
+    assert places["City A"]["missing"] == ["fajr"]  # City A lacks City B's event "fajr"
+    trigger_ids = [t["id"] for t in entry.options["triggers"] if t["place"] == city_b]
+    assert await ok(client, type="wakeup/triggers/set", triggers=[t for t in entry.options["triggers"] if t["id"] not in trigger_ids]) == {}
+    await hass.async_block_till_done()
     assert snap["people"][0]["defaults"]["place"] == city_b
     # Admins rename (the id stays) and delete; a place with triggers cannot go.
     renamed = [{"id": CITY_A_ID, "name": "City A1"}, {"id": city_b, "name": "City B"}]

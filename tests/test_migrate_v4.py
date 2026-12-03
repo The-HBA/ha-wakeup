@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 from datetime import datetime, time, timedelta
 from typing import Any
+from unittest.mock import patch
 
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import CoreState, HomeAssistant
@@ -672,7 +673,12 @@ async def test_upgrade_raises_a_repair_issue_for_held_and_moved_alarms(hass: Hom
     _set_sensors(hass, NOW)
     entry = _v3_entry(hass)
     await _write_store(hass, entry)
-    await setup_entry(hass, entry)
+    with patch.object(migrate._LOGGER, "warning", wraps=migrate._LOGGER.warning) as logged:  # no caplog: -p no:logging
+        await setup_entry(hass, entry)
+    # The log names the person, never the subentry id (a v0.4 open note).
+    upgrade = [c.args[0] % c.args[1:] for c in logged.call_args_list if "Wake-up upgrade" in c.args[0]]
+    assert "Wake-up upgrade: Alex: the alarm Dhuhr is held while the place is City B" in "\n".join(upgrade)
+    assert not any(sid in line for line in upgrade for sid in entry.subentries)
     issue = ir.async_get(hass).async_get_issue(DOMAIN, f"upgrade_v4_{entry.entry_id}")
     assert issue is not None and issue.translation_key == "upgrade_v4"
     assert issue.is_persistent and issue.severity == ir.IssueSeverity.WARNING

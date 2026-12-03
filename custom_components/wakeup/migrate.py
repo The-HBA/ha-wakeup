@@ -551,7 +551,7 @@ async def async_migrate_v3(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         people[sid] = {"data": data, "store": copy.deepcopy(stored)}
     old_options = copy.deepcopy(dict(entry.options))
     plan = plan_v3({"options": old_options, "people": people, "prayer_entries": _prayer_entries(hass)})
-    for line in plan["log"]:
+    for line in _named_lines(entry, plan["log"]):
         _LOGGER.info("Wake-up upgrade: %s", line)
 
     # 1. The triggers first; prayer_entry stays until the end, so a retry resolves cities the same way.
@@ -858,7 +858,7 @@ async def async_migrate_v4(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             stored = backup[sid]
         people[sid] = {"data": data, "store": copy.deepcopy(stored)}
     plan = plan_v4({"options": copy.deepcopy(dict(entry.options)), "people": people})
-    for line in plan["log"]:
+    for line in _named_lines(entry, plan["log"]):
         _LOGGER.warning("Wake-up upgrade: %s", line)
     _raise_upgrade_issue(hass, entry, plan["log"])
 
@@ -896,6 +896,16 @@ async def async_migrate_v4(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 UPGRADE_ISSUE = "upgrade_v4"
 
 
+def _named_lines(entry: ConfigEntry, log: list[str]) -> list[str]:
+    """The plan's log lines ("<subentry id>: ...") with the person's name in place of the id."""
+    titles = {sid: sub.title for sid, sub in entry.subentries.items()}
+    lines = []
+    for line in log:
+        sid, _, rest = line.partition(": ")
+        lines.append(f"{titles[sid]}: {rest}" if rest and sid in titles else line)
+    return lines
+
+
 def upgrade_issue_id(entry: ConfigEntry) -> str:
     """The repair issue of an entry's 3 to 4 upgrade."""
     return f"{UPGRADE_ISSUE}_{entry.entry_id}"
@@ -907,11 +917,7 @@ def _raise_upgrade_issue(hass: HomeAssistant, entry: ConfigEntry, log: list[str]
     resumed after a stop (whose log no longer has the v0.3 triggers) keeps the first run's text."""
     if not log:
         return
-    titles = {sid: sub.title for sid, sub in entry.subentries.items()}
-    lines = []
-    for line in log:
-        sid, _, rest = line.partition(": ")
-        lines.append(f"- {titles.get(sid, sid)}: {rest}" if rest else f"- {line}")
+    lines = [f"- {line}" for line in _named_lines(entry, log)]
     if (
         "places" in entry.options
         and ir.async_get(hass).async_get_issue(DOMAIN, upgrade_issue_id(entry)) is not None

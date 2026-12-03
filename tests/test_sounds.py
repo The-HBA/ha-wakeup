@@ -157,15 +157,18 @@ async def test_list_gives_lengths_help_and_signed_downloads(
     files = {f["name"]: f for f in result["files"]}
     assert list(files) == ["bell.caf", "birds.mp3", "long rooster.wav"]
     bell, birds, rooster = files["bell.caf"], files["birds.mp3"], files["long rooster.wav"]
-    assert (bell["seconds"], bell["iphone_ok"], bell["playable"], bell["too_long"]) == (3.0, True, False, False)
+    assert (bell["seconds"], bell["iphone_ok"], bell["playable"]) == (3.0, True, False)
     assert bell["type"] == "audio/x-caf"
     assert bell["media_id"] == "media-source://media_source/local/wakeup/bell.caf"
     assert (birds["seconds"], birds["iphone_ok"], birds["playable"]) == (5.0, False, True)
-    assert (rooster["seconds"], rooster["iphone_ok"], rooster["too_long"]) == (31.0, True, True)
+    # No 30-second limit (L17: iPhone critical alerts play long sounds): nothing marks a long sound.
+    assert (rooster["seconds"], rooster["iphone_ok"]) == (31.0, True)
+    assert "too_long" not in rooster
     assert rooster["size"] == (folder / "long rooster.wav").stat().st_size
     assert result["typed"] == SOUNDS
     assert result["types"][".caf"] == "audio/x-caf"
-    assert result["iphone_max_seconds"] == 30
+    assert "iphone_max_seconds" not in result and "max_seconds" not in result["help"]["iphone"]
+    assert "30" not in result["help"]["iphone"]["note"]
     assert "Import custom sound" in " ".join(result["help"]["iphone"]["steps"])
     assert result["help"]["iphone"]["formats"] == ["wav", "caf", "aiff"]
 
@@ -566,7 +569,10 @@ async def test_iphone_copy_with_ffmpeg(hass, make_entry, media_folder, tmp_path,
     assert answer["result"] == {"name": "Long song iPhone.wav"}
     assert (folder / "Long song iPhone.wav").read_bytes() == b"RIFFfakeWAVE"
     args = log.read_text().splitlines()[-1]
-    assert f"-i {folder / 'Long song.mp3'} -t 29 -ac 1 -ar 48000 -c:a pcm_s16le" in args
+    # Converted at full length (L17): mono .wav, never cut.
+    assert f"-i {folder / 'Long song.mp3'} -ac 1 -ar 48000 -c:a pcm_s16le" in args
+    assert " -t " not in args
+    assert "29" not in listed["help"]["not_converted"]
     await hass.async_block_till_done()
     assert "Long song iPhone.wav" in entry.runtime_data.sounds  # the list was read again
     # A second copy would overwrite the first: refused. A missing file: not found.

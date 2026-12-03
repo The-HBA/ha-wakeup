@@ -849,7 +849,7 @@ export const styles = css`
     align-items: flex-start;
   }
   .snd > .pl,
-  .snd > .ib {
+  .snd > .snd-acts {
     margin-top: calc(var(--wk-s1) * -1);
   }
   .snd .rl {
@@ -1825,5 +1825,66 @@ export const styles = css`
     flex-direction: column;
     gap: var(--wk-s2);
     padding: var(--wk-s3) var(--wk-s4);
+  }
+
+  /* ----- v0.5 fixes (P5.S2) ----- */
+  .look-card {
+    margin-top: var(--wk-s3);
+  }
+  .su-see {
+    padding-bottom: var(--wk-s4);
+  }
+  .chips.kinds {
+    margin: var(--wk-s3) 0 var(--wk-s4);
+  }
+  .chips.kinds + .hint {
+    margin-top: 0;
+  }
+  .rep .pe {
+    width: var(--wk-icon-s);
+    height: var(--wk-icon-s);
+    margin-inline-start: var(--wk-s1);
+    opacity: 0.8;
+  }
+  /* 320 px rows line up (v0.4 notes): the next line reads as one text, the sound row keeps its
+     name wide with Rename and Delete stacked, the usual-sound select ends with an ellipsis. */
+  .trow .s2 {
+    display: block;
+  }
+  .snd-acts {
+    display: flex;
+    flex: none;
+  }
+  :host([tight]) .snd-acts {
+    flex-direction: column;
+  }
+  .snd .lnk.small {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wk-s1);
+    white-space: nowrap;
+  }
+  .snd .pn {
+    overflow-wrap: anywhere;
+  }
+  .selwrap select {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .anyro {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s1);
+  }
+  .anyro .lbl {
+    margin-top: var(--wk-s2);
+  }
+  .pick-help {
+    margin-top: var(--wk-s2);
+  }
+  .sec > .lnk {
+    flex: none;
+    white-space: nowrap;
   }
 `;

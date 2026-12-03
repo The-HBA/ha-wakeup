@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.auth.models import User
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 from homeassistant.helpers.service import async_get_cached_service_description
@@ -188,11 +189,12 @@ def place_views(hub: WakeupHub, visible: set[str]) -> list[dict[str, Any]]:
     triggers = hub.triggers.triggers
     views = []
     for place in hub.triggers.places:
-        here = {model.label_key(t["label"]) for t in triggers if t.get("place") == place["id"]}
+        # A counterpart has the same label and kind, as resolve_trigger compares them.
+        here = {(model.label_key(t["label"]), t.get("kind")) for t in triggers if t.get("place") == place["id"]}
         missing: dict[str, str] = {}
         for t in triggers:
             key = model.label_key(t["label"])
-            if t.get("place") and t["place"] != place["id"] and key not in here:
+            if t.get("place") and t["place"] != place["id"] and (key, t.get("kind")) not in here:
                 missing.setdefault(key, str(t["label"]).strip())
         views.append(
             {
@@ -312,7 +314,7 @@ def action_summary(hass: HomeAssistant, action: dict[str, Any], offset: int = 0)
 
 def _device_word(c: PersonController, device: dict[str, Any]) -> str:
     if device.get(DEV_ENTITY) == c.person and device.get(DEV_WAY) == ways.WAY_PHONE:
-        return f"{c.name}'s Companion phones"
+        return f"all of {c.name}'s devices"  # in a sentence: "Rings on all of Alex's devices"
     return target_lookup.device_label(c.hass, device)
 
 
@@ -580,6 +582,23 @@ def me_of(hass: HomeAssistant, hub: WakeupHub | None, user: User | None) -> str 
     return None
 
 
+FAILED_STATES = (
+    ConfigEntryState.SETUP_ERROR,
+    ConfigEntryState.SETUP_RETRY,
+    ConfigEntryState.MIGRATION_ERROR,
+    ConfigEntryState.FAILED_UNLOAD,
+)
+
+
+def failed_reason(hass: HomeAssistant) -> str | None:
+    """Why the entry failed to load (its state's reason), or None while it loads, reloads or runs."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if not entries or entries[0].state not in FAILED_STATES:
+        return None
+    entry = entries[0]
+    return entry.reason or str(entry.state.value).replace("_", " ")
+
+
 def build_snapshot(hass: HomeAssistant, hub: WakeupHub | None, user: User | None) -> dict[str, Any]:
     """The whole Snapshot for one user: only the people this user sees (RULES.md 18); ``hub``
     None (not loaded) sends no people."""
@@ -590,6 +609,7 @@ def build_snapshot(hass: HomeAssistant, hub: WakeupHub | None, user: User | None
     visible = visible_ids(hass, hub, user) if loaded and hub else set()
     return {
         "loaded": loaded,
+        "failed": None if loaded else failed_reason(hass),
         "version": hass.data.get(DATA_VERSION, "0"),
         "admin": bool(user and user.is_admin),
         "me": {

@@ -29,7 +29,6 @@ _LOGGER = logging.getLogger(__name__)
 
 FOLDER = "wakeup"
 DOWNLOAD_URL = "/api/wakeup/sound"
-IPHONE_MAX_SECONDS = 30
 IPHONE_SUFFIXES = (".wav", ".caf", ".aiff", ".aif")
 
 # Content types by extension: for downloads (Python's mimetypes may not know .caf) and for the
@@ -54,7 +53,7 @@ NO_MEDIA_DIR = "no_media_dir"
 FOLDER_ERROR = "folder_error"
 REASONS = {
     NO_MEDIA_DIR: "Home Assistant has no local media folder, so sounds cannot be uploaded. "
-    "Add media_dirs to the configuration, or type the names of sounds the phones already have.",
+    "Add media_dirs to the configuration, or type the names of sounds already on the devices.",
     FOLDER_ERROR: "The Wake-up media folder could not be created or read. "
     "Check that Home Assistant may write to its media folder.",
 }
@@ -63,15 +62,14 @@ REASONS = {
 HELP = {
     "iphone": {
         "formats": ["wav", "caf", "aiff"],
-        "max_seconds": IPHONE_MAX_SECONDS,
         "steps": [
             "Download the sound on the iPhone with its download link and save it to Files.",
             "Open the Home Assistant Companion app: Settings, Companion App, Notifications, Sounds.",
             "Tap Import custom sound and choose the downloaded file.",
             "Restart the iPhone once, so iOS finds the new sound.",
         ],
-        "note": "iPhones play a custom .wav, .caf or .aiff sound shorter than 30 seconds; "
-        "a longer sound or another format plays the default sound instead.",
+        "note": "iPhones play a custom .wav, .caf or .aiff sound, imported in the Companion app; "
+        "another format plays the default sound instead.",
         "rename_note": "The iPhone knows a sound by its file name: after a rename, import it again.",
     },
     "android": "Android phones ring on the alarm stream with the sound chosen on the phone: "
@@ -82,12 +80,11 @@ HELP = {
 
 HELP["not_converted"] = (
     "Uploads are stored as they are: Wake-up does not convert them, except the iPhone copy "
-    "(a mono .wav of the first 29 seconds, made with Home Assistant's ffmpeg)."
+    "(a mono .wav of the whole sound, made with Home Assistant's ffmpeg)."
 )
 
 # The iPhone copy: Home Assistant's ffmpeg (its FFmpegManager in hass.data, else "ffmpeg").
 DATA_FFMPEG = "ffmpeg"  # homeassistant.components.ffmpeg.DATA_FFMPEG, read without importing ha-ffmpeg
-IPHONE_COPY_SECONDS = 29
 FFMPEG_TIMEOUT = 120  # seconds
 
 
@@ -205,7 +202,6 @@ def file_info(path: Path) -> dict[str, Any]:
         "type": content_type(name),
         "playable": playable(name),
         "iphone_ok": name.lower().endswith(IPHONE_SUFFIXES),
-        "too_long": seconds is not None and seconds > IPHONE_MAX_SECONDS,
         "media_id": None,
     }
 
@@ -353,8 +349,8 @@ def _place_copy(temp: Path, target: Path) -> bool:
 
 
 async def async_iphone_copy(hass: HomeAssistant, name: str) -> str:
-    """Write "<stem> iPhone.wav" beside a sound: its first 29 s, mono, 48 kHz, 16-bit PCM (what an
-    iPhone plays as a notification sound). Returns the copy's name; SoundError codes ``not_found``,
+    """Write "<stem> iPhone.wav" beside a sound: the whole sound, mono, 48 kHz, 16-bit PCM (what an
+    iPhone plays as a notification sound; never cut, L17). Returns the copy's name; SoundError codes ``not_found``,
     ``not_allowed`` (the copy exists), ``unavailable`` (no ffmpeg) or ``unknown_error``."""
     base = folder(hass)
     if base is None:
@@ -372,12 +368,12 @@ async def async_iphone_copy(hass: HomeAssistant, name: str) -> str:
     if binary is None:
         raise SoundError(
             "unavailable",
-            "Home Assistant's ffmpeg was not found: convert the sound on a computer to a .wav, .caf or .aiff shorter than 30 seconds",
+            "Home Assistant's ffmpeg was not found: convert the sound on a computer to a .wav, .caf or .aiff",
         )
     temp = base / f".{new}.part"  # hidden: not listed while it is written
     process = await asyncio.create_subprocess_exec(
         binary, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-i", str(source), "-t", str(IPHONE_COPY_SECONDS), "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le",
+        "-i", str(source), "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le",
         "-f", "wav", str(temp),
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     )  # fmt: skip

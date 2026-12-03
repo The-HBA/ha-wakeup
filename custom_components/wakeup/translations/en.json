@@ -5,13 +5,13 @@
         "title": "Wake-up",
         "description": "Settings for the whole home. People are added afterwards with \"Add person\".",
         "data": {
-          "sounds": "Sounds on the phones",
+          "sounds": "Sounds already on the devices",
           "home_zone": "Home zone",
           "tts_engine": "Default TTS engine",
           "panel": "Show Wake-up in the sidebar"
         },
         "data_description": {
-          "sounds": "Names of sounds already on the phones, for example default. Files in the Wake-up media folder (My media, wakeup) are added by themselves. Each person gets a switch per sound; random picks only among those switched on.",
+          "sounds": "Names of sounds already on the devices, for example default. Files in the Wake-up media folder (My media, wakeup) are added by themselves. Each person gets a switch per sound; random picks only among those switched on.",
           "home_zone": "The zone that counts as home: the default zone of a new \"At a place\" condition; also read once, when upgrading from 0.2, for the at-home condition of migrated wake-group actions.",
           "tts_engine": "Used by ring devices of the way TTS that choose no engine of their own.",
           "panel": "A Wake-up page in the sidebar with the Wake-up view."
@@ -27,13 +27,13 @@
       "init": {
         "title": "Wake-up",
         "data": {
-          "sounds": "Sounds on the phones",
+          "sounds": "Sounds already on the devices",
           "home_zone": "Home zone",
           "tts_engine": "Default TTS engine",
           "panel": "Show Wake-up in the sidebar"
         },
         "data_description": {
-          "sounds": "Names of sounds already on the phones, for example default. Files in the Wake-up media folder (My media, wakeup) are added by themselves. Each person gets a switch per sound; random picks only among those switched on.",
+          "sounds": "Names of sounds already on the devices, for example default. Files in the Wake-up media folder (My media, wakeup) are added by themselves. Each person gets a switch per sound; random picks only among those switched on.",
           "home_zone": "The zone that counts as home: the default zone of a new \"At a place\" condition; also read once, when upgrading from 0.2, for the at-home condition of migrated wake-group actions.",
           "tts_engine": "Used by ring devices of the way TTS that choose no engine of their own.",
           "panel": "A Wake-up page in the sidebar with the Wake-up view."

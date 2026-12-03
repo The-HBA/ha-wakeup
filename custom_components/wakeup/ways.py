@@ -41,7 +41,7 @@ DEFAULT_MESSAGE = "Good morning {name}. It is {time}."
 # Seconds between two rounds when the device sets none. 0: the way decides (media players
 # ring again when they stop playing, sirens when they turn off, scripts once).
 DEFAULT_REPEAT = {
-    WAY_PHONE: 30,  # iOS custom notification sounds last under 30 s
+    WAY_PHONE: 30,  # a new notification every 30 s while it rings
     WAY_MEDIA: 0,
     WAY_TTS: 30,
     WAY_SIREN: 0,
@@ -324,7 +324,7 @@ def end_calls(target: Target, ring: Ring, reason: str, minutes: int) -> list[Cal
 
     awake: "Finally! Good morning."; duration: "No response after N min"; stopped and
     superseded: no note (Android's notification is cleared). An iPhone critical alert cannot
-    be cut; it ends by itself within 30 s.
+    be cut; it ends when its sound ends.
     """
     if target.way == WAY_PHONE:
         if reason == "awake":

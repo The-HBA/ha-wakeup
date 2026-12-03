@@ -623,8 +623,8 @@ function pageDevices(app: WakeupApp): TemplateResult {
       })}
       ${person.devices.length || missing.length
         ? nothing
-        : html`<div class="row"><span class="rl"><span class="s">No phone found for ${person.name}: Wake-up rings the Companion phones of
-            ${possessive(person.name)} person. Add a phone, speaker or other device.</span></span></div>`}
+        : html`<div class="row"><span class="rl"><span class="s">No device found for ${person.name}: Wake-up rings all of
+            ${possessive(person.name)} devices with the Companion app. Add a phone, speaker or other device.</span></span></div>`}
       <button class="row rowbtn" data-action="add-device" @click=${() => {
         app.sheet = "add-device";
         void app.loadTargets(true);
@@ -633,7 +633,7 @@ function pageDevices(app: WakeupApp): TemplateResult {
       </button>
     </div>
     <div class="s su-note">These ring every alarm unless an alarm picks its own: each alarm can choose its devices and a sound for each.</div>`;
-  return frame(app, "Where it rings", "The phones and speakers that ring your alarms.", body);
+  return frame(app, "Where it rings", "The devices that ring your alarms.", body);
 }
 
 // ----- page 5: actions -----

@@ -123,7 +123,7 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
       </button>
       ${app.admin ? seeEveryone(app) : nothing}
     </div>
-    <div class="card">
+    <div class="card look-card">
       <button class="row rowbtn" data-action="look" @click=${() => (app.sheet = "look")}>
         <span class="rl"><span class="pn">Look of the view</span></span>
         <span class="s acc">${lookText}</span>${icon("chev")}
@@ -134,6 +134,7 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
           ${confirming
             ? html`<button
                   class="btn danger-btn"
+                  data-action="confirm-remove-person"
                   @click=${async () => {
                     if (await app.call("wakeup/person/remove", { person: person.id })) {
                       app.chosen = null;
@@ -144,9 +145,9 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
                 >
                   Remove ${person.name} and their alarms
                 </button>
-                <button class="btn ghost" @click=${() => app.setUi("removePerson", false)}>Keep</button>`
-            : html`<button class="btn ghost danger-text" @click=${() => app.setUi("removePerson", true)}>
-                ${icon("trash")} Remove ${person.name} from Wake-up
+                <button class="btn ghost" data-action="keep-person" @click=${() => app.setUi("removePerson", false)}>Keep</button>`
+            : html`<button class="btn danger-btn" data-action="remove-person" @click=${() => app.setUi("removePerson", true)}>
+                ${icon("trash")} Remove from Wake-up
               </button>`}
         </div>`
       : nothing}
@@ -281,7 +282,7 @@ export function renderLook(app: WakeupApp): TemplateResult {
           (v) => apply(current.accent, v),
           "Mode",
         )}
-        <div class="s">Auto follows the device, like Home Assistant: light by day, dark when the phone or screen is dark.</div>
+        <div class="s">Auto follows the device, like Home Assistant: light by day, dark when the device is dark.</div>
       </div>
     </div>
     ${section("Preview")}

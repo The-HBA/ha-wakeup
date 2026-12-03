@@ -304,7 +304,7 @@ function soundChoices(app: WakeupApp, d: Device): { value: string; label: string
 /** Rings on (DESIGN.md v0.4 13): each device's name on its own line, its sound select below it. */
 function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   if (!person.devices.length) {
-    return html`<div class="card pad s">No ring device chosen: this alarm rings ${possessive(person.name)} Companion phones.</div>`;
+    return html`<div class="card pad s">No ring device chosen: this alarm rings all of ${possessive(person.name)} devices with the Companion app.</div>`;
   }
   const usingDefault = draft.devices === null;
   const chosen = draft.devices ?? defaultDevices(app, person);
@@ -379,7 +379,7 @@ function ringAndSnooze(app: WakeupApp, person: Person, draft: Draft): TemplateRe
   const typed = new Set(hub?.typed ?? []);
   const sounds = [
     { value: "random", label: "Random" },
-    ...(hub?.sounds ?? []).map((s) => ({ value: s, label: typed.has(s) ? `${s} (on the phones)` : soundLabel(s) })),
+    ...(hub?.sounds ?? []).map((s) => ({ value: s, label: typed.has(s) ? `${s} (on the devices)` : soundLabel(s) })),
   ];
   if (!sounds.some((s) => s.value === draft.sound)) sounds.push({ value: draft.sound, label: `${soundLabel(draft.sound)} (missing)` });
   return html`<div class="card form">

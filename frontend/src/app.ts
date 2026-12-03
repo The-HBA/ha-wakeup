@@ -395,6 +395,14 @@ export class WakeupApp extends LitElement {
   }
 
   private onSnapshot(snapshot: Snapshot): void {
+    // A failed load drops the last screen: its buttons would only give errors (a v0.4 note).
+    if (snapshot.failed) {
+      this.snapshot = null;
+      this.sheet = null;
+      this.flow = null;
+      this.error = `Wake-up failed to load: ${snapshot.failed}. Settings, Devices & services, Wake-up shows more.`;
+      return;
+    }
     this.error = null;
     // While the entry reloads, keep the last full snapshot.
     if (!snapshot.loaded && this.snapshot) return;

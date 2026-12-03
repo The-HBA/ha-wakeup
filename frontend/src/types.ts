@@ -86,10 +86,9 @@ export interface SoundsList {
   sounds: string[];
   /** Extension (".mp3") to content type, for uploads. */
   types: Record<string, string>;
-  iphone_max_seconds: number;
   /** v0.3: Home Assistant's ffmpeg was found, so `wakeup/sounds/iphone_copy` can work. */
   ffmpeg_ok?: boolean;
-  /** {iphone: {formats, max_seconds, steps, note, rename_note}, android: "...", not_converted: "..."} (sounds.py HELP). */
+  /** {iphone: {formats, steps, note, rename_note}, android: "...", not_converted: "..."} (sounds.py HELP). */
   help: Record<string, string | string[] | Record<string, unknown>>;
 }
 
@@ -100,7 +99,6 @@ export interface SoundFile {
   type: string;
   playable: boolean;
   iphone_ok: boolean;
-  too_long: boolean;
   media_id: string;
   url: string;
 }
@@ -536,6 +534,8 @@ export interface Me {
 
 export interface Snapshot {
   loaded: boolean;
+  /** v0.5: why the entry failed to load (setup error, retry, migration error), else null. */
+  failed: string | null;
   version: string;
   admin: boolean;
   me: Me;

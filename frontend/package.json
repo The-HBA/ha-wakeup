@@ -8,6 +8,7 @@
   "scripts": {
     "build": "esbuild src/index.ts --bundle --format=esm --minify --target=es2021 --legal-comments=none --outfile=../custom_components/wakeup/frontend/wakeup.js",
     "lint": "tsc --noEmit && eslint src dev",
+    "test": "node --test --disable-warning=ExperimentalWarning \"test/*.test.mjs\"",
     "dev:build": "esbuild dev/mock.ts --bundle --format=iife --target=es2021 --sourcemap --outfile=dev/out/dev.js"
   },
   "dependencies": {

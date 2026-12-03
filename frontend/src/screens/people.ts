@@ -27,6 +27,9 @@ export function renderPicker(app: WakeupApp): TemplateResult {
         </button>`;
       })}
     </div>
+    ${adding
+      ? nothing
+      : html`<div class="hint pick-help">Opened from a ringing device or the bedside screen, the view shows the person whose alarm rings.</div>`}
     ${app.admin
       ? html`<button
             class="prow2 add"
@@ -58,7 +61,6 @@ export function renderPicker(app: WakeupApp): TemplateResult {
               : html`<div class="hint">Every person of Home Assistant has alarms already.</div>`
             : nothing}`
       : nothing}
-    <div class="hint">Opened from a ringing phone or the bedside screen, the view picks the person who rings.</div>
   `;
 }
 

@@ -1221,7 +1221,6 @@ async def ws_sounds_list(
             "typed": hub.typed_sounds,
             "sounds": hub.sounds,
             "types": dict(sound_files.CONTENT_TYPES),
-            "iphone_max_seconds": sound_files.IPHONE_MAX_SECONDS,
             "ffmpeg_ok": await sound_files.async_ffmpeg_ok(hass),
             "help": sound_files.HELP,
         },

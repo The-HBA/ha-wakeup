@@ -85,7 +85,7 @@ Upgrading from 0.1 works the same way, in one go: the 0.1 settings first take th
 
 | Field | Meaning |
 |---|---|
-| Sounds on the phones | Names of sounds already on the phones, for example `default`. Files in the Wake-up media folder are added by themselves. |
+| Sounds already on the devices | Names of sounds already on the devices, for example `default`. Files in the Wake-up media folder are added by themselves. |
 | Home zone | The zone that counts as home (default `zone.home`): the default zone of a new "At a place" condition. |
 | Default TTS engine | The `tts` entity used by ring devices of the way TTS that choose none (optional). |
 | Show Wake-up in the sidebar | The Wake-up page in the sidebar (on by default). |
@@ -253,7 +253,7 @@ Wake-up talks to phones through the Home Assistant Companion app. A phone is a r
    1. In the Wake-up view, **Devices > Sounds**, open the sound and tap its download link on the iPhone; save it to Files.
    2. In the Companion app: **Settings > Companion App > Notifications > Sounds**, tap **Import custom sound** and choose the file.
    3. Restart the iPhone once, so iOS finds the new sound.
-3. Sound rules: `.wav`, `.caf` or `.aiff`, shorter than 30 seconds (the view warns about longer ones); a longer sound or another format plays the default sound. The Companion app documentation recommends 32-bit float 48 kHz `.wav`. The iPhone knows a sound by its file name: after a rename, import it again.
+3. Sound rules: `.wav`, `.caf` or `.aiff`; another format plays the default sound. Critical alerts play long sounds at full length (a 4:30 sound was checked). The Companion app documentation recommends 32-bit float 48 kHz `.wav`. The iPhone knows a sound by its file name: after a rename, import it again.
 
 **Android**
 
@@ -265,13 +265,13 @@ Wake-up talks to phones through the Home Assistant Companion app. A phone is a r
 
 ## Sounds
 
-Sounds live in the folder `wakeup` of your local media (**Media > My media > wakeup**), created by Wake-up. In the view's **Sounds** (below the devices in the Devices tab) an admin uploads files (up to 20 MB, audio only), renames and deletes them; each sound shows its length and which devices can play it (media players: mp3, wav, ogg, flac, m4a; iPhones: wav, caf, aiff under 30 s). Names already on the phones but not in the folder (for example `default`) are added in the hub setting "Sounds on the phones".
+Sounds live in the folder `wakeup` of your local media (**Media > My media > wakeup**), created by Wake-up. In the view's **Sounds** (below the devices in the Devices tab) an admin uploads files (up to 20 MB, audio only), renames and deletes them; each sound shows its length and which devices can play it (media players: mp3, wav, ogg, flac, m4a; iPhones: wav, caf, aiff). Names already on the devices but not in the folder (for example `default`) are added in the hub setting "Sounds already on the devices".
 
 A rename keeps the extension and updates every alarm, device and pool that uses the sound; names with `#` or `?` are refused (media players cannot fetch them). A rename is refused while an alarm rings. A deleted sound counts as `random` wherever it was chosen.
 
 Which sound rings: the device's sound chosen in the alarm (Rings on), else the alarm's sound, else the device's sound, else a random one from the device's pool, else from the person's pool (one switch per sound). Echo devices set to Alexa sound play Amazon's built-in sounds instead (see [Ways of alarming](#ways-of-alarming)).
 
-Files are not converted on upload. For a file an iPhone cannot play (another format, or longer than 30 seconds), an admin can make an **iPhone copy** in Sounds: a 30-second `.caf` made with FFmpeg (the FFmpeg integration's binary, or `ffmpeg` on the path); without FFmpeg, convert it on a computer. The **?** in Sounds explains which device plays what.
+Files are not converted on upload. For a file an iPhone cannot play (another format), an admin can make an **iPhone copy** in Sounds: a mono `.wav` of the whole sound, never cut, made with FFmpeg (the FFmpeg integration's binary, or `ffmpeg` on the path); without FFmpeg, convert it on a computer. The **?** in Sounds explains which device plays what.
 
 
 ## Entities

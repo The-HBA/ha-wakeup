@@ -8,9 +8,10 @@ import type { TrigDraft, WakeupApp } from "../app";
 import type { EventTriggerConfig, Person, PlaceView, TriggerConfig, TriggerView, WithoutId } from "../types";
 import { entityName, type EntityFilter } from "../entity-picker";
 import { listWords, plural, whenText } from "../format";
+import { heldBy, missingTwin } from "../held";
 import { icon } from "../icons";
 import { section, segments, stepper } from "../ui";
-import { placeName, triggerById, triggerIcon, triggerReads, triggers } from "../words";
+import { placeName, triggerIcon, triggerReads, triggers } from "../words";
 
 const PREVIEW_PAUSE_MS = 500;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^\d{2}:\d{2}(:\d{2})?$/;
@@ -51,24 +52,9 @@ function triggerRow(app: WakeupApp, t: TriggerView, placed: boolean): TemplateRe
   </button>`;
 }
 
-/** The alarms (of the people shown) held off in this place because it lacks `label`. */
-function heldBy(app: WakeupApp, place: PlaceView, label: string): { alarm: string; person: string }[] {
-  const key = label.trim().toLowerCase();
-  return app.people.flatMap((p) =>
-    p.place !== place.id
-      ? []
-      : p.alarms
-          .filter((a) => {
-            const when = a.config.when;
-            return !!a.held && when.kind === "trigger" && triggerById(app, when.trigger)?.config.label.trim().toLowerCase() === key;
-          })
-          .map((a) => ({ alarm: a.config.name || "Alarm", person: p.name })),
-  );
-}
-
 /** "Not in City B yet: Midnight" with "+ Add" (the label and kind filled in, DESIGN.md v0.4 4). */
 function missingRow(app: WakeupApp, place: PlaceView, label: string): TemplateResult {
-  const held = heldBy(app, place, label);
+  const held = heldBy(app.people, triggers(app), place.id, label);
   const people = [...new Set(held.map((h) => h.person))];
   const line = held.length
     ? `${listWords(held.map((h) => h.alarm))} ${held.length === 1 ? "is" : "are"} off while ${listWords(people)} ${people.length === 1 ? "is" : "are"} here.`
@@ -89,14 +75,15 @@ function placesCard(app: WakeupApp, person: Person, places: PlaceView[]): Templa
       <div class="chips" role="list" aria-label="Places">
         ${places.map((p) => {
           const mine = p.id === person.place;
-          return html`<button role="listitem" class="rep ${mine ? "on" : ""}" data-place=${p.id} @click=${() => openPlace(app, p.id)}>
-            ${p.name} · ${p.triggers}${mine ? ` · ${person.name}` : ""}
+          return html`<button role="listitem" class="rep ${mine ? "on" : ""}" data-place=${p.id}
+            aria-label="${p.name}${app.admin ? ": rename or delete" : ""}" @click=${() => openPlace(app, p.id)}>
+            ${p.name} · ${p.triggers}${mine ? ` · ${person.name}` : ""}${app.admin ? icon("edit", "pe") : nothing}
           </button>`;
         })}
         <button class="rep dash" data-action="add-place" @click=${() => openPlace(app, null)}>${icon("plus")} Add place</button>
       </div>
       <div class="s">
-        ${app.admin ? "Tap a place to rename it. " : ""}A person's place swaps each alarm to the trigger with the same name there.
+        ${app.admin ? "Tap a place to rename or delete it. " : ""}A person's place swaps each alarm to the trigger with the same name there.
       </div>
     </div>`;
 }
@@ -138,7 +125,11 @@ export function renderTriggers(app: WakeupApp, person: Person): TemplateResult {
     ${section("Every place", addIn(null, "Add trigger for every place"))}
     <div class="card">
       ${free.map((t) => triggerRow(app, t, false))}
-      ${free.length ? nothing : html`<div class="row s">None. A trigger without a place, such as sunrise, is the same wherever a person is.</div>`}
+      ${free.length ? nothing : html`<div class="row s">None yet.</div>`}
+    </div>
+    <div class="hint" data-hint="every-place">
+      A trigger without a place is used wherever the person is, such as a time helper or a phone's next-alarm sensor. Sunrise follows Home
+      Assistant's home location, not the person.
     </div>
     ${app.admin ? nothing : html`<div class="hint">An admin changes and deletes triggers and places; anyone can add them.</div>`}
   `;
@@ -231,8 +222,7 @@ export function renderPlaceForm(app: WakeupApp): TemplateResult {
 export function openTrigger(app: WakeupApp, index: number | null, preset: { place?: string; label?: string } = {}): void {
   if (index !== null && !app.admin) return;
   const view = index === null ? undefined : triggers(app)[index];
-  const key = preset.label?.trim().toLowerCase();
-  const twin = key ? triggers(app).find((t) => t.config.label.trim().toLowerCase() === key && t.config.place) : undefined;
+  const twin = preset.label ? missingTwin(triggers(app), preset.place ?? "", preset.label) : undefined;
   const draft: TrigDraft = {
     index,
     label: preset.label ?? "",

@@ -277,9 +277,26 @@ function fieldRow(app: WakeupApp, call: ServiceCallConfig, field: Field): Templa
 }
 
 /** The "Any action" part of the action sheet: the action list, its target and its fields. */
+/** What a non-admin sees (a v0.4 note): the call as text, nothing to change (the save refuses it). */
+function readOnlyCall(app: WakeupApp, call: ServiceCallConfig): TemplateResult {
+  const list = call.action ? fields(app, call.action) : [];
+  const targets = call.target.entity_id ?? [];
+  const text = (v: unknown): string =>
+    Array.isArray(v) ? v.map((x) => (typeof x === "string" && x.includes(".") ? entityName(app.hass, x) : String(x))).join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v);
+  const data = Object.entries(call.data).filter(([, v]) => v !== undefined && v !== null && v !== "");
+  return html`<div class="anyro" data-readonly="any-action">
+    <span class="lbl">Action</span>
+    <div class="pn">${call.action ? serviceName(app, call.action) : "None"}</div>
+    ${call.action ? html`<div class="s"><span class="num">${call.action}</span></div>` : nothing}
+    ${targets.length ? html`<span class="lbl">Acts on</span><div class="s">${targets.map((id) => entityName(app.hass, id)).join(", ")}</div>` : nothing}
+    ${data.map(([k, v]) => html`<span class="lbl">${list.find((f) => f.key === k)?.name ?? k}</span><div class="s">${text(v)}</div>`)}
+  </div>`;
+}
+
 export function renderAnyAction(app: WakeupApp, d: ActDraft): TemplateResult {
   loadNames(app);
   const call = d.config.call ?? EMPTY_CALL;
+  if (!app.admin) return readOnlyCall(app, call);
   const desc = call.action ? describe(app, call.action) : undefined;
   const list = call.action ? fields(app, call.action) : [];
   const hidden = list.filter((f) => !SHOWN.has(kindOf(f)));

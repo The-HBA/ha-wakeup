@@ -68,11 +68,11 @@ async function upload(app: WakeupApp, list: SoundsList, files: File[]): Promise<
   if (!after?.ffmpeg_ok) return;
   for (const file of files) {
     const found = after.files.find((f) => f.name === file.name);
-    if (found && (!found.iphone_ok || found.too_long)) await iphoneCopy(app, found, true);
+    if (found && !found.iphone_ok) await iphoneCopy(app, found, true);
   }
 }
 
-/** `wakeup/sounds/iphone_copy`: "<name> iPhone.wav", at most 29 s, in the same folder. */
+/** `wakeup/sounds/iphone_copy`: "<name> iPhone.wav", the whole sound (never cut, L17), in the same folder. */
 async function iphoneCopy(app: WakeupApp, file: SoundFile, quiet = false): Promise<void> {
   app.setUi("copying", file.name);
   const answer = await app.call("wakeup/sounds/iphone_copy", { name: file.name });
@@ -105,11 +105,10 @@ async function rename(app: WakeupApp, file: SoundFile, value: string): Promise<v
   await app.loadSounds();
 }
 
-function notes(file: SoundFile, list: SoundsList): TemplateResult {
+function notes(file: SoundFile): TemplateResult {
   const parts: TemplateResult[] = [html`${length(file.seconds)}`, html`${bytes(file.size)}`];
-  if (file.too_long) parts.push(html`<span class="warn">Too long for iPhone (${list.iphone_max_seconds} s)</span>`);
-  else if (file.iphone_ok) parts.push(html`iPhone ready`);
-  if (!file.playable) parts.push(html`Phones only`);
+  if (file.iphone_ok) parts.push(html`iPhone ready`);
+  if (!file.playable) parts.push(html`iPhones only`);
   else if (!file.iphone_ok) parts.push(html`Speakers only`);
   return html`${parts.map((p, i) => html`${i ? " · " : ""}${p}`)}`;
 }
@@ -161,8 +160,8 @@ function fileRow(app: WakeupApp, list: SoundsList, file: SoundFile): TemplateRes
             </div>
             ${iphone ? html`<div class="s">${helpBlock((iphone as unknown as Record<string, unknown>).rename_note)}</div>` : nothing}`
           : html`<span class="pn">${file.name}</span>
-              <span class="s">${notes(file, list)}</span>
-              ${admin && (!file.iphone_ok || file.too_long) && !hasCopy(list, file)
+              <span class="s">${notes(file)}</span>
+              ${admin && !file.iphone_ok && !hasCopy(list, file)
                 ? list.ffmpeg_ok
                   ? html`<button
                       class="lnk small-lnk"
@@ -191,12 +190,14 @@ function fileRow(app: WakeupApp, list: SoundsList, file: SoundFile): TemplateRes
           : nothing}
       </div>
       ${admin && !renaming
-        ? html`<button class="ib" aria-label="Rename ${file.name}" @click=${() => app.setUi("rename", file.name)}>
+        ? html`<span class="snd-acts">
+            <button class="ib" aria-label="Rename ${file.name}" @click=${() => app.setUi("rename", file.name)}>
               ${icon("edit")}
             </button>
             <button class="ib" aria-label="Delete ${file.name}" @click=${() => app.setUi("confirm", file.name)}>
               ${icon("trash")}
-            </button>`
+            </button>
+          </span>`
         : nothing}
     </div>
     ${helpOpen && iphone && !renaming
@@ -263,7 +264,7 @@ function typedNames(app: WakeupApp, list: SoundsList): TemplateResult {
   };
   const others = Object.entries(list.help).filter(([k]) => k === "android");
   return html`${section(
-      "Sounds already on the phones",
+      "Sounds already on the devices",
       app.admin
         ? html`<button class="lnk" @click=${() => app.setUi("addTyped", !adding)}>${icon("plus")} Add name</button>`
         : nothing,
@@ -291,8 +292,8 @@ function typedNames(app: WakeupApp, list: SoundsList): TemplateResult {
         ? html`<div class="addline">
             <input
               class="in"
-              aria-label="Name of a sound on the phones"
-              placeholder="Name as on the phone"
+              aria-label="Name of a sound on the devices"
+              placeholder="Name as on the device"
               @keydown=${(e: KeyboardEvent) => {
                 if (e.key === "Enter") add(e.target as HTMLInputElement);
                 if (e.key === "Escape") app.setUi("addTyped", false);
@@ -351,7 +352,6 @@ export function renderSoundsHelp(app: WakeupApp): TemplateResult {
   const help = (list?.help ?? {}) as Record<string, unknown>;
   const iphone = (help.iphone ?? {}) as Record<string, unknown>;
   const formats = Array.isArray(iphone.formats) ? (iphone.formats as unknown[]).map(String).join(", ") : ".wav, .caf or .aiff";
-  const seconds = typeof iphone.max_seconds === "number" ? iphone.max_seconds : (list?.iphone_max_seconds ?? 30);
   const converted =
     typeof help.not_converted === "string"
       ? help.not_converted
@@ -360,7 +360,7 @@ export function renderSoundsHelp(app: WakeupApp): TemplateResult {
     <p><b>${converted}</b>${list?.ffmpeg_ok
         ? " Home Assistant has ffmpeg, so a sound an iPhone cannot play gets an iPhone copy."
         : " Home Assistant has no ffmpeg now, so convert sounds for an iPhone on a computer."}</p>
-    <p><b>iPhone</b> plays ${formats}, up to ${seconds} s, for critical alerts. Import the file in the Companion app, under Notifications, Sounds.</p>
+    <p><b>iPhone</b> plays ${formats} for critical alerts, at full length. Import custom sounds in the Companion app, under Notifications, Sounds.</p>
     <p>${typeof help.android === "string" ? help.android : "Android phones play the sound chosen for the alarm channel on the phone."}</p>
     <p><b>Speakers</b> play the uploaded file as it is (mp3, wav, ogg, flac, m4a).</p>
     <p><b>Echo</b> plays Alexa's own sounds, not uploads (Devices, Alexa sound).</p>

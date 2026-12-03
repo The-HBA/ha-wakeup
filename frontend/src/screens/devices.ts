@@ -62,7 +62,7 @@ export function wayText(d: Device): string {
       if (d.os === "android") {
         return d.config.open_view === "sound" ? "Android alarm" : "Android alarm, opens this view";
       }
-      return d.target === "person" ? "Every Companion phone of the person" : "Phone notification";
+      return d.target === "person" ? "Every device of the person with the Companion app" : "Phone notification";
     case "media":
       return "Media player plays a sound";
     case "tts":
@@ -256,7 +256,7 @@ export function renderDevices(app: WakeupApp, person: Person): TemplateResult {
     ${person.devices.length
       ? html`<div class="card">${person.devices.map((d) => deviceRow(app, person, d))}</div>`
       : html`<div class="card pad s">
-          No ring device chosen: Wake-up rings ${possessive(person.name)} Companion phones.
+          No ring device chosen: Wake-up rings all of ${possessive(person.name)} devices with the Companion app.
           ${app.mayChange(person) ? html`<button class="lnk inl" @click=${add}>Add a phone, speaker, TTS, siren, Alexa or script.</button>` : nothing}
         </div>`}
     <div class="hint">These are the devices an alarm can ring. Each alarm picks which ones, and a sound for each.
@@ -290,7 +290,7 @@ export function renderAddDevice(app: WakeupApp): TemplateResult {
   let options: { label: string; config: DeviceConfig }[];
   if (kind === "phone") {
     options = [
-      { label: `All of ${possessive(person.name)} phones`, config: { entity: person.person, way: "phone" } },
+      { label: `All of ${possessive(person.name)} devices`, config: { entity: person.person, way: "phone" } },
       ...targets.phones.map((p) => ({
         label: `${p.name}${p.os === "ios" ? " (iPhone)" : p.os === "android" ? " (Android)" : ""}`,
         config: { device_id: p.device_id, way: "phone" as Way },
@@ -334,7 +334,7 @@ export function renderAddDevice(app: WakeupApp): TemplateResult {
     words: o.config.entity ?? "",
   }));
   return html`
-    <div class="chips" role="radiogroup" aria-label="Kind of device">
+    <div class="chips kinds" role="radiogroup" aria-label="Kind of device">
       ${KINDS.map(
         (k) =>
           html`<button class="rep ${k.value === kind ? "on" : ""}" role="radio" aria-checked=${k.value === kind ? "true" : "false"}
