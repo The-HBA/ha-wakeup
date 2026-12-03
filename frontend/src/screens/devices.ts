@@ -67,8 +67,13 @@ export function hasVolume(d: Device): boolean {
 /** Why a device has no volume slider, in a few words (the editor's Rings on). */
 export function noVolumeText(d: Device): string {
   if (d.config.way === "script") return "Volume: set in the script.";
-  if (isAndroid(d)) return d.config.alarm_stream_max ?? true ? "Volume: alarm volume to full (Devices)." : "Volume: the device's alarm volume.";
+  const critical = withDefaults(d.config.notify).critical;
+  if (isAndroid(d)) {
+    if (!critical) return "Volume: the phone's notification volume.";
+    return d.config.alarm_stream_max ?? true ? "Volume: alarm volume to full (Devices)." : "Volume: the device's alarm volume.";
+  }
   if (d.config.way === "phone" && d.os === "ios") return "Volume: the phone's ringer (not a critical alert).";
+  if (d.config.way === "phone") return "Volume: iPhones full, Android its alarm volume (add a phone itself for a slider).";
   return "Volume: the device's own.";
 }
 
@@ -523,7 +528,7 @@ export function renderNotifyForm(app: WakeupApp): TemplateResult {
       <span class="lbl">Repeat every</span>
       ${segments(
         [
-          { value: "auto", label: "Sound length" },
+          { value: "auto", label: android ? "Every 30 s" : "Sound length" },
           { value: "set", label: "Set time" },
         ],
         draft.repeat ? "set" : "auto",
@@ -540,7 +545,7 @@ export function renderNotifyForm(app: WakeupApp): TemplateResult {
           ? html`<div class="s">A new notification every <b class="acc">30\u00a0s</b>: Android plays the sound set on the device.</div>`
           : html`<div class="s">
               A new notification every <b class="acc">${auto.seconds}\u00a0s</b>: ${auto.why}, at least 30\u00a0s, so a
-              long sound is not cut by the next one.
+              long sound is not cut by the next one.${d.os === null ? " Android phones: every 30\u00a0s." : ""}
             </div>`}
       <div class="f0 tw">
         <span class="lbl m0">Final note</span>

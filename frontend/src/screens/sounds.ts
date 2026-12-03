@@ -137,7 +137,7 @@ function iphoneHelp(app: WakeupApp, list: SoundsList, file: SoundFile, iphone: u
     ${target
       ? html`${target === file
             ? nothing
-            : html`<p>An iPhone cannot play ${file.name.replace(/^.*\./, "")}: import <b>${target.name}</b>, the whole sound as .wav.</p>`}
+            : html`<p>An iPhone cannot play ${file.name.replace(/^.*\./, "")}: import <strong>${target.name}</strong>, the whole sound as .wav.</p>`}
           <a class="btn small" href=${target.url} download=${target.name}>${icon("download")} Download ${target.name}</a>
           ${helpBlock(iphone)}
           <p>Then choose ${target.name} as the sound for the iPhone here.</p>`

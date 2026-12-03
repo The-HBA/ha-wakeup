@@ -427,7 +427,7 @@ async def test_person_without_a_phone_is_reported_and_stop_works(hass, make_v2, 
     await setup_entry(hass, entry)
     await press(hass, entity_id(hass, entry, "test"))
     note = persistent_notification._async_get_or_create_notifications(hass)[f"wakeup_nothing_rang_{sub_id(entry)}"]
-    assert "no Companion app phone found for All of Alex's devices" in note["message"]
+    assert "no Companion app phone found for Alex" in note["message"]
     assert hass.states.get(entity_id(hass, entry, "ringing")).state == "on"
     await press(hass, entity_id(hass, entry, "stop"))
     assert hass.states.get(entity_id(hass, entry, "ringing")).state == "off"

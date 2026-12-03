@@ -203,7 +203,12 @@ async def async_resolve(
         else:
             raise TargetError(f"{label} is not a phone")
         if not phones:
-            raise TargetError(f"no Companion app phone found for {label}")
+            # A person's phones: the person's name, not the label ("All of Alex's devices").
+            who = label
+            if entity and entity.startswith("person.") and not device.get(DEV_NAME):
+                state = hass.states.get(entity)
+                who = state.name if state is not None and state.name else entity
+            raise TargetError(f"no Companion app phone found for {who}")
         options = {
             "open_view": device.get(DEV_OPEN_VIEW) or ways.OPEN_SOUND_VIEW,
             "view_path": device.get(DEV_VIEW_PATH) or f"/wakeup?person={subentry_id}",
