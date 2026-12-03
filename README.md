@@ -2,8 +2,8 @@
 
 A Home Assistant integration for per-person wake-up alarms. It decides when each person should be woken, rings their phones, speakers and sirens itself, runs the things that should happen around the alarm, and handles snooze and stop.
 
-- **Alarms** per person, each fully its own: a clock time, or a **trigger** plus an offset ("15 minutes before Fajr", "10 minutes after sunrise", "5 minutes after the bedroom door opens"); repeat days; and per alarm the ring devices, sounds, ring length, snooze, asleep conditions and actions.
-- **Triggers**: named time sources you build from any entity: a timestamp entity (a prayer-time sensor, `sun.sun`'s next sunrise, an `input_datetime`, a phone's next-alarm sensor), or something that happens (a state change, a number passing a value). No prayer code is built in: prayer alarms are triggers on the core Islamic Prayer Times sensors.
+- **Alarms** per person, each fully its own: a clock time, a **countdown** ("Nap", ringing 20 minutes after you switch it on), or a **trigger** plus an offset ("15 minutes before Fajr", "10 minutes after sunrise", "5 minutes after the bedroom door opens", "when the kitchen timer finishes"); repeat days; **Skip next** for one ring; and per alarm the ring devices, sounds, ring length, snooze, asleep conditions and actions.
+- **Triggers**: named time sources you build from any entity: a timestamp entity (a prayer-time sensor, `sun.sun`'s next sunrise, an `input_datetime`, a phone's next-alarm sensor), or something that happens (a state change, a number passing a value, a timer or a voice timer finishing). No prayer code is built in: prayer alarms are triggers on the core Islamic Prayer Times sensors.
 - **Actions**: what to do around an alarm: lights on with a brightness, a colour temperature or a colour (optionally fading in like a sunrise), covers opened slowly, a climate set, a switch on or off, a button pressed, a script or a scene, or **any Home Assistant action**. Each alarm chooses its actions and sets, per action, when it runs (minutes before or after the alarm) and only when. An action can belong to places, so one alarm turns on other lights in City A than in City B.
 - **Asleep**: per person, the sensors that say they are asleep (a focus or sleep mode, bed occupancy, an `input_boolean`), everywhere or per place. An alarm rings only while the person is asleep (or always, if you turn that off) and while its extra conditions hold (at home, the AC on, a time window, ...), kept as named **saved conditions** with the person's default conditions. A state condition offers the entity's real states.
 - **Places**: you make the places ("City A", "City B") and give triggers and actions a place; changing the person's place (by hand or from an automation) moves each alarm to the trigger of the same name in the new place, so travelling is one change. An alarm with no such trigger there is **held**: off while the person is there, on again when they return.
@@ -12,7 +12,8 @@ A Home Assistant integration for per-person wake-up alarms. It decides when each
 - A **way of alarming** per ring device: iPhone critical alert, Android alarm (optionally opening the Wake-up view), a sound on a media player, a spoken message (TTS), a siren, an Alexa announcement or Alexa sound, or your own script. Phone notifications are set in the view (critical or not, title, message, buttons, the final note); each device has Wake-up's own name, and each alarm its own volume per device.
 - Snooze and stop from the phone's notification buttons, the Wake-up view, buttons, services or events.
 - Sounds in one folder of your local media, uploaded, renamed and deleted from the view, with an iPhone copy made for you.
-- The **Wake-up view**: one screen with the tabs Alarms, Devices (with Sounds), Triggers, Actions and Settings, as a sidebar page and as a dashboard card, on phones, tablets, folds and desktops.
+- The **Wake-up view**: one screen with the tabs Alarms, Devices (with Sounds), Triggers, Actions and Settings, as a sidebar page and as a dashboard card, on phones, tablets, folds and desktops; and three small **dashboard cards** (Next alarm, Alarms, Ringing) with a visual editor.
+- A **stand-alone blueprint** for homes that only want a phone alarm without installing the integration.
 
 Everything is set up from the Home Assistant UI: no YAML configuration. The everyday settings are also entities (each alarm's on/off, time, trigger, offset, repeat and sound, and the person's defaults), so native dashboard cards and automations can show and change them.
 
@@ -25,6 +26,7 @@ For each alarm Wake-up computes the next fire time T: the clock time, or the tri
 ## Requirements
 
 - Home Assistant 2026.8 or newer.
+- For timer lists (voice timers of a satellite) as triggers: Home Assistant 2026.12 or newer.
 - For prayer alarms: the core [Islamic Prayer Times](https://www.home-assistant.io/integrations/islamic_prayer_times/) integration, with one entry per city you want to use.
 - For phone alarms: the Home Assistant Companion app on each phone (see [Phones](#phones)).
 - For uploaded sounds: a local media folder (Home Assistant OS and Container have one; see `media_dirs` in the core documentation otherwise).
@@ -40,6 +42,10 @@ Wake-up is installed from the Home Assistant Marketplace (HACS) as a custom repo
 4. Reload the browser page (or the Companion app) once, so the Wake-up view and card load.
 
 Manual installation: copy `custom_components/wakeup` into the `custom_components` folder of your configuration directory and restart Home Assistant.
+
+## Upgrading from 0.5
+
+Nothing to do: version 0.6 keeps the stored settings as they are (no migration), every alarm rings as before, and no entity is removed or renamed. New things appear only when you use them (a countdown, a timer trigger, a card). The stored format stays config entry version 5.1; countdowns and timer triggers are kinds 0.5 does not know, so delete them before going back to 0.5 (or restore a backup).
 
 ## Upgrading from 0.4
 
@@ -125,6 +131,7 @@ A trigger is a named time source for alarms, shared by everyone in the home, in 
 
 - **Time from an entity:** the entity's state, or one of its attributes, read as a date and time (timestamp sensors, `sun.sun` with `next_rising` or `next_setting`, an `input_datetime`, a phone's next-alarm sensor) or as a time of day (`input_datetime` without date, `time` entities; every day). The form shows the value it reads and the next time. Alarms on it ring at that time plus their offset (before or after, up to 12 hours).
 - **When something happens:** an entity turns to a state (optionally for some minutes), or a number goes above or below a value. Alarms on it ring that many minutes after it happens (0 or more), optionally only within a time window ("only between 05:00 and 10:00"), at most once per day and window. Such alarms have no known next time.
+- **When a timer finishes** ("A timer finishes" in the trigger form): one or more timer helpers (`timer.*`), or timer lists (`timer_list.*`, the voice timers of a satellite; Home Assistant 2026.12 or newer, and offered only when you have one). Alarms on it ring that many minutes after a timer finishes, **every time** one finishes (no once-per-day rule; the alarm's days still apply). A cancelled timer does not ring, and a finish while the alarm already waits or rings is ignored. The ring says which timer: the phone's message and the ringing screen say "Kitchen timer finished", or for a timer list "Pasta: Kitchen speaker finished" (the timer's name, then the list). The Triggers tab shows a timer's state ("running, finishes 14:32", "2 running").
 
 Prayer times: with the core Islamic Prayer Times integration, add a trigger "Fajr" on the entry's Fajr sensor (and "Dhuhr" and others as you like), and an alarm "15 minutes before Fajr" on it. After today's time has passed, the next days are estimated from the same clock time until the sensor updates (attribute `estimated`). When the sensors move to the next day's times just after midnight, a ring still planned for tonight stays (for example Midnight at 23:52 plus 15 minutes rings at 00:07).
 
@@ -144,7 +151,7 @@ Each alarm in the **Alarms** tab has:
 
 | Setting | Meaning |
 |---|---|
-| When | A clock time, or a trigger and an offset in minutes (before or after). |
+| When | A clock time, a countdown (minutes), or a trigger and an offset in minutes (before or after). |
 | Repeat | Every day, Sun to Thu, Fri and Sat, Mon to Fri, Sat and Sun, once, or chosen days. The day counts by the ring time (Midnight at 23:50 plus 15 minutes rings on the next day). A "once" alarm switches itself off after ringing. |
 | Rings on | The ring devices for this alarm, each with its own sound and, where the way has one, its own volume; default: the person's enabled devices at their own volume. |
 | Ring and snooze | Ring length (5 to 60 minutes in steps of 5, or Indefinite), snooze on or off, its minutes and how many times; and the alarm's sound. Default: the person's settings (30 minutes; snooze 5 minutes, 3 times). |
@@ -152,6 +159,10 @@ Each alarm in the **Alarms** tab has:
 | Actions | The person's actions this alarm runs, each with its own time (minutes before or after the alarm) and "Only when" (see [Actions](#actions)). **+ Add action** adds one at the alarm's time; **Copy actions from another alarm** copies that alarm's actions with their times and conditions. |
 
 Every setting left at its default follows the person's setting when that changes; the editor shows the value with "Default" beside it. On a phone the editor's sections fold to one line each with a summary; on a tablet or desktop the editor shows them side by side. Deleted alarms are kept (the last 10 per person); **Restore deleted alarm** brings back the newest with its entity IDs and values.
+
+**Countdowns.** A countdown alarm ("Nap", "Tea") has a name and its minutes (1 to 720) instead of a time. Switching it on starts it, from the view, its switch on a dashboard, an automation or a voice assistant ("turn on Nap"): it rings once after its minutes and then switches itself off; switching it off cancels it; switching it on again starts it anew. While one runs, the view's next-alarm card counts down ("17:42 left") with **+ 5 min** and **Cancel** (the command `wakeup/countdown/extend` adds 1 to 120 minutes). A new countdown made in the view starts as **Always ring** (no asleep or other conditions, since a nap often fails a night-time asleep check); you can change that like any alarm. Actions before it run at most from its start (a fade then lasts the time left). A countdown has no repeat days.
+
+**Skip next.** **Skip next** on the next-alarm card (the view's and the Next alarm dashboard card) skips that alarm's next ring only: the alarm stays on, its actions before that ring are skipped too, and the line "Skipped: Fajr Thu 04:31" with **Undo** shows until then (the alarm row says "Next ring skipped"). A "once" alarm or a running countdown is switched off instead (Undo in the snackbar switches a once alarm on again). An alarm on "When something happens" that is already waiting drops that wait (no undo). Any change to the alarm (in the view or through its entities) drops the skip; it is kept across a restart.
 
 An alarm on an entity time never rings twice for one time: it skips a ring within 60 minutes after its last one (a sensor that moves from 04:32 to 04:33 after the ring does not ring again).
 
@@ -207,7 +218,7 @@ Example (made-up names): a work alarm at 06:00 Sun to Thu with "Heater on" 30 mi
 
 ## After a restart
 
-An alarm missed by at most 10 minutes while Home Assistant was down rings once after start; an action due while it was down runs late within the same 10 minutes. A "once" alarm missed while Home Assistant was down switches off, whether or not it was rung late.
+An alarm missed by at most 10 minutes while Home Assistant was down rings once after start; an action due while it was down runs late within the same 10 minutes. A "once" alarm missed while Home Assistant was down switches off, whether or not it was rung late; so does a countdown that ended while it was down (rung late if it ended at most 10 minutes before the start). A countdown still running keeps its end across a restart.
 
 A ring that was going on survives a reload of the integration and a restart of Home Assistant: Wake-up rings again under a fresh `ring_id` with the minutes left (if the ring was snoozed: when the snooze ends). A stored Indefinite ring is kept for at most 12 hours.
 
@@ -228,6 +239,27 @@ mode: full
 ```
 
 The card shows the card's `person` if set, else the person linked to the logged-in user, else the first; the person picker switches it. Nothing has to be added to the dashboard resources: the integration loads the card itself.
+
+**Small dashboard cards.** Beside the full view, three small cards show one piece of it, for dashboards and wall tablets. Add them from the card picker (search "Wake-up") and choose the **Person** in the card's visual editor (empty: the signed-in user's person, else the first); the editor also sets the full card's person and Show.
+
+| Card | Type | Shows |
+|---|---|---|
+| Wake-up: Next alarm | `custom:wakeup-next-card` | The person's next alarm: its time, name, how long until it and the devices, with **Skip next**; while a countdown runs, its count with **+ 5 min** and **Cancel**. |
+| Wake-up: Alarms | `custom:wakeup-alarms-card` | The person's alarms, each with its switch; tapping one opens the Wake-up page at that person (when the sidebar page is on). |
+| Wake-up: Ringing | `custom:wakeup-ringing-card` | While the person's alarm rings or is snoozed: the alarm, the time, a large Snooze and Stop. Otherwise one line, "No alarm ringing · Next: Fajr 04:31". |
+
+To show the Ringing card only while an alarm rings, use Home Assistant's own card visibility (the card's **Visibility** tab: Entity state, the person's **Ringing** entity, state On), or in YAML (made-up names):
+
+```yaml
+type: custom:wakeup-ringing-card
+person: 01JABCDEF...  # optional
+visibility:
+  - condition: state
+    entity: binary_sensor.alex_wake_up_ringing
+    state: "on"
+```
+
+The Ringing entity is on while snoozed too, so the card stays during a snooze. The cards follow the view's look (Settings, Look of the view) and its rules on who sees what.
 
 **Who sees what.** A person is a user's own when their Home Assistant person is linked to that user (Settings > People).
 
@@ -300,7 +332,7 @@ Each person gets a device named "<person> wake-up". Entity IDs follow the device
 | Platform | Entity | Purpose |
 |---|---|---|
 | binary_sensor | Asleep | On while the person's Asleep (of their current place) says asleep; during a ring it stays on until the ring ends. Attributes `assumed`, `entities`. |
-| binary_sensor | Ringing | On while an alarm is active (ringing or snoozed). Attributes `ring_id`, `alarm`, `alarm_id`, `kind`, `started`, `deadline`, `snoozes`, `snooze_limit`, `snoozes_left`, `snoozed_until`. |
+| binary_sensor | Ringing | On while an alarm is active (ringing or snoozed). Attributes `ring_id`, `alarm`, `alarm_id`, `kind`, `detail` (which timer finished, for an alarm on a timer), `started`, `deadline`, `snoozes`, `snooze_limit`, `snoozes_left`, `snoozed_until`. |
 | sensor | Alarm state | `idle`, `ringing` or `snoozed`. |
 | sensor | Next alarm | Timestamp of the person's next alarm (held alarms are skipped). Attributes `alarm`, `alarm_id`, `kind` (`clock` or `trigger`), `trigger`, `estimated`. |
 | sensor | Snoozes left, Snoozed until | Snooze counter and snooze end (timestamp). |
@@ -321,13 +353,14 @@ Per alarm:
 
 | Platform | Entity | Purpose |
 |---|---|---|
-| switch | The alarm's name | Alarm on or off. A "once" alarm switches itself off after ringing. |
+| switch | The alarm's name | Alarm on or off. A "once" alarm switches itself off after ringing. For a countdown, on starts it and off cancels it. |
 | time | {alarm} time | The alarm time (clock alarms). |
+| number | {alarm} minutes | A countdown's minutes, 1 to 720 (countdowns; a change applies from the next start). |
 | select | {alarm} trigger | The trigger (alarms on a trigger). |
 | number | {alarm} offset | Minutes before (negative) or after the trigger, -720 to 720 (alarms on a trigger; 0 or more for a trigger "When something happens"). |
-| select | {alarm} repeat | `every_day`, `sun_thu`, `fri_sat`, `mon_fri`, `sat_sun`, `once`, `custom` (weekdays set in the view). |
+| select | {alarm} repeat | `every_day`, `sun_thu`, `fri_sat`, `mon_fri`, `sat_sun`, `once`, `custom` (weekdays set in the view); always `once` for a countdown. |
 | select | {alarm} sound | `random` from the person's pool, or one sound. |
-| sensor | {alarm} next | Timestamp of this alarm's next ring; `unknown` while the alarm is held. Attributes `estimated`, `trigger` (the trigger used now, after the place rule), `asleep`, `held` (why the alarm is held, for example "No Fajr trigger in City B"). |
+| sensor | {alarm} next | Timestamp of this alarm's next ring (a running countdown's end; after Skip next, the ring after the skipped one); `unknown` while the alarm is held. Attributes `estimated`, `trigger` (the trigger used now, after the place rule), `asleep`, `held` (why the alarm is held, for example "No Fajr trigger in City B"). |
 | button | Delete {alarm} | Removes the alarm (Restore deleted alarm brings it back; the last 10 are kept). |
 
 Triggers, places, actions, Asleep, saved conditions, per-alarm actions, devices, notifications and ring and snooze settings are edited in the view.
@@ -336,7 +369,7 @@ Triggers, places, actions, Asleep, saved conditions, per-alarm actions, devices,
 
 Wake-up fires:
 
-- `wakeup_alarm` with `person`, `alarm` (name), `alarm_id`, `kind` (`clock`, `trigger` or `test`), `trigger` (its name) and `ring_id`, when an alarm starts.
+- `wakeup_alarm` with `person`, `alarm` (name), `alarm_id`, `kind` (`clock`, `trigger` or `test`), `trigger` (its name), `detail` (which timer finished, else null) and `ring_id`, when an alarm starts.
 - `wakeup_ring_ended` with `person`, `ring_id` and `reason` (`awake`, `stopped`, `duration` or `superseded` by a newer alarm), when a ring ends.
 - `wakeup_action` with `person`, `alarm` (the alarm's ID), `action` (the action's ID), `result` (`done`, `skipped` or `failed`) and `reason`, for every action run.
 - `wakeup_stop` and `wakeup_snooze` with `person` and `source: wakeup`, when it stops or snoozes, so scripts that listen to events follow.
@@ -592,6 +625,15 @@ Limits (the integration does all of these):
 The integration's diagnostics download (on the Wake-up entry) contains the options (with the triggers), the person sub-entries, the stored dashboard values and the planned schedule.
 
 ## Changelog
+
+**0.6.0** (2026-12-03)
+- Countdown alarms: a named alarm with minutes (1 to 720) that rings once after you switch it on (view, dashboard, automation or voice) and then switches off; + 5 min and Cancel on the next-alarm card with a live count; new countdowns "Always ring"; the entity `{alarm} minutes`; kept across a restart.
+- Timer triggers: "A timer finishes" on timer helpers, and on timer lists (voice timers; Home Assistant 2026.12 or newer). Every finish rings; the phone's message, the ringing screen, the Ringing attribute `detail` and the event `wakeup_alarm` say which timer.
+- Skip next: skips one ring of an alarm (with its actions before it) and shows it with Undo; a once alarm or a countdown switches off instead.
+- Dashboard cards: Wake-up: Next alarm, Wake-up: Alarms and Wake-up: Ringing, each with a visual editor (Person); the full Wake-up card has a visual editor too (Person, Show).
+- The stand-alone blueprint `wake_up.yaml` for a phone alarm without the integration (see [Without the integration](#without-the-integration-stand-alone-blueprint)).
+- The sensor **Ring devices that rang** lists each phone of a person's "All of ... devices" on its own row.
+- No migration: upgrading from 0.5 changes nothing that exists (see [Upgrading from 0.5](#upgrading-from-05)).
 
 **0.5.0** (2026-12-03)
 - Asleep is its own setting per person: the sensors that say they are asleep, Everywhere and per place, with "Ring when asleep is unknown". An alarm has **Ring only while asleep** and **Also only when** (the person's default conditions, none, a saved condition or its own). Settings has Asleep and Default conditions (a switch per saved condition) instead of Condition sets.
