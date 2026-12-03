@@ -552,7 +552,7 @@ The integration's diagnostics download (on the Wake-up entry) contains the optio
 
 ## Changelog
 
-**0.4.0** (unreleased)
+**0.4.0** (2026-12-03)
 - Places are things of their own: made, renamed and deleted in the Triggers tab, with each trigger assigned to one. Changing a person's place swaps every alarm to its counterpart trigger in the new place; an alarm with none there is **held** (off while the person is there, shown in red with the reason, on again when they return), never left ringing on the old place.
 - Actions only say what to do; each alarm sets, per action, its time before or after the alarm, "only while asleep" or "always", and its conditions. "+ Add action" and "Copy actions from another alarm" in the alarm editor.
 - Condition sets: a named library per person (Settings > Condition sets) with a default set; an alarm uses the default, a named set or its own, with "Save as a named set".
