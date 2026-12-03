@@ -1,0 +1,349 @@
+blueprint:
+  name: Wake-up alarm (stand-alone)
+  author: The-HBA
+  description: >-
+    A wake-up alarm for homes without the Wake-up integration. At a clock time, or at the time in an
+    entity with an offset (a timestamp sensor such as a prayer time, or an input_datetime), on the days
+    you choose and only while your asleep conditions hold, it rings the chosen Companion app phones as an
+    alarm (iPhone critical alert, Android alarm stream) every 30 seconds with Stop and Snooze buttons. The
+    ring ends on Stop, when the ring time has passed, or when the asleep conditions stop holding; then a
+    final quiet note goes out and the stop actions run.
+
+
+    Limits (the Wake-up integration does all of these): no ring or snooze state entities and no dashboard;
+    a restart or an automation reload during a ring ends it; phones only (no speakers, sirens or Alexa);
+    one alarm per automation; no places; wake actions start at the alarm time, beside the ring (for lights
+    before the alarm, make a second automation with an earlier time); iPhone sounds must be imported on
+    the phone first.
+  domain: automation
+  homeassistant:
+    min_version: 2026.8.0
+  source_url: https://github.com/The-HBA/ha-wakeup/blob/main/blueprints/automation/the-hba/wake_up.yaml
+  input:
+    when:
+      name: When
+      icon: mdi:alarm
+      input:
+        alarm_time:
+          name: Alarm time
+          description: Used when no time entity is chosen below.
+          default: "06:00:00"
+          selector:
+            time: {}
+        time_entity:
+          name: Time from an entity (optional)
+          description: >-
+            A timestamp sensor (for example a prayer time) or an input_datetime. When chosen, it wins over
+            the alarm time.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  device_class: timestamp
+                - domain: input_datetime
+        offset:
+          name: Offset
+          description: Added to the entity's time; negative is before it (for example -00:15:00).
+          default:
+            hours: 0
+            minutes: 0
+            seconds: 0
+          selector:
+            duration:
+              allow_negative: true
+        days:
+          name: Days
+          default: [mon, tue, wed, thu, fri, sat, sun]
+          selector:
+            select:
+              multiple: true
+              mode: list
+              options:
+                - label: Monday
+                  value: mon
+                - label: Tuesday
+                  value: tue
+                - label: Wednesday
+                  value: wed
+                - label: Thursday
+                  value: thu
+                - label: Friday
+                  value: fri
+                - label: Saturday
+                  value: sat
+                - label: Sunday
+                  value: sun
+    asleep:
+      name: Asleep when
+      icon: mdi:sleep
+      input:
+        asleep_conditions:
+          name: Asleep conditions
+          description: >-
+            The alarm rings only while all of these hold (for example a focus mode on, or the bed occupied),
+            and the ring ends when they stop holding. None: it always rings.
+          default: []
+          selector:
+            condition: {}
+    ring:
+      name: Ring
+      icon: mdi:cellphone-sound
+      input:
+        phones:
+          name: Phones
+          description: Phones with the Home Assistant Companion app.
+          selector:
+            device:
+              multiple: true
+              filter:
+                - integration: mobile_app
+        sound:
+          name: Sound
+          description: >-
+            The sound's file name on the phone (iPhone: a sound imported in the Companion app; "default" is the
+            system sound). Android plays its alarm sound.
+          default: default
+          selector:
+            text: {}
+        ring_minutes:
+          name: Ring for
+          description: The ring ends after this long without Stop (snoozes add their minutes).
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 60
+              step: 5
+              unit_of_measurement: min
+              mode: slider
+        snooze_minutes:
+          name: Snooze length
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 30
+              step: 1
+              unit_of_measurement: min
+              mode: box
+        snooze_count:
+          name: Snoozes
+          description: How many times Snooze can be pressed; 0 shows no Snooze button.
+          default: 3
+          selector:
+            number:
+              min: 0
+              max: 10
+              step: 1
+              mode: box
+    actions:
+      name: Actions
+      icon: mdi:play-circle-outline
+      collapsed: true
+      input:
+        wake_actions:
+          name: Wake actions
+          description: Start at the alarm time, beside the ring (a failing action never holds the ring).
+          default: []
+          selector:
+            action: {}
+        stop_actions:
+          name: Stop actions
+          description: Run after the ring ends (Stop, the ring time passed, or awake).
+          default: []
+          selector:
+            action: {}
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  time_entity: !input time_entity
+  offset: !input offset
+
+# The entity's time is a template trigger: Home Assistant validates a time trigger's entity even when the
+# trigger is disabled, so an empty optional entity input would make the automation invalid. It fires at the
+# first minute start at or after the entity's time plus the offset (now() renders once a minute). The 2-minute
+# window keeps it from ringing again later the same day when the entity drops out and comes back, or when
+# its time is moved to before now (a time trigger never fires for a time already past).
+triggers:
+  - alias: At the alarm time (no time entity chosen)
+    trigger: time
+    at: !input alarm_time
+    enabled: "{{ not time_entity }}"
+  - alias: At the entity's time plus the offset
+    trigger: template
+    value_template: >-
+      {%- set o = offset if offset is mapping else {} -%}
+      {%- set off = (o.days | default(0) | float(0)) * 86400 + (o.hours | default(0) | float(0)) * 3600
+            + (o.minutes | default(0) | float(0)) * 60 + (o.seconds | default(0) | float(0)) -%}
+      {%- set s = states(time_entity) -%}
+      {%- set at = none -%}
+      {%- if s not in ['unknown', 'unavailable', 'none', ''] -%}
+        {%- if time_entity.startswith('input_datetime.') and not state_attr(time_entity, 'has_date') -%}
+          {%- set t = today_at(s) + timedelta(seconds=off) -%}
+          {%- set at = as_timestamp(today_at(t.strftime('%H:%M:%S'))) -%}
+        {%- elif time_entity.startswith('input_datetime.') -%}
+          {%- set at = state_attr(time_entity, 'timestamp') | float(none) -%}
+          {%- set at = at + off if at is not none else none -%}
+        {%- else -%}
+          {%- set at = as_timestamp(s, none) -%}
+          {%- set at = at + off if at is not none else none -%}
+        {%- endif -%}
+      {%- endif -%}
+      {{ at is not none and at <= now().timestamp() < at + 120 }}
+    enabled: "{{ time_entity | length > 0 }}"
+
+conditions:
+  - alias: On a chosen day
+    condition: time
+    weekday: !input days
+  - alias: Asleep
+    condition: and
+    conditions: !input asleep_conditions
+
+actions:
+  - variables:
+      phones: !input phones
+      sound: !input sound
+      ring_minutes: !input ring_minutes
+      snooze_minutes: !input snooze_minutes
+      snoozes_left: !input snooze_count
+      snooze_count: !input snooze_count
+      stop_id: "WAKEUP_STOP_{{ context.id }}"
+      snooze_id: "WAKEUP_SNOOZE_{{ context.id }}"
+      tag: "wakeup-{{ context.id }}"
+      title: "{{ this.attributes.friendly_name | default('Wake-up') }}"
+      end_ts: "{{ now().timestamp() + ring_minutes * 60 }}"
+      outcome: ringing
+      services: []
+  - parallel:
+      - alias: Wake actions
+        sequence: !input wake_actions
+      - alias: Ring
+        sequence:
+          - repeat:
+              until: "{{ outcome != 'ringing' }}"
+              sequence:
+                - alias: The phones that can get notifications now
+                  # A phone whose device is gone or whose app entry is not loaded has no notify service, and
+                  # calling a missing service would stop the whole ring (continue_on_error does not cover it).
+                  variables:
+                    services: >-
+                      {%- set ns = namespace(found=[]) -%}
+                      {%- for phone in phones -%}
+                        {%- for entry in device_attr(phone, 'config_entries') or [] -%}
+                          {%- set state = config_entry_attr(entry, 'state') -%}
+                          {%- set state = state if state is string else (state or ['none'])[0] -%}
+                          {%- if config_entry_attr(entry, 'domain') == 'mobile_app' and state == 'loaded' -%}
+                            {%- set ns.found = ns.found + ['notify.mobile_app_' ~ (device_attr(phone, 'name') | slugify)] -%}
+                          {%- endif -%}
+                        {%- endfor -%}
+                      {%- endfor -%}
+                      {{ ns.found | unique | list }}
+                - alias: One notification per phone
+                  repeat:
+                    for_each: "{{ services }}"
+                    sequence:
+                      - action: "{{ repeat.item }}"
+                        continue_on_error: true
+                        data:
+                          title: "{{ title }}"
+                          message: "Good morning. It is {{ now().strftime('%H:%M') }}."
+                          data:
+                            tag: "{{ tag }}"
+                            push:
+                              sound:
+                                name: "{{ sound }}"
+                                critical: 1
+                                volume: 1
+                              interruption-level: critical
+                            channel: alarm_stream
+                            priority: high
+                            ttl: 0
+                            actions: >-
+                              {{ ([{'action': snooze_id, 'title': 'Snooze ' ~ snooze_minutes ~ ' min'}]
+                                  if snoozes_left | int > 0 else [])
+                                 + [{'action': stop_id, 'title': 'Stop'}] }}
+                - wait_for_trigger:
+                    - trigger: event
+                      event_type: mobile_app_notification_action
+                      event_data:
+                        action: "{{ stop_id }}"
+                    - trigger: event
+                      event_type: mobile_app_notification_action
+                      event_data:
+                        action: "{{ snooze_id }}"
+                  timeout: "00:00:30"
+                  continue_on_timeout: true
+                - choose:
+                    - alias: Stop pressed
+                      conditions: "{{ wait.trigger is not none and wait.trigger.event.data.action == stop_id }}"
+                      sequence:
+                        - variables:
+                            outcome: stopped
+                    - alias: Snooze pressed
+                      conditions: >-
+                        {{ wait.trigger is not none and wait.trigger.event.data.action == snooze_id
+                           and snoozes_left | int > 0 }}
+                      sequence:
+                        - repeat:
+                            for_each: "{{ services }}"
+                            sequence:
+                              - action: "{{ repeat.item }}"
+                                continue_on_error: true
+                                data:
+                                  message: clear_notification
+                                  data:
+                                    tag: "{{ tag }}"
+                        - variables:
+                            snoozes_left: "{{ snoozes_left | int - 1 }}"
+                            end_ts: "{{ end_ts | float + snooze_minutes * 60 }}"
+                        - delay:
+                            minutes: "{{ snooze_minutes }}"
+                - if:
+                    - "{{ outcome == 'ringing' and now().timestamp() >= end_ts | float }}"
+                  then:
+                    - variables:
+                        outcome: timeout
+                - if:
+                    - "{{ outcome == 'ringing' }}"
+                    - condition: not
+                      conditions:
+                        - condition: and
+                          conditions: !input asleep_conditions
+                  then:
+                    - variables:
+                        outcome: awake
+          - alias: End the ring on every phone
+            repeat:
+              for_each: "{{ services }}"
+              sequence:
+                - alias: Clear the alarm (cuts the Android alarm sound)
+                  action: "{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    message: clear_notification
+                    data:
+                      tag: "{{ tag }}"
+                - alias: The final quiet note (not after Stop)
+                  if:
+                    - "{{ outcome != 'stopped' }}"
+                  then:
+                    - action: "{{ repeat.item }}"
+                      continue_on_error: true
+                      data:
+                        title: "{{ title }}"
+                        message: >-
+                          {{ 'Finally! Good morning.' if outcome == 'awake'
+                             else 'No response after ' ~ (ring_minutes + (snooze_count | int - snoozes_left | int) * snooze_minutes) ~ ' min' }}
+                        data:
+                          tag: "{{ tag }}"
+                          channel: Wake-up notes
+                          importance: low
+                          push:
+                            sound: none
+                            interruption-level: active
+          - alias: Stop actions
+            sequence: !input stop_actions

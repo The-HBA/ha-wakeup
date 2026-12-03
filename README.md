@@ -565,6 +565,28 @@ sequence:
           entity_id: "{{ turn_off }}"
 ```
 
+## Without the integration (stand-alone blueprint)
+
+For a home that only wants a phone alarm, without installing Wake-up, the repository has an automation blueprint, `blueprints/automation/the-hba/wake_up.yaml`. Import it and fill in its form in the UI (Settings, Automations and scenes, Blueprints); each automation made from it is one alarm.
+
+[![Open your Home Assistant instance and show the blueprint import dialog with this blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2FThe-HBA%2Fha-wakeup%2Fmain%2Fblueprints%2Fautomation%2Fthe-hba%2Fwake_up.yaml)
+
+Or import it by hand from `https://raw.githubusercontent.com/The-HBA/ha-wakeup/main/blueprints/automation/the-hba/wake_up.yaml`. It needs Home Assistant 2026.8 or newer and the Companion app on each phone.
+
+- **When**: a clock time, or the time in an entity (a timestamp sensor such as a prayer time, or an `input_datetime`) plus an offset, which may be negative ("15 minutes before Fajr"); the days of the week. An entity's time rings at the first minute start at or after it, and only then: a time already past (the entity came back after an outage, or was moved to before now) does not ring.
+- **Asleep when**: any conditions (a focus mode on, the bed occupied). The alarm rings only while all of them hold, and the ring ends as soon as they stop holding. None: it always rings.
+- **Ring**: the phones, the sound (iPhone: a sound imported in the Companion app, or `default`), the ring length (5 to 60 minutes, default 30), the snooze length (default 5 minutes) and the number of snoozes (default 3). Every 30 seconds each phone gets an alarm notification (an iPhone critical alert and an Android alarm-stream notification in one message) with Stop and, while snoozes are left, Snooze. A snooze adds its minutes to the ring length.
+- **Actions**: wake actions start at the alarm time, beside the ring (a failing action never holds the ring); stop actions run when the ring ends.
+- The ring ends on Stop, when the ring length has passed ("No response after 30 min", counting snoozed minutes), or when the asleep conditions stop holding ("Finally! Good morning."). After Stop the notification is cleared and no note is sent.
+
+Limits (the integration does all of these):
+- No ring or snooze state entities and no dashboard; a restart or an automation reload during a ring ends it.
+- Phones only: no speakers, sirens, TTS or Alexa.
+- One alarm per automation, no places.
+- Wake actions start at the alarm time; for lights before the alarm, make a second automation with an earlier time.
+- iPhone sounds must be imported on the phone first; there is no upload.
+- A phone rings only while its Companion app entry is loaded. The blueprint calls `notify.mobile_app_<device name>` with the name the app registered (renaming the device in Home Assistant does not change it).
+
 ## Diagnostics
 
 The integration's diagnostics download (on the Wake-up entry) contains the options (with the triggers), the person sub-entries, the stored dashboard values and the planned schedule.
