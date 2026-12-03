@@ -5,15 +5,15 @@ action. Names are made up."""
 from __future__ import annotations
 
 from datetime import datetime
-import logging
 from typing import Any
+from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 import pytest
 from pytest_homeassistant_custom_component.common import async_mock_service
 
-from custom_components.wakeup import model
+from custom_components.wakeup import actions, model
 from custom_components.wakeup.model import ModelError
 
 from .test_actions import act, action, controller
@@ -79,23 +79,25 @@ def test_a_light_action_takes_a_colour_or_a_temperature_never_both() -> None:
 # ----- On with a temperature or a colour --------------------------------------------------------
 
 
-async def test_kelvin_reaches_light_turn_on_only_where_the_light_takes_it(hass, freezer, caplog) -> None:
+async def test_kelvin_reaches_light_turn_on_only_where_the_light_takes_it(hass, freezer) -> None:
     on = async_mock_service(hass, "light", "turn_on")
     set_lights(hass)
     freezer.move_to(local(2026, 11, 26, 22, 0))
     lights = action("lights01", "Lights on", "light", [LAMP, HALL, DESK], brightness_pct=80, color_temp_kelvin=3000)
     entry = await entry_with(hass, [lights], [act("lights01")])
-    caplog.set_level(logging.INFO, "custom_components.wakeup")
-    await move(hass, freezer, local(2026, 11, 27, 0, 7))
-    sent = by_light(on)
-    assert sent[LAMP] == {"brightness_pct": 80, "color_temp_kelvin": 3000}
-    assert sent[HALL] == {"brightness_pct": 80, "color_temp_kelvin": 3000}
-    assert sent[DESK] == {"brightness_pct": 80}  # dimmable only: no colour temperature
-    assert caplog.text.count("light.desk_lamp") == 1
-    # Logged once: the Test button sends it again without a second line.
-    assert await controller(entry).action_runner.async_test("lights01") == "done"
-    assert by_light(on[2:])[DESK] == {"brightness_pct": 80}
-    assert caplog.text.count("light.desk_lamp") == 1
+    # No caplog: the start check runs pytest with -p no:logging.
+    with patch.object(actions._LOGGER, "warning", wraps=actions._LOGGER.warning) as logged:
+        await move(hass, freezer, local(2026, 11, 27, 0, 7))
+        sent = by_light(on)
+        assert sent[LAMP] == {"brightness_pct": 80, "color_temp_kelvin": 3000}
+        assert sent[HALL] == {"brightness_pct": 80, "color_temp_kelvin": 3000}
+        assert sent[DESK] == {"brightness_pct": 80}  # dimmable only: no colour temperature
+        desk = [c for c in logged.call_args_list if DESK in c.args]
+        assert len(desk) == 1
+        # Logged once: the Test button sends it again without a second line.
+        assert await controller(entry).action_runner.async_test("lights01") == "done"
+        assert by_light(on[2:])[DESK] == {"brightness_pct": 80}
+        assert len([c for c in logged.call_args_list if DESK in c.args]) == 1
 
 
 async def test_a_colour_reaches_colour_lights_and_a_white_light_gets_brightness_only(hass, freezer) -> None:
