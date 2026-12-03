@@ -1,6 +1,6 @@
 """The view's files (ARCHITECTURE.md, "The view"): static path, card module URL, sidebar panel.
 
-The bundle ``frontend/wakeup.js`` defines ``wakeup-card`` and ``wakeup-panel``. It is loaded on
+The bundle ``frontend/wakeup.js`` defines ``wakeup-card``, ``wakeup-panel`` and the small cards. It is loaded on
 every frontend page with ``add_extra_js_url`` (storage and YAML dashboards alike, #30); its URL
 carries the integration version so a new release is not served from the browser's cache.
 """

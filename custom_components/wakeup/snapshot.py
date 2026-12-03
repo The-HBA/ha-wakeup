@@ -403,6 +403,7 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
                 },
                 "next": _iso(planned.fire) if planned else None,
                 "estimated": bool(planned and planned.estimated),
+                "skipped": _iso(skipped) if (skipped := c.skipped_shown(alarm_id, dt_util.now())) is not None else None,
                 "asleep": asleep,
                 "held": c.held.get(alarm_id),
                 "error": c.errors.get(alarm_id) or c.alarm_set(alarm_id).error,

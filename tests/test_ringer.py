@@ -636,9 +636,11 @@ async def test_stop_during_a_round_in_flight_wins(hass, make_v2, freezer) -> Non
     device, _tracker, _calls = add_phone(hass, "Bedside Tab", "Android")
     sent: list[str] = []
     gate = asyncio.Event()
+    in_flight = asyncio.Event()
 
     async def slow_notify(call: ServiceCall) -> None:
         if call.data["message"] == "command_volume_level":
+            in_flight.set()
             await gate.wait()  # the first call of the round hangs on the network
         sent.append(call.data["message"])
 
@@ -646,8 +648,13 @@ async def test_stop_during_a_round_in_flight_wins(hass, make_v2, freezer) -> Non
     entry = make_v2([{"id": "d1", "device_id": device.id, "way": "phone"}])
     await setup_entry(hass, entry)
     hass.async_create_task(press(hass, entity_id(hass, entry, "test")))
-    for _ in range(20):  # let the tasks run (the clock is frozen)
+    # Let the tasks run until the first call is on its way (the clock is frozen; a fixed number of
+    # yields was too few under the full suite's load, 2026-12-03).
+    for _ in range(2000):
+        if in_flight.is_set():
+            break
         await asyncio.sleep(0)
+    assert in_flight.is_set()
     controller = next(iter(entry.runtime_data.controllers.values()))
     assert controller.ring is not None and sent == []
     controller.async_stop()

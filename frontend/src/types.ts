@@ -130,6 +130,7 @@ export interface SoundFile {
 export interface Commands {
   "wakeup/alarm/delete": { person: string; alarm: string }; // own person -> { alarm: id } (for Undo)
   "wakeup/countdown/extend": { person: string; alarm: string; minutes: number }; // own person, 1..120 -> { ends: ISO }; not_allowed when not running
+  "wakeup/alarm/skip": { person: string; alarm: string; skip?: boolean }; // own person -> { skipped: ISO | null, off, undo }; a once alarm or countdown switches off; an event wait is dropped (undo false); skip false undoes; not_allowed when nothing is planned (or skipped)
   "wakeup/alarm/restore": { person: string; alarm?: string }; // own person -> { alarm: id } (alarm left out: newest)
   "wakeup/person/remove": { person: string }; // admin -> {}
   "wakeup/devices/set": { person: string; devices: DeviceConfig[] }; // own person -> {}
@@ -479,6 +480,8 @@ export interface AlarmView {
   effective: AlarmEffective;
   /** When it rings next; null when off, held, unknown, or on an event trigger. */
   next: string | null;
+  /** v0.6: a skipped ring ("Skip next", the Next alarm card), until an hour after it; else null. */
+  skipped: string | null;
   estimated: boolean;
   /** The alarm's whole check now (asleep where it asks for it, and its extra conditions; null: unknown). */
   asleep: boolean | null;
@@ -732,4 +735,11 @@ export interface CardConfig {
   person?: string;
   /** "ringing": show only the ringing screen when someone rings (a bedside screen). */
   mode?: "full" | "ringing";
+}
+
+/** The small cards (v0.6, P6.S6): Next alarm, Alarms, Ringing; only the person is chosen. */
+export interface SmallCardConfig {
+  type: string;
+  /** A person subentry ID; else the signed-in user's person, the first. */
+  person?: string;
 }

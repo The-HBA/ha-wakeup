@@ -392,6 +392,20 @@ export const styles = css`
     font-size: var(--wk-fs-2);
     color: var(--wk-text-2);
   }
+  /* v0.6 (P6.S6): a skipped ring under the next alarm ("Skipped: Fajr 04:31 tomorrow  Undo"). */
+  .hero-k {
+    grid-column: 1 / 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--wk-s2);
+    margin-top: var(--wk-s2);
+    font-size: var(--wk-fs-2);
+    color: var(--wk-text-2);
+  }
+  .hero-k .lnk {
+    flex: none;
+  }
   /* v0.6: a running countdown's chips under the time ("18:42 left", "+ 5 min", "Cancel"). */
   .cdchips {
     grid-column: 1 / 3;
@@ -1313,6 +1327,33 @@ export const styles = css`
     font-size: var(--wk-fs-xs);
     margin-top: var(--wk-s4);
     text-align: center;
+  }
+  /* v0.6 (P6.S6): the Ringing dashboard card: the ringing screen inside the card, smaller. */
+  .ring.in-card {
+    position: relative;
+    inset: auto;
+    z-index: auto;
+    padding: var(--wk-s4);
+    border-radius: var(--wk-radius);
+    box-shadow: var(--wk-shadow);
+  }
+  .ring.in-card .r-time {
+    font-size: var(--wk-fs-ring-card);
+    margin-top: var(--wk-s3);
+  }
+  .ring.in-card .r-btns {
+    gap: var(--wk-s3);
+    padding-top: var(--wk-s4);
+  }
+  .ring.in-card .r-snz,
+  .ring.in-card .r-stop.big {
+    height: var(--wk-h-snooze-card);
+  }
+  .ring.in-card .r-stop {
+    height: var(--wk-h-stop-card);
+  }
+  .ring.in-card .r-foot {
+    margin-top: var(--wk-s3);
   }
   .ring :focus-visible {
     outline-color: var(--wk-ring-text);
@@ -2280,5 +2321,34 @@ export const styles = css`
   .su-wrap .su-opt {
     background: var(--wk-bg);
     box-shadow: none;
+  }
+
+  /* ----- the small dashboard cards (v0.6, P6.S6; DESIGN.md "v0.6 cards") ----- */
+  .sc-next {
+    container-type: inline-size;
+  }
+  .sc-next .hero {
+    margin-top: 0;
+  }
+  /* A narrow card (a half-width column on a phone): the words go under the time. */
+  @container (max-width: 300px) {
+    .sc-next .hero-s {
+      grid-column: 1 / 3;
+      margin-top: var(--wk-s1);
+    }
+  }
+  .sc-head {
+    padding: var(--wk-s3) var(--wk-s4) 0;
+    font-size: var(--wk-fs-xs);
+    color: var(--wk-text-2);
+    text-transform: uppercase;
+    letter-spacing: var(--wk-caps-wide);
+  }
+  .sc-warn {
+    margin: var(--wk-s2) var(--wk-s4) 0;
+  }
+  .sc-line {
+    font-size: var(--wk-fs-2);
+    color: var(--wk-text-2);
   }
 `;

@@ -874,7 +874,7 @@ export class WakeupApp extends LitElement {
       </div>`;
   }
 
-  private renderSnack(): TemplateResult | typeof nothing {
+  protected renderSnack(): TemplateResult | typeof nothing {
     const snack = this.snack;
     if (!snack) return nothing;
     return html`<div class="snack" role="status" aria-live="polite">

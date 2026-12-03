@@ -132,6 +132,9 @@ S_OCCURRENCE: Final = "occurrence"
 S_PENDING: Final = "pending"
 # A timer trigger's name kept beside its pending fire (v0.6): {alarm id: "Kitchen timer finished"}.
 S_PENDING_DETAIL: Final = "pending_detail"
+# A skipped next ring (v0.6, the Next alarm card's "Skip next"): {alarm id: the skipped fire, ISO}.
+# The planners step past it; any change to the alarm, or the time passing, drops it.
+S_SKIP: Final = "skip"
 S_DELETED: Final = "deleted_alarms"
 S_VOLUME: Final = "volume"
 # Deleted alarms kept per person for the Restore button, newest last.

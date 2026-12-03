@@ -9,7 +9,8 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-export function renderRinging(app: WakeupApp, person: Person): TemplateResult {
+/** The ringing screen; `inCard` draws it inside the Ringing dashboard card (DESIGN.md "v0.6 cards" 3). */
+export function renderRinging(app: WakeupApp, person: Person, inCard = false): TemplateResult {
   const ring = person.ring;
   if (!ring) return html``;
   const snoozed = person.state === "snoozed";
@@ -25,7 +26,7 @@ export function renderRinging(app: WakeupApp, person: Person): TemplateResult {
     if (answer && answer.done === false) app.toast("No snoozes left");
   };
   return html`<div
-    class="ring ${app.layout === "bedside" ? "wide" : ""} ${app.isPanel ? "in-panel" : ""}"
+    class="ring ${inCard ? "in-card" : app.layout === "bedside" ? "wide" : ""} ${app.isPanel ? "in-panel" : ""}"
     role="alertdialog"
     aria-label="${ring.name} for ${person.name}${ring.detail ? `: ${ring.detail}` : ""}"
   >

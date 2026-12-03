@@ -143,6 +143,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_ring_snooze,
         ws_ring_test,
         ws_countdown_extend,
+        ws_alarm_skip,
         ws_targets,
         ws_sounds_list,
         ws_sounds_rename,
@@ -573,6 +574,7 @@ async def ws_alarm_update(hass: HomeAssistant, connection: websocket_api.ActiveC
         new["name"] = _name(changes["name"])
     checked = await _checked_alarm(hass, hub, controller, new)
     store = hub.store.alarm(controller.subentry_id, alarm_id)
+    controller.clear_skip(alarm_id)  # a changed alarm rings as it now says (Skip next)
     # The when first: switching a countdown on in the same update starts it with the new minutes (review 60a).
     store.update({**_when_values(checked["when"]), A_REPEAT: checked["repeat"]})
     for key in ("enabled", "sound"):
@@ -619,6 +621,35 @@ async def ws_countdown_extend(hass: HomeAssistant, connection: websocket_api.Act
         raise Refused(ERR_NOT_ALLOWED, f"{controller.alarm_name(alarm)} is not counting down")
     ends = controller.countdown_ends(alarm[ALARM_ID])
     connection.send_result(msg["id"], {"ends": ends.isoformat() if ends else None})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "wakeup/alarm/skip",
+        vol.Required("person"): str,
+        vol.Required("alarm"): str,
+        vol.Optional("skip", default=True): bool,
+    }
+)
+@websocket_api.async_response
+@_refusals
+async def ws_alarm_skip(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Skip an alarm's next ring (the Next alarm card), or undo that with ``skip: false``.
+
+    Answers ``{skipped: ISO, off, undo}``: a once alarm or a countdown switches off (``off`` true); its
+    undo is switching it on again; an event alarm's wait is dropped (``undo`` false). ``not_allowed`` when no ring is planned (or none was skipped)."""
+    _, controller = await _person(hass, connection, msg)
+    alarm = _alarm(controller, msg["alarm"])
+    alarm_id = alarm[ALARM_ID]
+    if not msg["skip"]:
+        if not controller.async_unskip(alarm_id):
+            raise Refused(ERR_NOT_ALLOWED, f"{controller.alarm_name(alarm)} has no skipped ring")
+        connection.send_result(msg["id"], {"skipped": None, "off": False, "undo": False})
+        return
+    answer = controller.async_skip_next(alarm_id)
+    if answer is None:
+        raise Refused(ERR_NOT_ALLOWED, f"{controller.alarm_name(alarm)} has no ring planned")
+    connection.send_result(msg["id"], answer)
 
 
 @websocket_api.websocket_command(

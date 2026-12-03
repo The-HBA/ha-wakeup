@@ -87,6 +87,7 @@ from .const import (
     S_RING_ON,
     S_RING_SOUND,
     S_RING_UNKNOWN,
+    S_SKIP,
     S_SNOOZE_LIMIT,
     S_SNOOZE_MINUTES,
     S_SNOOZE_ON,
@@ -556,6 +557,9 @@ class PersonController:
         the after-alarm runs of a once alarm that switched itself off."""
         stored = self.hub.store.alarm(self.subentry_id, alarm_id)
         stored[key] = value
+        # Any change (on or off, the time, repeat, trigger, offset, minutes, sound) drops a skipped ring,
+        # as a change in the view's editor does (wakeup/alarm/update): the alarm rings as it now says.
+        self.settings.setdefault(S_SKIP, {}).pop(alarm_id, None)
         if key == A_ENABLED and not value and isinstance(occurrence := self.occurrence(alarm_id), dict):
             occurrence.pop("once_off", None)
         if key == A_ENABLED and self.is_countdown(alarm_id):
@@ -616,6 +620,65 @@ class PersonController:
     def _changed(self) -> None:
         self.hub.store.async_save()
         self.async_reschedule()
+
+    # ----- Skip next (v0.6, the Next alarm card) ------------------------------
+
+    def skipped(self, alarm_id: str) -> datetime | None:
+        """The skipped fire of an alarm, or None."""
+        return dt_util.parse_datetime(str((self.settings.get(S_SKIP) or {}).get(alarm_id) or ""))
+
+    def skipped_shown(self, alarm_id: str, now: datetime) -> datetime | None:
+        """The skipped fire while it is still ahead (the snapshot): once its time passes it is no
+        longer news, even before a re-plan drops it an hour later."""
+        skip = self.skipped(alarm_id)
+        return skip if skip is not None and skip > now else None
+
+    def _skips(self, alarm_id: str, fire: datetime) -> bool:
+        """``fire`` is the skipped ring (or an entity time that moved by up to the double-ring guard's
+        minutes after it was skipped; the next day's ring is later than that)."""
+        skip = self.skipped(alarm_id)
+        return skip is not None and fire <= skip + timedelta(minutes=DOUBLE_RING_MINUTES)
+
+    @callback
+    def async_skip_next(self, alarm_id: str) -> dict[str, Any] | None:
+        """Skip an alarm's next planned ring; None when nothing is planned.
+
+        A once alarm and a countdown switch off (they would not ring again); an event alarm's wait
+        is dropped; any other alarm keeps its skipped fire in the settings and is planned past it."""
+        planned = self.planned.get(alarm_key(alarm_id))
+        if planned is None:
+            return None
+        fire = planned.fire.isoformat()
+        # A fade or ramp already on its way toward the skipped ring stops where it is (review 62a, 4);
+        # the after-alarm ramps of a ring that already fired keep going (review 62a, round 2).
+        occurrence = self.occurrence(alarm_id)
+        if not (isinstance(occurrence, dict) and occurrence.get("fired")):
+            self.action_runner.drop_alarm(alarm_id)
+        if self.is_once(alarm_id):
+            self.async_set_alarm(alarm_id, A_ENABLED, False)
+            return {"skipped": fire, "off": True, "undo": True}
+        if planned.kind == KIND_TRIGGER and alarm_id in (self.settings.get(S_PENDING) or {}):
+            # An event alarm's wait (a timer finished): dropped for good, nothing to undo.
+            self.settings[S_PENDING].pop(alarm_id, None)
+            self.settings.setdefault(S_PENDING_DETAIL, {}).pop(alarm_id, None)
+            self._changed()
+            return {"skipped": fire, "off": False, "undo": False}
+        self.settings.setdefault(S_SKIP, {})[alarm_id] = fire
+        self._changed()
+        return {"skipped": fire, "off": False, "undo": True}
+
+    @callback
+    def async_unskip(self, alarm_id: str) -> bool:
+        """Undo a skip; False when the alarm had none."""
+        if self.settings.setdefault(S_SKIP, {}).pop(alarm_id, None) is None:
+            return False
+        self._changed()
+        return True
+
+    @callback
+    def clear_skip(self, alarm_id: str) -> None:
+        """An alarm changed: its skip is dropped (planned again by the caller)."""
+        self.settings.setdefault(S_SKIP, {}).pop(alarm_id, None)
 
     # ----- an alarm's settings ---------------------------------------------
 
@@ -847,7 +910,9 @@ class PersonController:
         self._timers.clear()
 
     def _guarded(self, alarm_id: str, fire: datetime) -> bool:
-        """The double-ring guard of entity-time alarms (#46)."""
+        """The double-ring guard of entity-time alarms (#46), and a skipped ring (Skip next)."""
+        if self._skips(alarm_id, fire):
+            return True
         last = dt_util.parse_datetime(str((self.settings.get(S_LAST_FIRED) or {}).get(alarm_key(alarm_id)) or ""))
         if last is not None and last < fire <= last + timedelta(minutes=DOUBLE_RING_MINUTES):
             return True
@@ -926,9 +991,12 @@ class PersonController:
         pending = self.settings.setdefault(S_PENDING, {})
         known = {a[ALARM_ID] for a in self.alarms}
         details = self.settings.setdefault(S_PENDING_DETAIL, {})
-        for records in (pending, details, self.settings.setdefault(S_OCCURRENCE, {})):
+        skips = self.settings.setdefault(S_SKIP, {})
+        for records in (pending, details, self.settings.setdefault(S_OCCURRENCE, {}), skips):
             for alarm_id in [a for a in records if a not in known]:
                 records.pop(alarm_id)  # the alarm was deleted
+        for alarm_id in [a for a in skips if (s := self.skipped(a)) is None or now > s + timedelta(minutes=DOUBLE_RING_MINUTES)]:
+            skips.pop(alarm_id)  # the skipped ring has passed
         for alarm_id in [a for a in details if a not in pending]:
             details.pop(alarm_id)  # its wait was dropped
         for alarm in self.alarms:
@@ -942,7 +1010,12 @@ class PersonController:
                 at = engine.parse_time(when.get("time"))
                 if at is None:
                     continue
-                fire = engine.next_clock_fire(now, at, self.alarm_setting(alarm_id, A_REPEAT), alarm.get(ALARM_DAYS) or [])
+                repeat, days = self.alarm_setting(alarm_id, A_REPEAT), alarm.get(ALARM_DAYS) or []
+                fire = engine.next_clock_fire(now, at, repeat, days)
+                for _ in range(8):  # Skip next: the ring after the skipped one
+                    if fire is None or not self._skips(alarm_id, fire):
+                        break
+                    fire = engine.next_clock_fire(fire, at, repeat, days)
                 if fire is not None:
                     planned[key] = Planned(key, fire, self.alarm_name(alarm), KIND_CLOCK, alarm_id)
                 continue

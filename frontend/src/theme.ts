@@ -64,6 +64,7 @@ const FIXED = `
   --wk-fs-next: 40px;
   --wk-fs-ring: 118px;
   --wk-fs-ring-bed: 190px;
+  --wk-fs-ring-card: 64px;
   --wk-fs-clock-bed: 150px;
   --wk-fs-ring-btn: 26px;
   --wk-fs-ring-top: 17px;
@@ -80,6 +81,8 @@ const FIXED = `
   --wk-h-snooze-bed: 250px;
   --wk-h-stop: 76px;
   --wk-h-stop-bed: 110px;
+  --wk-h-snooze-card: 110px;
+  --wk-h-stop-card: 60px;
   --wk-ring-btns-bed: 340px;
   --wk-toggle-w: 46px;
   --wk-toggle-h: 28px;

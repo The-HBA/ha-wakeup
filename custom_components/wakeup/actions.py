@@ -647,6 +647,17 @@ class ActionRunner:
             self.c.hub.async_view_changed()
 
     @callback
+    def drop_alarm(self, alarm_id: str) -> None:
+        """The alarm's next ring was skipped: its started ramps (a fade toward that ring) stop where they are."""
+        for records in (self._records(S_FADE), self._records(S_RAMPS)):
+            for key in list(records):
+                parts = split_key(key)
+                if parts is not None and parts[0] == alarm_id:
+                    self.drop(key)
+        for key in [k for k in self.ramps if (parts := split_key(k)) is not None and parts[0] == alarm_id]:
+            self.drop(key)
+
+    @callback
     def stop_for_ring(self, alarm_id: str | None, until: datetime) -> None:
         """The alarm's real ring ended: its ramps of this or an earlier occurrence stop (#37)."""
         try:

@@ -2,11 +2,12 @@
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
 import type { AlarmView, Person } from "../types";
-import { clock, repeatText, until } from "../format";
+import { clock, dayWord, repeatText, until } from "../format";
 import { icon } from "../icons";
 import { avatar, section, toggle } from "../ui";
 import { heldText, isEvent, ringsLine, timerTrigger, triggerById, whenLine } from "../words";
 import { lengthText, leftText, nextCountdown, shownEnds } from "../countdown";
+import { skipAhead, skipEffect, skippedRings, skipTarget } from "../skip";
 
 /** "Night · in 1 h 53 min · Echo Show". */
 function nextText(app: WakeupApp, person: Person): string {
@@ -15,6 +16,62 @@ function nextText(app: WakeupApp, person: Person): string {
   const parts = [next.name, `${next.estimated ? "about " : ""}${until(next.time, app.now)}`];
   if (next.devices.length) parts.push(next.devices.join(", "));
   return parts.join(" · ");
+}
+
+/** "04:31 tomorrow" for a skipped ring. */
+function skippedAt(app: WakeupApp, at: string): string {
+  return `${clock(at, app.zone)} ${dayWord(at, app.now, app.zone)}`;
+}
+
+/** Skip the next alarm's ring (v0.6, DESIGN.md "v0.6 cards" 1); the snackbar offers Undo. */
+async function skipNext(app: WakeupApp, person: Person, alarm: AlarmView): Promise<void> {
+  const name = alarm.config.name || "Alarm";
+  const ids = { person: person.id, alarm: alarm.config.id };
+  const answer = await app.call("wakeup/alarm/skip", ids);
+  if (!answer) return;
+  if (answer.off === true) {
+    // A once alarm or a countdown switched off: on again is its undo (a countdown would start anew).
+    if (alarm.config.when.kind === "countdown") app.toast(`${name} cancelled`);
+    else app.undo(`${name} switched off`, () => void app.call("wakeup/alarm/update", { ...ids, changes: { enabled: true } }));
+    return;
+  }
+  const at = typeof answer.skipped === "string" ? ` at ${skippedAt(app, answer.skipped)}` : "";
+  // An event alarm's wait (a timer finished) is dropped for good: no Undo (review 62a, 2).
+  if (answer.undo === false) {
+    app.toast(`${name}${at} skipped`);
+    return;
+  }
+  app.undo(`${name}${at} skipped`, () => void app.call("wakeup/alarm/skip", { ...ids, skip: false }));
+}
+
+/** The "Skip next" chip under the next alarm; not for a running countdown (its chips) or someone else's alarms. */
+function skipChip(app: WakeupApp, person: Person): TemplateResult | typeof nothing {
+  const alarm = app.mayChange(person) ? skipTarget(person.next, person.alarms, app.now) : null;
+  if (!alarm) return nothing;
+  const off = skipEffect(alarm) === "off";
+  const name = alarm.config.name || "Alarm";
+  return html`<div class="chips cdchips">
+    <button class="rep" data-action="skip-next" aria-label="Skip ${name}${off ? " (it switches off)" : ""}" @click=${() => void skipNext(app, person, alarm)}>
+      ${icon("skip")} Skip next
+    </button>
+  </div>`;
+}
+
+/** "Skipped: Fajr 04:31 tomorrow · Undo" for each skipped ring still ahead. */
+function skippedLines(app: WakeupApp, person: Person): TemplateResult | typeof nothing {
+  const rings = skippedRings(person.alarms, app.now);
+  if (!rings.length) return nothing;
+  return html`${rings.map(({ alarm, at }) => {
+    const name = alarm.config.name || "Alarm";
+    const undo = (): void => {
+      app.snack = null; // the snackbar's own Undo would only be refused now
+      void app.call("wakeup/alarm/skip", { person: person.id, alarm: alarm.config.id, skip: false });
+    };
+    return html`<div class="hero-k" data-skipped=${alarm.config.id}>
+      <span>Skipped: ${name} ${skippedAt(app, at)}</span>
+      ${app.mayChange(person) ? html`<button class="lnk" data-action="unskip" aria-label="Undo skipping ${name}" @click=${undo}>Undo</button>` : nothing}
+    </div>`;
+  })}`;
 }
 
 /** "18:42 left" (counting down), "+ 5 min" and "Cancel" while the next alarm is a running countdown. */
@@ -40,13 +97,15 @@ function countdownChips(app: WakeupApp, person: Person): TemplateResult | typeof
   </div>`;
 }
 
-function nextCard(app: WakeupApp, person: Person): TemplateResult {
+/** The next alarm: its time, name, how long until it, the countdown chips or Skip next, and skipped rings.
+ * `label` names the person in the dashboard card ("Next alarm · Alex"). */
+export function nextCard(app: WakeupApp, person: Person, label = "Next alarm"): TemplateResult {
   const next = person.next;
   return html`<div class="hero">
-    <div class="hero-l">Next alarm</div>
+    <div class="hero-l">${label}</div>
     <div class="hero-t num">${next ? clock(next.time, app.zone) : "--:--"}</div>
     <div class="hero-s">${nextText(app, person)}</div>
-    ${countdownChips(app, person)}
+    ${countdownChips(app, person)} ${skipChip(app, person)} ${skippedLines(app, person)}
   </div>`;
 }
 
@@ -109,6 +168,9 @@ export function alarmRow(app: WakeupApp, person: Person, alarm: AlarmView, compa
         ? nothing
         : html`<span class="s2">${whenIcon(app, alarm)} ${whenLine(app, alarm)}</span>
             <span class="s2">${icon("bell")} ${ringsLine(person, alarm)}</span>`}
+      ${skipAhead(alarm.skipped, app.now) && !error
+        ? html`<span class="s2" data-skipped>${icon("skip")} Next ring skipped (${skippedAt(app, alarm.skipped as string)})</span>`
+        : nothing}
       ${error ? html`<span class="s2 warn">${icon("info")} ${error}</span>` : nothing}
     </button>
     ${toggle(on, `${name} on`, (value) => {

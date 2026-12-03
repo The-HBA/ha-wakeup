@@ -24,6 +24,7 @@
  * v0.5 (P5.S7): fit=1 (Fajr, a2, with two devices and two actions: the big-screen editor's check).
  * v0.6 (P6.S4): v06=1 (countdowns c1 Nap running and c2 Long nap off, a6 Pasta on a timer, timer
  * triggers), ring=timer, whenkind=countdown (with editor=new), trigwhen=timer (with trigger).
+ * v0.6 (P6.S6): el=next|alarms|ringing|cards|editor, cardtype=full, cardperson=<id>, skip=<alarm id> (mountCards).
  */
 import "../src/index";
 import type { WakeupApp, Tab } from "../src/app";
@@ -283,7 +284,12 @@ function devicesText(person: Person, config: AlarmConfig): string {
 }
 
 /** The AlarmView the integration would send for a config (simplified). */
-function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; sound?: string; ends?: string | null } = {}, old?: AlarmView): AlarmView {
+function view(
+  person: Person,
+  config: AlarmConfig,
+  values: { enabled?: boolean; sound?: string; ends?: string | null; skipped?: string | null } = {},
+  old?: AlarmView,
+): AlarmView {
   const when = config.when;
   const chosen = when.kind === "trigger" ? hubTriggers.find((t) => t.config.id === when.trigger) : undefined;
   // The place rule: a placed trigger follows the person's place to the same label there, else the alarm is held.
@@ -314,6 +320,9 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
     if (!ends || Date.parse(ends) <= Date.now()) ends = new Date(Date.now() + when.minutes * 60_000).toISOString();
     next = ends;
   }
+  // Skip next (v0.6, P6.S6): a skipped ring moves the next one a day on.
+  const skipped = when.kind === "countdown" || !enabled ? null : values.skipped !== undefined ? values.skipped : (old?.skipped ?? null);
+  if (skipped && next && Date.parse(next) <= Date.parse(skipped)) next = new Date(Date.parse(next) + 86_400_000).toISOString();
   const d = person.defaults;
   return {
     config,
@@ -349,6 +358,7 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
       }),
     },
     next: enabled && !held && trigger?.config.kind !== "event" ? next : null,
+    skipped,
     estimated: false,
     asleep: alarmCheck(person, config),
     held,
@@ -854,8 +864,30 @@ function answer(msg: Message): unknown {
       const old = person.alarms[index];
       const { enabled, sound, ...rest } = msg.changes as { enabled?: boolean; sound?: string } & Partial<AlarmConfig>;
       // Off clears a countdown's end; on starts it anew when it is not running (view()).
-      person.alarms[index] = view(person, { ...old.config, ...rest }, { enabled, sound, ...(enabled === false ? { ends: null } : {}) }, old);
+      // Any change drops a skipped ring (the back end's rule).
+      person.alarms[index] = view(person, { ...old.config, ...rest }, { enabled, sound, skipped: null, ...(enabled === false ? { ends: null } : {}) }, old);
       return {};
+    }
+    case "wakeup/alarm/skip": {
+      const person = find(msg.person);
+      const alarm = person.alarms.find((a) => a.config.id === msg.alarm);
+      if (!alarm) throw { code: "not_found", message: "Alarm not found" };
+      const replace = (values: Parameters<typeof view>[2]): void => {
+        person.alarms = person.alarms.map((a) => (a === alarm ? view(person, a.config, values, a) : a));
+      };
+      if (msg.skip === false) {
+        if (!alarm.skipped) throw { code: "not_allowed", message: `${alarm.config.name} has no skipped ring` };
+        replace({ skipped: null });
+        return { skipped: null, off: false, undo: false };
+      }
+      const at = alarm.next;
+      if (!at) throw { code: "not_allowed", message: `${alarm.config.name} has no ring planned` };
+      if (alarm.config.repeat === "once" || alarm.config.when.kind === "countdown") {
+        replace({ enabled: false, ends: null, skipped: null });
+        return { skipped: at, off: true, undo: true };
+      }
+      replace({ skipped: at });
+      return { skipped: at, off: false, undo: true };
     }
     case "wakeup/countdown/extend": {
       const person = find(msg.person);
@@ -1411,7 +1443,56 @@ async function driveSetup(el: WakeupApp): Promise<void> {
   if (page === 6 && params.get("asleepsheet") && el.person) openAsleep(el, el.person, null);
 }
 
+/**
+ * The small cards (P6.S6): el=next|alarms|ringing (one card), el=cards (all three in a dashboard
+ * column), el=editor (the card editor above a Next alarm card; cardtype=full: the full card's editor).
+ * skip=<alarm id> skips that alarm's next ring first; person=<subentry id> is the card's person.
+ */
+const CARD_TAGS: Record<string, string> = { next: "wakeup-next-card", alarms: "wakeup-alarms-card", ringing: "wakeup-ringing-card" };
+
+async function mountCards(kind: string): Promise<void> {
+  const skip = params.get("skip");
+  if (skip) await hass.callWS({ type: "wakeup/alarm/skip", person: alex.id, alarm: skip });
+  const column = document.createElement("div");
+  column.className = "dash";
+  document.getElementById("panel-custom")?.append(column);
+  document.body.classList.toggle("dark", params.get("theme") === "dark");
+  const person = params.get("cardperson");
+  const make = (tag: string): WakeupApp => {
+    const el = document.createElement(tag) as unknown as WakeupApp;
+    el.setConfig({ type: `custom:${tag}`, ...(person ? { person } : {}) });
+    (el as unknown as { hass: unknown }).hass = hass;
+    column.append(el as unknown as Node);
+    return el;
+  };
+  const els: WakeupApp[] = [];
+  if (kind === "editor") {
+    const editor = document.createElement("wakeup-card-editor") as HTMLElement & { setConfig(c: unknown): void; hass: unknown };
+    const full = params.get("cardtype") === "full";
+    editor.setConfig({ type: full ? "custom:wakeup-card" : "custom:wakeup-next-card", ...(person ? { person } : {}), ...(full ? { mode: "ringing" } : {}) });
+    editor.hass = hass;
+    column.append(editor);
+    els.push(make(CARD_TAGS.next));
+  } else if (kind === "cards") {
+    for (const tag of Object.values(CARD_TAGS)) els.push(make(tag));
+  } else {
+    els.push(make(CARD_TAGS[kind]));
+  }
+  await new Promise((r) => window.setTimeout(r, 400));
+  await document.fonts.ready;
+  for (const el of els) await el.updateComplete;
+  document.body.dataset.ready = "1";
+}
+
 async function main(): Promise<void> {
+  const cardKind = params.get("el") ?? "";
+  if (cardKind in CARD_TAGS || cardKind === "cards" || cardKind === "editor") {
+    await mountCards(cardKind);
+    return;
+  }
+  // skip=<alarm id> (P6.S6): that alarm's next ring skipped first (the view's Skipped line and row note).
+  const skip = params.get("skip");
+  if (skip) await hass.callWS({ type: "wakeup/alarm/skip", person: alex.id, alarm: skip });
   const tag = params.get("el") === "card" ? "wakeup-card" : "wakeup-panel";
   const el = document.createElement(tag) as unknown as WakeupApp;
   if (tag === "wakeup-card") el.setConfig({ type: "custom:wakeup-card" });
