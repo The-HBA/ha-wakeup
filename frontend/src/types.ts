@@ -208,7 +208,7 @@ export interface ConditionSetEntry extends ConditionSet {
   name: string;
 }
 
-export type ActionKind = "light" | "on" | "off" | "climate" | "cover" | "press" | "script" | "scene";
+export type ActionKind = "light" | "on" | "off" | "climate" | "cover" | "press" | "script" | "scene" | "service";
 export type ActionWhen = "asleep" | "always";
 
 export interface LightFade {
@@ -242,6 +242,40 @@ export interface ActionConfig {
   ramp_minutes?: number;
   // script
   variables?: Record<string, unknown>;
+  // service ("Any action"): entities and areas stay empty; its targets are in the call
+  call?: ServiceCallConfig;
+}
+
+/** One Home Assistant action call in HA's own shape (kind service, P4.S8): no templates. */
+export interface ServiceCallConfig {
+  /** "domain.service" */
+  action: string;
+  target: Partial<Record<"entity_id" | "device_id" | "area_id" | "floor_id" | "label_id", string[]>>;
+  data: Record<string, unknown>;
+}
+
+/** A field of an action's description in `hass.services` (a section holds `fields`). */
+export interface ServiceField {
+  name?: string;
+  description?: string;
+  required?: boolean;
+  advanced?: boolean;
+  example?: unknown;
+  default?: unknown;
+  selector?: Record<string, Record<string, unknown> | null>;
+  /** A section of fields (HA 2024.10+). */
+  fields?: Record<string, ServiceField>;
+  collapsed?: boolean;
+}
+
+/** An action's description as Home Assistant's frontend gets it (`hass.services[domain][service]`). */
+export interface ServiceDescription {
+  name?: string;
+  description?: string;
+  fields?: Record<string, ServiceField>;
+  target?: { entity?: Record<string, unknown>[] | Record<string, unknown>; device?: unknown; area?: unknown } | null;
+  /** Present when the action answers with data; `optional: false`: it only answers. */
+  response?: { optional: boolean } | null;
 }
 
 export type AlarmWhen = { kind: "clock"; time: string } | { kind: "trigger"; trigger: string; offset: number };

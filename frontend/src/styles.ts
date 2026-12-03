@@ -1476,6 +1476,46 @@ export const styles = css`
   .form-sheet .f > .lbl {
     margin-top: var(--wk-s2);
   }
+  /* "Any action" (P4.S8): one field of the action's description per block. */
+  .anyf {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s1);
+  }
+  .anyf > .lbl {
+    margin-top: var(--wk-s2);
+  }
+  .anyf .f.row0.tight {
+    padding-top: var(--wk-s2);
+  }
+  .numunit {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wk-s1);
+    flex: none;
+  }
+  .durrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--wk-s2);
+  }
+  .durrow .in.short {
+    width: calc(var(--wk-touch) * 1.4);
+  }
+  .lnk.start {
+    align-self: flex-start;
+  }
+  textarea.in.area {
+    min-height: calc(var(--wk-touch) * 2);
+    padding: var(--wk-s2) var(--wk-s3);
+    font: inherit;
+    color: inherit;
+    resize: vertical;
+  }
+  textarea.in:focus {
+    outline: none;
+    border-color: var(--wk-accent);
+  }
   .form-sheet .f:not(.row0) {
     display: flex;
     flex-direction: column;

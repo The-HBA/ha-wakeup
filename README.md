@@ -132,6 +132,7 @@ An action is something to do around an alarm, kept per person (admins edit them 
 | Cover | A position (default open), at once or slowly over some minutes. A cover moved by hand leaves the slow opening. |
 | Press | A button or input_button. |
 | Run | A script (with variables, if migrated from a 0.2 script group) or a scene. |
+| Any action | One Home Assistant action, the same list as an automation's "Perform action" (for example `tts.speak` on a speaker, a notification to a phone, `vacuum.start`), with its target and fields filled in the form. No templates and one call only: for more, use a script. The entities its target names count as changed by the action (checked once, below). |
 
 Each action has an offset (minutes before or after the alarm; an alarm can override it), its own conditions (for example "Alex at home", so no lights in an empty house), a switch **Action {action}** to turn it off everywhere, and "When": **only while asleep** (the default before and at the alarm: an action before the alarm is skipped if the person is already awake; one after the alarm runs only if the alarm rang) or **always** (the default after the alarm: the coffee maker runs even when the person woke early). **Test** runs it now.
 

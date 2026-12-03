@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.auth.models import User
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+from homeassistant.helpers.service import async_get_cached_service_description
+from homeassistant.helpers.translation import async_get_cached_translations
 from homeassistant.util import dt as dt_util
 from homeassistant.util.hass_dict import HassKey
 
@@ -251,11 +253,33 @@ def entry_conditions_text(hass: HomeAssistant, conditions: dict[str, Any] | None
     return conditions_text(hass, conditions)
 
 
+def call_summary(hass: HomeAssistant, call: dict[str, Any]) -> str:
+    """An "Any action" in words: "Speak on Bedroom speaker" (the action's own name when known,
+    else its ``domain.service``)."""
+    name = str(call.get("action") or "")
+    domain, _, service = name.partition(".")
+    # HA's descriptions carry no names since the services translations: the English name when a
+    # frontend has loaded those translations, else the description's own name, else domain.service.
+    translated = async_get_cached_translations(hass, "en", "services", domain).get(f"component.{domain}.services.{service}.name")
+    described = async_get_cached_service_description(hass, domain, service) or {}
+    label = str(translated or described.get("name") or name)
+    target = call.get("target") or {}
+    words = [_name(hass, e) for e in model.call_entities(call)]
+    registry = ar.async_get(hass)
+    words += [(registry.async_get_area(a).name if registry.async_get_area(a) else a) for a in target.get("area_id") or []]
+    others = sum(len(target.get(k) or []) for k in ("device_id", "floor_id", "label_id"))
+    if others:
+        words.append(f"{others} more target{'s' if others > 1 else ''}")
+    return f"{label} on {', '.join(words)}" if words else label
+
+
 def action_summary(hass: HomeAssistant, action: dict[str, Any], offset: int = 0) -> str:
     """One action in words: "Bedside lamp on, fade 1 % to 100 % over 15 min".
 
     ``offset``: the alarm entry's, for a fade without its own minutes (the minutes before the alarm)."""
     kind = action.get("kind")
+    if kind == model.ACTION_SERVICE:
+        return call_summary(hass, action.get("call") or {})
     names = _names(hass, list(action.get("entities") or []))
     if action.get("areas"):
         registry = ar.async_get(hass)

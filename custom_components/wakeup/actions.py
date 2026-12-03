@@ -5,25 +5,29 @@ asleep or always, the alarm entry's own conditions evaluated strictly (#48), onc
 the frozen condition items (an entity this alarm's action changes is checked once, just before
 the action runs), the ramps (light fade and cover ramp, ``fade.py``) with their store records,
 resume after a reload or restart, the ``wakeup_action`` event, and running an action now (the
-Test button). The controller plans the runs and calls ``start``; nothing here can delay or stop
+Test button). Kind ``service`` ("Any action", P4.S8): one HA action call, checked on save with
+``async_validate_actions_config`` and run by a ``helpers.script.Script`` made for each run. The controller plans the runs and calls ``start``; nothing here can delay or stop
 a ring: every call runs in its own task, and every failure is caught and reported.
 """
 
 from __future__ import annotations
 
 import asyncio
+import copy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.cover import CoverEntityFeature
-from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, SupportsResponse, callback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.target import TargetSelection, async_extract_referenced_entity_ids
 from homeassistant.util import dt as dt_util
 
 from . import conditions, fade, model
-from .const import EVENT_ACTION, S_ACTION_ON, S_FADE, S_RAMPS
+from .const import DOMAIN, EVENT_ACTION, S_ACTION_ON, S_FADE, S_RAMPS
 
 if TYPE_CHECKING:
     from .controller import PersonController
@@ -35,8 +39,65 @@ DONE = "done"
 SKIPPED = "skipped"
 FAILED = "failed"
 # Kinds whose calls change their named entities (frozen in the asleep set); a script or a scene
-# changes what it likes, which is not known.
-CHANGES_ENTITIES = frozenset({"light", "on", "off", "climate", "cover", "press"})
+# changes what it likes, which is not known. "Any action" (service): the entities its call names.
+CHANGES_ENTITIES = frozenset({"light", "on", "off", "climate", "cover", "press", model.ACTION_SERVICE})
+
+
+class CallError(Exception):
+    """An "Any action" call Home Assistant does not accept (the message says why)."""
+
+
+def _step(call: dict[str, Any]) -> dict[str, Any]:
+    """The stored call as one script step (HA's own action shape)."""
+    step: dict[str, Any] = {"action": call["action"]}
+    if call.get("target"):
+        step["target"] = copy.deepcopy(call["target"])
+    if call.get("data"):
+        step["data"] = copy.deepcopy(call["data"])
+    return step
+
+
+def _sequence(call: dict[str, Any]) -> list[dict[str, Any]]:
+    try:
+        sequence = cv.SCRIPT_SCHEMA([_step(call)])
+    except Exception as err:  # probatio's or voluptuous's Invalid
+        raise CallError(str(err) or type(err).__name__) from err
+    if len(sequence) != 1 or cv.determine_script_action(sequence[0]) != cv.SCRIPT_ACTION_CALL_SERVICE:
+        raise CallError("exactly one action step; use a script for more")
+    return sequence
+
+
+async def async_validate_call(hass: HomeAssistant, call: dict[str, Any]) -> None:
+    """Check a saved "Any action" call with Home Assistant (the shape is model.py's): the action
+    exists and does something (not one that only answers data), and HA's action validation
+    (``async_validate_actions_config``) accepts it as exactly one action step. Raises CallError."""
+    domain, service = call["action"].split(".", 1)
+    if not hass.services.has_service(domain, service):
+        raise CallError(f"unknown action {call['action']}")
+    if hass.services.supports_response(domain, service) == SupportsResponse.ONLY:
+        raise CallError(f"{call['action']} only answers with data; use a script for it")
+    try:
+        sequence = await async_validate_actions_config(hass, _sequence(call))
+    except CallError:
+        raise
+    except Exception as err:
+        raise CallError(str(err) or type(err).__name__) from err
+    if len(sequence) != 1 or cv.determine_script_action(sequence[0]) != cv.SCRIPT_ACTION_CALL_SERVICE:
+        raise CallError("exactly one action step; use a script for more")
+
+
+def build_script(hass: HomeAssistant, action: dict[str, Any], who: str) -> Script:
+    """One run's script for an "Any action" (unloaded after its run). Raises CallError."""
+    return Script(
+        hass,
+        _sequence(action["call"]),
+        f"{who}, {action.get('name') or action.get('id')}",
+        DOMAIN,
+        log_exceptions=False,  # the failure is logged and reported once, here
+        logger=_LOGGER,
+        running_description=f"the action {action.get('name') or action.get('id')}",
+        script_mode="parallel",
+    )
 
 
 @dataclass(frozen=True)
@@ -203,13 +264,28 @@ class ActionRunner:
         """A light action's lights, with the lights of its areas."""
         return list(dict.fromkeys([*(action.get("entities") or []), *self.area_lights(action.get("areas") or [])]))
 
-    def controlled(self, action: dict[str, Any]) -> set[str]:
-        """The entities an action changes (frozen in the alarm's asleep set before it runs)."""
+    def controlled(self, action: dict[str, Any], script: Script | None = None) -> set[str]:
+        """The entities an action changes (frozen in the alarm's asleep set before it runs).
+        "Any action": its script's ``referenced_entities``, with the entities of the areas,
+        devices, floors and labels of its target that are in the action's own domain (light.turn_on
+        on an area: its lights; never the bed sensor in that room)."""
         if action.get("kind") not in CHANGES_ENTITIES:
             return set()
         if action.get("kind") == "light":
             return set(self.lights(action))
+        if action.get("kind") == model.ACTION_SERVICE:
+            return self.call_controlled(action, script)
         return set(action.get("entities") or [])
+
+    def call_controlled(self, action: dict[str, Any], script: Script | None) -> set[str]:
+        call = action.get("call") or {}
+        found = set(script.referenced_entities) if script is not None else set(model.call_entities(call))
+        target = {k: v for k, v in (call.get("target") or {}).items() if k != "entity_id"}
+        if target:
+            domain = str(call.get("action", "")).split(".", 1)[0]
+            selected = async_extract_referenced_entity_ids(self.hass, TargetSelection(target))
+            found |= {e for e in selected.indirectly_referenced if e.split(".", 1)[0] == domain}
+        return found
 
     # ----- the gate and a run ---------------------------------------------------------------
 
@@ -243,8 +319,12 @@ class ActionRunner:
             return False
         try:
             return self._start(run, asleep, occurrence)
-        except Exception:
+        except Exception as err:
             _LOGGER.exception("%s: the action %s of %s could not start", self.c.name, run.action_id, run.alarm_id)
+            try:
+                self._report(run.alarm_id, run.action_id, FAILED, f"could not start: {err or type(err).__name__}")
+            except Exception:
+                _LOGGER.exception("%s: could not report the action %s", self.c.name, run.action_id)
             return False
 
     def _start(self, run: Run, asleep: bool | None, occurrence: dict[str, Any] | None) -> bool:
@@ -260,13 +340,27 @@ class ActionRunner:
             _LOGGER.debug("%s: %s of %s skipped: %s", self.c.name, run.action_id, run.alarm_id, reason)
             self._report(run.alarm_id, run.action_id, SKIPPED, reason)
             return False
-        if controlled := self.controlled(action):
-            kept = self.c.alarm_set(run.alarm_id).freeze(self.hass, controlled)
-            frozen = occurrence.setdefault("frozen", {})
-            for key, value in kept.items():
-                frozen.setdefault(key, value)  # the first action that changes it decides
+        script = None
+        if action.get("kind") == model.ACTION_SERVICE:
+            try:
+                script = build_script(self.hass, action, self.c.name)
+            except CallError as err:
+                self.c.hub.store.async_save()
+                _LOGGER.error("%s: the action %s cannot run: %s", self.c.name, action.get("name"), err)
+                self._report(run.alarm_id, run.action_id, FAILED, str(err))
+                return False
+        try:
+            if controlled := self.controlled(action, script):
+                kept = self.c.alarm_set(run.alarm_id).freeze(self.hass, controlled)
+                frozen = occurrence.setdefault("frozen", {})
+                for key, value in kept.items():
+                    frozen.setdefault(key, value)  # the first action that changes it decides
+        except Exception:
+            if script is not None:
+                self.hass.async_create_task(script.async_unload())
+            raise
         self.c.hub.store.async_save()
-        self.c.hub.entry.async_create_task(self.hass, self._async_perform(run, action), f"wakeup action {run.action_id}")
+        self.c.hub.entry.async_create_task(self.hass, self._async_perform(run, action, script), f"wakeup action {run.action_id}")
         return True
 
     @callback
@@ -278,16 +372,18 @@ class ActionRunner:
         self.c.hub.store.async_save()
         self._report(run.alarm_id, run.action_id, SKIPPED, reason)
 
-    async def _async_perform(self, run: Run, action: dict[str, Any]) -> None:
+    async def _async_perform(self, run: Run, action: dict[str, Any], script: Script | None = None) -> None:
         try:
-            result, reason = await self._async_calls(action, run)
+            result, reason = await self._async_calls(action, run, script)
         except Exception as err:  # never let an action reach the ring
             _LOGGER.exception("%s: the action %s failed", self.c.name, action.get("name"))
             result, reason = FAILED, str(err) or type(err).__name__
         self._report(run.alarm_id, run.action_id, result, reason)
 
-    async def _async_calls(self, action: dict[str, Any], run: Run | None) -> tuple[str, str | None]:
+    async def _async_calls(self, action: dict[str, Any], run: Run | None, script: Script | None = None) -> tuple[str, str | None]:
         kind = action.get("kind")
+        if kind == model.ACTION_SERVICE:
+            return await self._async_run_script(action, script)
         if run is not None and kind == "light" and action.get("fade"):
             await self._async_start_fade(action, run)
             return DONE, None
@@ -314,6 +410,25 @@ class ActionRunner:
                 _LOGGER.warning("%s: the action %s: %s.%s failed: %s", self.c.name, action.get("name"), domain, service, err)
                 errors.append(f"{domain}.{service}: {err or type(err).__name__}")
         return (FAILED, "; ".join(errors)) if errors else (DONE, None)
+
+    async def _async_run_script(self, action: dict[str, Any], script: Script | None) -> tuple[str, str | None]:
+        """Run an "Any action" under Wake-up's own Context; a failure is reported, never raised."""
+        name = (action.get("call") or {}).get("action")
+        try:
+            if script is None:
+                script = build_script(self.hass, action, self.c.name)
+        except CallError as err:
+            _LOGGER.error("%s: the action %s cannot run: %s", self.c.name, action.get("name"), err)
+            return FAILED, str(err)
+        try:
+            async with asyncio.timeout(CALL_TIMEOUT):
+                await script.async_run(context=Context())
+        except Exception as err:
+            _LOGGER.warning("%s: the action %s: %s failed: %s", self.c.name, action.get("name"), name, err)
+            return FAILED, f"{name}: {err or type(err).__name__}"
+        finally:
+            await script.async_unload()
+        return DONE, None
 
     @callback
     def _report(self, alarm_id: str | None, action_id: str, result: str, reason: str | None) -> None:

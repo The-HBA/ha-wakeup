@@ -76,6 +76,8 @@ export function actionIcon(config: Pick<ActionConfig, "kind" | "entities">): Ico
       return "script";
     case "scene":
       return "sun";
+    case "service":
+      return "bolt";
     default:
       return "power";
   }

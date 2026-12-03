@@ -33,6 +33,8 @@ import type {
   DeviceConfig,
   Person,
   PlaceView,
+  ServiceDescription,
+  ServiceField,
   Snapshot,
   SoundFile,
   SoundsList,
@@ -100,6 +102,10 @@ add("light.bedroom_ceiling", "off", "Bedroom ceiling", {}, "bedroom");
 add("switch.coffee_maker", "off", "Coffee maker", {}, "kitchen");
 add("button.coffee_start", "unknown", "Coffee maker start", {}, "kitchen");
 add("script.wake_desktop", "off", "Wake desktop", {});
+add("media_player.bedroom_speaker", "idle", "Bedroom speaker", {}, "bedroom");
+add("media_player.kitchen_speaker", "idle", "Kitchen speaker", {}, "kitchen");
+add("tts.home_cloud", "unknown", "Home Cloud", {});
+add("vacuum.robot", "docked", "Robot vacuum", {}, "living");
 add("sensor.outdoor_lux", "640", "Outdoor light", { unit_of_measurement: "lx", device_class: "illuminance" });
 add("sensor.bedroom_temperature", "22.5", "Bedroom temperature", { unit_of_measurement: "°C" }, "bedroom");
 add("sun.sun", "below_horizon", "Sun", { next_rising: "2026-12-02T06:01:00+03:00", next_setting: "2026-12-02T16:58:00+03:00" });
@@ -198,6 +204,11 @@ const alexActions: ActionView[] = [
   act({ id: "x_heater", name: "Heater", kind: "on", entities: ["climate.bathroom_heater"], areas: [] }, "Bathroom heater on"),
   act({ id: "x_coffee", name: "Coffee maker", kind: "press", entities: ["button.coffee_start"], areas: [] }, "Press Coffee maker start"),
   act({ id: "x_pc", name: "Wake PC", kind: "script", entities: ["script.wake_desktop"], areas: [] }, "Run script Wake desktop", false),
+  act(
+    { id: "x_speak", name: "Good morning", kind: "service", entities: [], areas: [],
+      call: { action: "tts.speak", target: { entity_id: ["tts.home_cloud"] }, data: { media_player_entity_id: "media_player.bedroom_speaker", message: "Good morning, Alex. It is time to get up.", cache: true } } },
+    "Speak on Home Cloud",
+  ),
 ];
 
 // ----- alarms -----
@@ -813,7 +824,8 @@ function answer(msg: Message): unknown {
       person.actions = list.map((c) => {
         const config = { ...c, id: c.id ?? newId() };
         const old = person.actions.find((a) => a.config.id === config.id);
-        return act(config, old?.summary ?? `${states[config.entities[0]]?.attributes.friendly_name ?? config.entities[0]}: ${config.kind}`, old?.on ?? true);
+        const summary = config.kind === "service" ? (config.call?.action ?? "") : `${states[config.entities[0]]?.attributes.friendly_name ?? config.entities[0]}: ${config.kind}`;
+        return act(config, old?.summary ?? summary, old?.on ?? true);
       });
       return {};
     }
@@ -941,7 +953,141 @@ function answer(msg: Message): unknown {
 
 const quiet = new Set(["config/auth/list", "wakeup/targets", "wakeup/sounds/list", "wakeup/conditions/check", "wakeup/trigger/preview", "wakeup/action/test"]);
 
+// ----- Home Assistant's actions with their descriptions ("Any action", made up as HA describes them) -----
+
+const sel = (kind: string, options: Record<string, unknown> = {}): Record<string, Record<string, unknown>> => ({ [kind]: options });
+const services: Record<string, Record<string, ServiceDescription>> = {
+  tts: {
+    speak: {
+      name: "Speak",
+      description: "Speaks something using text-to-speech on a media player.",
+      target: { entity: [{ domain: ["tts"] }] },
+      fields: {
+        media_player_entity_id: { name: "Media player", description: "Media players to play the message.", required: true, selector: sel("entity", { domain: "media_player", multiple: true }) },
+        message: { name: "Message", description: "The text you want to convert into speech so that you can listen to it on your device.", required: true, example: "My name is hanna", selector: sel("text") },
+        cache: { name: "Cache", description: "Stores this message locally so that when the text is requested again, the output can be produced more quickly.", default: true, selector: sel("boolean") },
+        language: { name: "Language", description: "Language to use for speech generation.", selector: sel("language") },
+        options: { name: "Options", description: "A dictionary containing integration-specific options.", advanced: true, selector: sel("object") },
+      },
+    },
+  },
+  media_player: {
+    volume_set: {
+      name: "Set volume",
+      description: "Sets the volume level.",
+      target: { entity: [{ domain: ["media_player"] }] },
+      fields: { volume_level: { name: "Level", description: "The volume. 0 is inaudible, 1 is the maximum volume.", required: true, selector: sel("number", { min: 0, max: 1, step: 0.01 }) } },
+    },
+    play_media: {
+      name: "Play media",
+      description: "Starts playing specified media.",
+      target: { entity: [{ domain: ["media_player"] }] },
+      fields: {
+        media: { name: "Media", description: "The media selected to play.", required: true, selector: sel("media") },
+        enqueue: { name: "Enqueue", selector: sel("select", { options: ["play", "next", "add", "replace"] }) },
+      },
+    },
+  },
+  vacuum: { start: { name: "Start", description: "Starts or resumes the cleaning task.", target: { entity: [{ domain: ["vacuum"] }] }, fields: {} } },
+  climate: {
+    set_hvac_mode: {
+      name: "Set HVAC mode",
+      description: "Sets HVAC operation mode.",
+      target: { entity: [{ domain: ["climate"] }] },
+      fields: { hvac_mode: { name: "HVAC mode", description: "HVAC operation mode.", selector: sel("select", { options: ["off", "auto", "cool", "dry", "fan_only", "heat_cool", "heat"] }) } },
+    },
+  },
+  light: {
+    turn_on: {
+      name: "Turn on",
+      description: "Turns on one or more lights and adjusts their properties, even when they are turned on already.",
+      target: { entity: [{ domain: ["light"] }] },
+      fields: {
+        transition: { name: "Transition", description: "Duration it takes to get to the next state.", selector: sel("number", { min: 0, max: 300, unit_of_measurement: "seconds" }) },
+        brightness_pct: { name: "Brightness", description: "Number indicating the percentage of full brightness.", selector: sel("number", { min: 0, max: 100, unit_of_measurement: "%" }) },
+        advanced_fields: {
+          collapsed: true,
+          fields: { color_temp_kelvin: { name: "Color temperature", description: "Color temperature in Kelvin.", selector: sel("color_temp", { unit: "kelvin", min: 2000, max: 6500 }) } },
+        },
+      },
+    },
+  },
+  timer: {
+    start: {
+      name: "Start",
+      description: "Starts a timer or restarts it with a provided duration.",
+      target: { entity: [{ domain: ["timer"] }] },
+      fields: { duration: { name: "Duration", description: "Custom duration to restart the timer with.", selector: sel("duration") } },
+    },
+  },
+  input_datetime: {
+    set_datetime: {
+      name: "Set",
+      description: "Sets the date and/or time.",
+      target: { entity: [{ domain: ["input_datetime"] }] },
+      fields: { time: { name: "Time", description: "The time to set.", selector: sel("time") } },
+    },
+  },
+  notify: {
+    mobile_app_alex_phone: {
+      name: "Send a notification via mobile_app_alex_phone",
+      description: "Sends a notification message using the mobile_app_alex_phone integration.",
+      fields: {
+        message: { name: "Message", required: true, selector: sel("text") },
+        title: { name: "Title", selector: sel("text") },
+        data: { name: "Data", selector: sel("object") },
+      },
+    },
+  },
+  remote: {
+    send_command: {
+      name: "Send command",
+      description: "Sends a command or a list of commands to a device.",
+      target: { entity: [{ domain: ["remote"] }] },
+      fields: { command: { name: "Command", required: true, selector: sel("object") } },
+    },
+  },
+  weather: { get_forecasts: { name: "Get forecasts", description: "Get weather forecasts.", target: { entity: [{ domain: ["weather"] }] }, fields: {}, response: { optional: false } } },
+};
+// Filler so the list searches a home of about 310 actions.
+for (let i = 0; Object.values(services).reduce((n, d) => n + Object.keys(d).length, 0) < 310; i++) {
+  const domain = ["switch", "fan", "input_boolean", "scene", "script", "automation", "homeassistant", "counter", "select", "number"][i % 10];
+  services[domain] ??= {};
+  services[domain][`action_${i}`] = { name: `${domain.replace("_", " ")} action ${i}`, description: "Made-up action of the harness.", fields: {} };
+}
+
+// As Home Assistant 2026.10: the descriptions carry no names; those are in the "services"
+// translations, which the frontend loads on demand (loadBackendTranslation) and reads with localize.
+const translations: Record<string, string> = {};
+let servicesLoaded = false;
+for (const [domain, list] of Object.entries(services)) {
+  for (const [service, desc] of Object.entries(list)) {
+    const base = `component.${domain}.services.${service}`;
+    if (desc.name) translations[`${base}.name`] = desc.name;
+    if (desc.description) translations[`${base}.description`] = desc.description;
+    delete desc.name;
+    delete desc.description;
+    const strip = (fields: Record<string, ServiceField> | undefined): void => {
+      for (const [key, field] of Object.entries(fields ?? {})) {
+        if (field.name) translations[`${base}.fields.${key}.name`] = field.name;
+        if (field.description) translations[`${base}.fields.${key}.description`] = field.description;
+        delete field.name;
+        delete field.description;
+        strip(field.fields);
+      }
+    };
+    strip(desc.fields);
+  }
+}
+
 const hass = {
+  services,
+  localize(key: string): string {
+    return key.includes(".services.") && !servicesLoaded ? "" : (translations[key] ?? "");
+  },
+  async loadBackendTranslation(category: string): Promise<void> {
+    if (category === "services") servicesLoaded = true;
+  },
   connection: {
     subscribeMessage<T>(callback: (m: T) => void, message: { type: string }): Promise<() => Promise<void>> {
       if (message.type !== "wakeup/subscribe") return Promise.reject({ code: "unknown_command", message: "Unknown command" });
@@ -1119,12 +1265,27 @@ async function main(): Promise<void> {
   }
   const action = params.get("action");
   if (action) openAction(el, action === "new" ? null : Number(action));
+  // "Any action": any=1 opens that part, service=<domain.service> chooses an action.
+  if (params.get("any") && el.actDraft) {
+    const service = params.get("service") ?? "";
+    const data: Record<string, unknown> = service === "light.turn_on" ? { brightness_pct: 60, color_temp_kelvin: 3000 } : {};
+    const target = service === "light.turn_on" ? { entity_id: ["light.bedside_lamp", "light.bedroom_ceiling"] } : {};
+    el.actDraft = {
+      ...el.actDraft,
+      config: { ...el.actDraft.config, kind: "service", entities: [], areas: [], name: service ? (translations[`component.${service.replace(".", ".services.")}.name`] ?? "") : "", call: { action: service, target, data } },
+    };
+  }
   await driveSetup(el);
   // Wait for answers, previews and fonts, then tell the screenshot script.
   await new Promise((r) => window.setTimeout(r, 700));
   await typeQuery(el);
   await document.fonts.ready;
   await el.updateComplete;
+  // sheetscroll=1: the open sheet scrolled to its end (the lower fields of a long form).
+  if (params.get("sheetscroll")) {
+    const sheet = el.renderRoot.querySelector(".sheet");
+    if (sheet) sheet.scrollTop = sheet.scrollHeight;
+  }
   document.body.dataset.ready = "1";
 }
 

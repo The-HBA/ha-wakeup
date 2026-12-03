@@ -48,7 +48,8 @@ WHEN_TRIGGER = "trigger"
 
 ACTION_ASLEEP = "asleep"
 ACTION_ALWAYS = "always"
-ACTION_KINDS = ("light", "on", "off", "climate", "cover", "press", "script", "scene")
+ACTION_SERVICE = "service"  # "Any action": one Home Assistant action call (P4.S8)
+ACTION_KINDS = ("light", "on", "off", "climate", "cover", "press", "script", "scene", ACTION_SERVICE)
 # Entity domains each action kind accepts (None: any entity with turn_on and turn_off).
 ACTION_DOMAINS: dict[str, tuple[str, ...] | None] = {
     "light": ("light",),
@@ -59,7 +60,12 @@ ACTION_DOMAINS: dict[str, tuple[str, ...] | None] = {
     "press": ("button", "input_button"),
     "script": ("script",),
     "scene": ("scene",),
+    ACTION_SERVICE: None,  # its targets are in its call
 }
+# An "Any action" call: HA's own action shape, one call, no templates.
+CALL_KEYS = ("action", "target", "data")
+TARGET_KEYS = ("entity_id", "device_id", "area_id", "floor_id", "label_id")
+_SERVICE_NAME = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 # The sunrise fade (#26): warm and dim to cool and bright.
 FADE_DEFAULTS: dict[str, int] = {"start_pct": 1, "end_pct": 100, "start_kelvin": 2200, "end_kelvin": 5000}
 FADE_DEFAULT_MINUTES = 15
@@ -548,6 +554,61 @@ def _fade(value: Any, where: str) -> dict[str, Any]:
     return fade
 
 
+def is_template(value: str) -> bool:
+    """True for a text Home Assistant would read as a template (as ``template.is_template_string``)."""
+    return "{" in value and ("{{" in value or "{%" in value or "{#" in value)
+
+
+def _no_templates(value: Any, where: str) -> None:
+    if isinstance(value, str) and is_template(value):
+        raise _fail(where, "templates are not allowed here; use a script for this action")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _no_templates(key, where)
+            _no_templates(item, where)
+    elif isinstance(value, list):
+        for item in value:
+            _no_templates(item, where)
+
+
+def _call(value: Any, where: str) -> dict[str, Any]:
+    """One action call in HA's shape ``{action, target, data}``: exactly one step, an ``action``
+    step, no templates. HA's own validation (the service exists, its schema) runs in actions.py."""
+    if isinstance(value, list):
+        if len(value) != 1:
+            raise _fail(where, "exactly one action step; use a script for more")
+        value = value[0]
+    call = _mapping(value, where)
+    extra = sorted(set(call) - set(CALL_KEYS))
+    if extra:
+        raise _fail(where, f"only one action call, not {', '.join(extra)}; use a script for this")
+    name = call.get("action")
+    if not isinstance(name, str) or not _SERVICE_NAME.match(name):
+        raise _fail(where, f"bad action {name!r}")
+    _no_templates(call, where)
+    target: dict[str, list[str]] = {}
+    for key, ids in _mapping(call.get("target") or {}, f"{where} target").items():
+        if key not in TARGET_KEYS:
+            raise _fail(f"{where} target", f"unknown key {key!r}")
+        ids = [ids] if isinstance(ids, str) else ids
+        if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
+            raise _fail(f"{where} target", f"{key} must be a list of IDs")
+        if ids:
+            target[key] = [_entity(i, f"{where} target") for i in ids] if key == "entity_id" else list(ids)
+    return {"action": name, "target": target, "data": copy.deepcopy(_mapping(call.get("data") or {}, f"{where} data"))}
+
+
+def call_entities(call: dict[str, Any]) -> list[str]:
+    """The entity IDs an action call names (target and data), as ``Script.referenced_entities``."""
+    found: list[str] = []
+    for part in (call.get("target") or {}, call.get("data") or {}):
+        ids = part.get("entity_id")
+        for entity in [ids] if isinstance(ids, str) else ids if isinstance(ids, list) else []:
+            if isinstance(entity, str) and entity not in found:
+                found.append(entity)
+    return found
+
+
 def _action_body(data: dict[str, Any]) -> dict[str, Any]:
     """What an action does: id, name, kind, targets and the kind's fields."""
     action_id = _item_id(data.get("id"), "action id")
@@ -555,6 +616,17 @@ def _action_body(data: dict[str, Any]) -> dict[str, Any]:
     kind = data.get("kind")
     if kind not in ACTION_KINDS:
         raise _fail(where, f"unknown kind {kind!r}")
+    if kind == ACTION_SERVICE:
+        if data.get("entities") or data.get("areas"):
+            raise _fail(where, "an action call names its targets in its call")
+        return {
+            "id": action_id,
+            "name": _text(data.get("name"), f"{where} name"),
+            "kind": kind,
+            "entities": [],
+            "areas": [],
+            "call": _call(data.get("call"), f"{where} call"),
+        }
     entities = data.get("entities") or []
     areas = data.get("areas") or []
     if not isinstance(entities, list) or not isinstance(areas, list):

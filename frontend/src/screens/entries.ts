@@ -13,6 +13,7 @@ import { actionIcon, actionTime, triggerById, whatOnly } from "../words";
 import { entityName } from "../entity-picker";
 import { conditionRows, itemText } from "./conditions";
 import { addNamedSet } from "./sets";
+import { actionEntities } from "./any-action";
 import { ringMs } from "../words";
 
 const OFFSET_MAX = 720;
@@ -160,7 +161,8 @@ function freezes(app: WakeupApp, person: Person, draft: Draft, view: ActionView 
     const id = item.entity_id;
     return (Array.isArray(id) ? id : [id]).filter((x): x is string => typeof x === "string" && !!x);
   };
-  const changed = items.flatMap(reads).filter((e) => view.config.entities.includes(e));
+  const named = actionEntities(view.config);
+  const changed = items.flatMap(reads).filter((e) => named.includes(e));
   return [...new Set(changed)].map((e) => entityName(app.hass, e));
 }
 

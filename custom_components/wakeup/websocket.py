@@ -35,7 +35,14 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.trigger import async_validate_trigger_config
 import voluptuous as vol
 
-from . import conditions as condition_sets, entity_states, model, sounds as sound_files, ways
+from . import (
+    actions as action_runs,
+    conditions as condition_sets,
+    entity_states,
+    model,
+    sounds as sound_files,
+    ways,
+)
 from .config_flow import (
     WAY_KEYS,
     _apply_way_fields,
@@ -1106,6 +1113,19 @@ async def ws_actions_set(hass: HomeAssistant, connection: websocket_api.ActiveCo
         actions = model.validate_actions(_with_ids(msg["actions"]))
     except model.ModelError as err:
         raise _model_error(err) from err
+    # "Any action": HA checks each new or changed call (a stored one whose action has gone stays,
+    # so the rest of the library can still be saved; its run reports the failure).
+    stored = {a.get("id"): a.get("call") for a in controller.actions if a.get("kind") == model.ACTION_SERVICE}
+    for action in actions:
+        if action["kind"] == model.ACTION_SERVICE and stored.get(action["id"]) != action["call"]:
+            # Wake-up runs calls under its own Context, without a user, so Home Assistant's
+            # admin-only actions (homeassistant.stop, backups) would pass: only admins write calls.
+            if not connection.user.is_admin:
+                raise Refused(websocket_api.ERR_UNAUTHORIZED, "Only an admin can add or change an Any action")
+            try:
+                await action_runs.async_validate_call(hass, action["call"])
+            except action_runs.CallError as err:
+                raise _invalid(f"action {action['name']}: {err}") from err
     kept = {a["id"] for a in actions}
     # The switches of removed actions go (the store first: the subentry write can reload at once, L8).
     action_on = controller.settings.get(S_ACTION_ON)

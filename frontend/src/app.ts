@@ -26,6 +26,7 @@ import type {
   ActionConfig,
   ConditionItem,
   EventTriggerConfig,
+  ServiceDescription,
   WithoutId,
 } from "./types";
 import type { HassStates } from "./entity-picker";
@@ -63,6 +64,11 @@ export interface Hass extends HassStates {
   auth?: { data?: { access_token?: string } };
   fetchWithAuth?(path: string, init?: RequestInit): Promise<Response>;
   hassUrl?(path?: string): string;
+  /** Home Assistant's actions with their descriptions ("Any action", P4.S8). */
+  services?: Record<string, Record<string, ServiceDescription>>;
+  /** Home Assistant's translations: action and field names live there ("component.<domain>.services..."). */
+  localize?(key: string, ...args: unknown[]): string;
+  loadBackendTranslation?(category: string, integrations?: string | string[]): Promise<unknown>;
   /** Home Assistant's own words for a state ("Light sleep"); older frontends lack it. */
   formatEntityState?(stateObj: unknown, state?: string): string;
 }
@@ -212,14 +218,16 @@ export class WakeupApp extends LitElement {
   static override styles = [tokens, styles];
 
   static override properties = {
-    // hass changes with every state in the home; the view needs only its connection and dark mode.
+    // hass changes with every state in the home; the view needs only its connection, dark mode and
+    // translations (a new localize once "Any action" loaded the action names, P4.S8).
     hass: {
       attribute: false,
       hasChanged: (next?: Hass, old?: Hass): boolean =>
         !old ||
         next?.connection !== old.connection ||
         next?.themes?.darkMode !== old.themes?.darkMode ||
-        next?.user?.id !== old.user?.id,
+        next?.user?.id !== old.user?.id ||
+        next?.localize !== old.localize,
     },
     narrow: { type: Boolean },
     panel: { attribute: false },

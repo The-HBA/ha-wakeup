@@ -7,10 +7,11 @@ import type { ActDraft, WakeupApp } from "../app";
 import type { ActionConfig, ActionKind, ActionView, Person, WithoutId } from "../types";
 import { entityName } from "../entity-picker";
 import { icon } from "../icons";
-import { section, stepper, toggle } from "../ui";
+import { section, segments, stepper, toggle } from "../ui";
 import { actionIcon, kindForEntity, whatOnly } from "../words";
 import { listWords, possessive } from "../format";
 import { openEntry } from "./entries";
+import { EMPTY_CALL, callProblem, renderAnyAction } from "./any-action";
 
 /** Domains an action can change (ARCHITECTURE.md "Actions"): the kinds' own and those with turn_on/turn_off. */
 const ACTION_DOMAINS = new Set(["light", "cover", "climate", "button", "input_button", "script", "scene", "switch", "fan", "input_boolean", "media_player", "humidifier", "siren", "valve", "water_heater", "vacuum"]);
@@ -46,7 +47,7 @@ export function renderActions(app: WakeupApp, person: Person): TemplateResult {
       })}
       ${person.actions.length
         ? nothing
-        : html`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating or runs a script.</div>`}
+        : html`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating, runs a script or any Home Assistant action.</div>`}
     </div>
     <div class="hint">
       An action says what to do. Each alarm sets when it runs, whether only while asleep, and its conditions. The switch turns an action off
@@ -165,7 +166,13 @@ async function save(app: WakeupApp, remove = false): Promise<void> {
   const person = app.person;
   if (!d || !person) return;
   const c = d.config;
-  if (!remove && (!c.name.trim() || !c.entities.length)) {
+  if (!remove && c.kind === "service") {
+    const problem = c.name.trim() ? callProblem(app, c.call) : "Give it a name first";
+    if (problem) {
+      app.toast(problem);
+      return;
+    }
+  } else if (!remove && (!c.name.trim() || !c.entities.length)) {
     app.toast("Give it a name and an entity first");
     return;
   }
@@ -188,44 +195,78 @@ async function test(app: WakeupApp): Promise<void> {
   if (answer) app.toast(`Test: ${typeof answer.result === "string" ? answer.result : "sent"}`);
 }
 
+/** The "An entity" part: the entity and its Do chips. */
+function entityPart(app: WakeupApp, d: ActDraft): TemplateResult {
+  const c = d.config;
+  const entity = c.entities[0] ?? "";
+  return html`<span class="lbl">Entity</span>
+    <wk-entity-picker
+      label="Entity"
+      .source=${app.states}
+      .filter=${ACTIONABLE}
+      .value=${entity}
+      @picked=${(e: CustomEvent<{ value: string }>) => {
+        const id = e.detail.value;
+        const kind = kindForEntity(id);
+        const same = kindForEntity(entity || "x.x") === kind && entity;
+        set(app, {
+          entities: [id],
+          areas: kind === "light" ? c.areas : [],
+          ...(same ? {} : kindFields(kind, id, app)),
+          ...(c.name.trim() ? {} : { name: entityName(app.hass, id) }),
+        });
+      }}
+    ></wk-entity-picker>
+    ${c.entities.length > 1 || c.areas.length
+      ? html`<div class="s">Also: ${[...c.entities.slice(1).map((x) => entityName(app.hass, x)), ...c.areas.map((a) => app.hass?.areas?.[a]?.name ?? a)].join(", ")}</div>`
+      : nothing}
+    ${entity ? html`<span class="lbl">Do</span>${doChips(app, d)}` : nothing}`;
+}
+
 export function renderActionForm(app: WakeupApp): TemplateResult {
   const d = app.actDraft;
   const person = app.person;
   if (!d || !person) return html``;
   const c = d.config;
-  const entity = c.entities[0] ?? "";
   const used = d.index === null ? 0 : (person.actions[d.index]?.used_by.length ?? 0);
+  const any = c.kind === "service";
+  // "An entity" or "Any action" (DESIGN.md v0.4 8, 9): switching starts that part empty.
+  const pickPart = (part: "entity" | "any"): void => {
+    if ((part === "any") === any) return;
+    app.actDraft = {
+      ...d,
+      config: {
+        ...c,
+        ...kindFields("on", "", app),
+        kind: part === "any" ? "service" : "on",
+        entities: [],
+        areas: [],
+        call: part === "any" ? structuredClone(EMPTY_CALL) : undefined,
+      } as WithoutId<ActionConfig>,
+    };
+  };
   return html`<div class="ebar sh">
       <button class="lnk" @click=${() => app.closeSheet()}>Cancel</button>
       <h2>${d.index === null ? "Add action" : "Edit action"}</h2>
       <button class="lnk strong" data-action="save-action" @click=${() => void save(app)}>${d.index === null ? "Add" : "Save"}</button>
     </div>
     <div class="form-sheet">
+      ${segments(
+        [
+          { value: "entity" as const, label: "An entity" },
+          { value: "any" as const, label: "Any action", disabled: !app.admin && !any },
+        ],
+        any ? "any" : "entity",
+        pickPart,
+        "What the action uses",
+      )}
+      ${app.admin
+        ? nothing
+        : html`<div class="s">${any ? "Only an admin can change what this action calls." : "Any action is for admins: it runs without a user, so Home Assistant's admin-only actions would pass."}</div>`}
       <label class="lbl" for="wk-aname">Name</label>
-      <input id="wk-aname" class="in" maxlength="40" placeholder="Bedside lamp, Open shades" .value=${c.name}
+      <input id="wk-aname" class="in" maxlength="40" placeholder=${any ? "Good morning, Start the vacuum" : "Bedside lamp, Open shades"} .value=${c.name}
         @input=${(e: Event) => set(app, { name: (e.target as HTMLInputElement).value })} />
-      <span class="lbl">Entity</span>
-      <wk-entity-picker
-        label="Entity"
-        .source=${app.states}
-        .filter=${ACTIONABLE}
-        .value=${entity}
-        @picked=${(e: CustomEvent<{ value: string }>) => {
-          const id = e.detail.value;
-          const kind = kindForEntity(id);
-          const same = kindForEntity(entity || "x.x") === kind && entity;
-          set(app, {
-            entities: [id],
-            areas: kind === "light" ? c.areas : [],
-            ...(same ? {} : kindFields(kind, id, app)),
-            ...(c.name.trim() ? {} : { name: entityName(app.hass, id) }),
-          });
-        }}
-      ></wk-entity-picker>
-      ${c.entities.length > 1 || c.areas.length
-        ? html`<div class="s">Also: ${[...c.entities.slice(1).map((x) => entityName(app.hass, x)), ...c.areas.map((a) => app.hass?.areas?.[a]?.name ?? a)].join(", ")}</div>`
-        : nothing}
-      ${entity ? html`<span class="lbl">Do</span>${doChips(app, d)}` : nothing}
+      ${any ? renderAnyAction(app, d) : entityPart(app, d)}
       <div class="s">When it runs, only while asleep or always, and its conditions are set in each alarm.</div>
       ${d.index !== null
         ? html`<button class="btn wide" data-action="test-action" @click=${() => void test(app)}>${icon("play")} Test now</button>
