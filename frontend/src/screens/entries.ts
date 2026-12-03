@@ -1,6 +1,7 @@
 /**
  * The alarm's own action entries (ARCHITECTURE.md "Actions only say what; each alarm says when"):
- * the editor's rows (DESIGN.md v0.4 14), the entry sheet with When, Runs, Only when and Remove
+ * the editor's rows (DESIGN.md v0.4 14; v0.5 grouped by place), the entry sheet with When, Only when
+ * (its first row the alarm's asleep check, v0.5) and Remove
  * (v0.4 15), and "Copy actions from another alarm". Nothing here saves: the editor's Save does.
  */
 import { html, nothing, type TemplateResult } from "lit";
@@ -8,11 +9,13 @@ import type { Draft, WakeupApp } from "../app";
 import type { ActionView, AlarmActionEntry, ConditionSet, ConditionsForm, Person } from "../types";
 import { icon } from "../icons";
 import { clock, dayWord, listWords, minutesText, plural } from "../format";
-import { section, segments, select, stepper } from "../ui";
+import { segments, select, stepper } from "../ui";
 import { actionIcon, actionTime, triggerById, whatOnly } from "../words";
 import { entityName } from "../entity-picker";
 import { conditionRows, itemText } from "./conditions";
 import { addNamedSet } from "./sets";
+import { entryGate, groupsByPlaces, hasExtras, runsHere } from "../asleep";
+import { asleepEntry } from "./asleep";
 import { actionEntities } from "./any-action";
 import { ringMs } from "../words";
 
@@ -46,31 +49,57 @@ export function entryLine(app: WakeupApp, person: Person, entry: AlarmActionEntr
 
 // ----- the editor's rows -----
 
-export function renderEntries(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
-  const rows = draft.actions
+function entryRows(person: Person, draft: Draft): { entry: AlarmActionEntry; view: ActionView }[] {
+  return draft.actions
     .map((entry) => ({ entry, view: person.actions.find((x) => x.config.id === entry.action) }))
     .filter((r): r is { entry: AlarmActionEntry; view: ActionView } => !!r.view);
+}
+
+/** "Lights on, Turn AC off" or "No actions" (the folded Actions, Q17). */
+export function entriesSummary(person: Person, draft: Draft): string {
+  const names = entryRows(person, draft).map((r) => r.view.config.name);
+  return names.length ? names.join(", ") : "No actions";
+}
+
+/** The Actions section's "+ Add action" link. */
+export function entriesRight(app: WakeupApp, person: Person, draft: Draft): TemplateResult | typeof nothing {
   const free = person.actions.filter((a) => !draft.actions.some((e) => e.action === a.config.id));
+  return free.length
+    ? html`<button class="lnk" data-action="add-alarm-action" @click=${() => (app.sheet = "pick-action")}>+ Add action</button>`
+    : nothing;
+}
+
+/** The entries grouped by their action's places (#64): "In City A", "Every place". */
+export function renderEntries(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
+  const rows = entryRows(person, draft);
   const others = person.alarms.filter((a) => a.config.id !== draft.id && a.config.actions.length);
-  return html`${section(
-      "Actions",
-      free.length
-        ? html`<button class="lnk" data-action="add-alarm-action" @click=${() => (app.sheet = "pick-action")}>+ Add action</button>`
-        : nothing,
-    )}
-    <div class="card">
-      ${rows.map(
-        ({ entry, view }) =>
-          html`<button class="row rowbtn" data-entry=${entry.action} @click=${() => openEntry(app, entry, false)}>
-            <span class="dk">${icon(actionIcon(view.config), "acc")}</span>
-            <span class="rl">
-              <span class="pn">${view.config.name}</span>
-              <span class="s">${entryLine(app, person, entry, isEventAlarm(app, draft))}</span>
-              ${view.on ? nothing : html`<span class="s2 warn">Paused for every alarm (Actions)</span>`}
-            </span>
-            ${icon("chev")}
-          </button>`,
-      )}
+  const places = app.snapshot?.hub.places ?? [];
+  const here = app.val("place", person.defaults.place) ?? null;
+  const groups = groupsByPlaces(rows, (r) => r.view.config.places, places, here);
+  const titled = groups.length > 1 || groups.some((g) => g.place !== null);
+  const row = ({ entry, view }: (typeof rows)[number]): TemplateResult =>
+    html`<button class="row rowbtn" data-entry=${entry.action} @click=${() => openEntry(app, entry, false)}>
+      <span class="dk">${icon(actionIcon(view.config), "acc")}</span>
+      <span class="rl">
+        <span class="pn">${view.config.name}</span>
+        <span class="s">${entryLine(app, person, entry, isEventAlarm(app, draft))}</span>
+        ${view.on ? nothing : html`<span class="s2 warn">Paused for every alarm (Actions)</span>`}
+      </span>
+      ${icon("chev")}
+    </button>`;
+  const placeName = here ? places.find((p) => p.id === here)?.name : undefined;
+  return html`<div class="card" data-section="actions">
+      ${groups.map((g) => {
+        const skipped = here && placeName && !runsHere(g.items[0]?.view.config.places, here);
+        return html`${titled
+            ? html`<div class="row grp ${skipped ? "off" : ""}" data-group=${g.place ?? "every"}>
+                <span class="s">${g.title}${here && placeName && !skipped && g.place ? ` · ${person.name} is here` : ""}${skipped
+                  ? ` · skipped while ${person.name} is in ${placeName}`
+                  : ""}</span>
+              </div>`
+            : nothing}
+          ${g.items.map(row)}`;
+      })}
       ${rows.length
         ? nothing
         : html`<div class="row s">
@@ -125,7 +154,9 @@ function runsLine(app: WakeupApp, person: Person, draft: Draft, entry: AlarmActi
             ? "its conditions hold"
             : "one of its conditions holds"
         : "";
-  const gate = [asleep ? `${person.name} is asleep` : "", extra].filter(Boolean);
+  const whole = alarmGate(person, draft, entry);
+  const alarmWords = whole.always ? "" : whole.label.replace(/^This alarm's/, "this alarm's").replace(/^The alarm/, "the alarm");
+  const gate = [asleep ? alarmWords : "", extra].filter(Boolean);
   const when = gate.length ? ` if ${gate.join(" and ")}` : "";
   const event = isEventAlarm(app, draft);
   const offset = event && entry.offset < 0 ? 0 : entry.offset;
@@ -145,17 +176,31 @@ function runsLine(app: WakeupApp, person: Person, draft: Draft, entry: AlarmActi
           ? ` The fade takes the ${minutesText(-offset)}.`
           : " The fade takes 15 min."
       : "";
-  return `${at}${when}.${fade}${asleep ? "" : " It runs even when the alarm does not ring."}`;
+  // Unticked it runs even without a ring; ticked with an always-true check before or at the alarm too.
+  return `${at}${when}.${fade}${asleep && !whole.always ? "" : " It runs even when the alarm does not ring."}`;
+}
+
+/** The entry's asleep row for this alarm (#68: `when: asleep` is the alarm's whole check; after
+ * the alarm it must also have rung). */
+function alarmGate(person: Person, draft: Draft, entry: AlarmActionEntry): ReturnType<typeof entryGate> {
+  const extras = hasExtras(draft.conditions, person.default_conditions, person.condition_sets);
+  return entryGate(person.name, draft.ring_asleep, extras, entry.offset > 0);
 }
 
 /** The asleep rows this action makes "checked once" (they read what it changes). */
 function freezes(app: WakeupApp, person: Person, draft: Draft, view: ActionView | undefined): string[] {
   if (!view) return [];
-  const set = draft.conditions;
-  const items =
-    set && !("set" in set)
-      ? set.conditions
-      : (person.condition_sets.find((v) => (set && "set" in set ? v.config.id === set.set : v.default))?.config.conditions ?? []);
+  const form = draft.conditions;
+  // What the alarm's check reads: asleep where it asks for it, and its extra conditions.
+  const extras =
+    form === null
+      ? person.condition_sets.filter((v) => v.default).flatMap((v) => v.config.conditions)
+      : "none" in form
+        ? []
+        : "set" in form
+          ? (person.condition_sets.find((v) => v.config.id === form.set)?.config.conditions ?? [])
+          : form.conditions;
+  const items = [...(draft.ring_asleep ? asleepEntry(person, app.val("place", person.defaults.place) ?? null).entry.conditions : []), ...extras];
   const reads = (item: ConditionSet["conditions"][number]): string[] => {
     if (item.condition === "not") return ((item.conditions as typeof items | undefined) ?? []).flatMap(reads);
     const id = item.entity_id;
@@ -207,21 +252,20 @@ export function renderEntryForm(app: WakeupApp): TemplateResult {
         ? stepper(Math.abs(entry.offset), `${name}: minutes ${side} the alarm`, 1, OFFSET_MAX, 5, (v) => setEntry(app, { offset: side === "before" ? -v : v }), "min")
         : nothing}
       ${event ? html`<div class="s">The alarm waits for an event, so nothing can run before it.</div>` : nothing}
-      <span class="lbl">Runs</span>
-      ${segments(
-        [
-          { value: "asleep", label: "Only while asleep" },
-          { value: "always", label: "Always" },
-        ],
-        entryWhen(entry),
-        (v) => setEntry(app, { when: v }),
-        "Runs",
-      )}
+      <span class="lbl">Only when</span>
+      ${(() => {
+        const gate = alarmGate(person, draft, entry);
+        const on = entryWhen(entry) === "asleep";
+        return html`<button class="chk gate" role="checkbox" aria-checked=${on ? "true" : "false"} data-action="entry-asleep"
+          @click=${() => setEntry(app, { when: on ? "always" : "asleep" })}>
+          ${icon(on ? "check" : "box", on ? "acc" : "")}
+          <span class="rl"><span class="pn">${gate.label}</span>${gate.detail ? html`<span class="s">${gate.detail}</span>` : nothing}</span>
+        </button>`;
+      })()}
       ${frozen.length
         ? html`<div class="s">${icon("info")} ${name} changes ${listWords(frozen)}, so the alarm checks ${frozen.length === 1 ? "it" : "them"} once, just
             before ${name} runs.</div>`
         : nothing}
-      <span class="lbl">Only when</span>
       ${select(
         choice,
         [
@@ -234,7 +278,7 @@ export function renderEntryForm(app: WakeupApp): TemplateResult {
           setEntry(app, {
             conditions: v === "" ? null : v === CUSTOM ? structuredClone(own ?? { condition: "and", conditions: library?.config.conditions ?? [] }) : { set: v },
           }),
-        "Only when",
+        "Extra conditions",
       )}
       ${form && "set" in form && !library ? html`<div class="s warn">${icon("info")} This set was deleted: choose another one.</div>` : nothing}
       ${library ? conditionRows(app, person, library.config, "entry", null, actionIds, "No conditions: always true.") : nothing}

@@ -1,12 +1,14 @@
 /**
  * The alarm editor (DESIGN.md v0.3 8): a full screen that scrolls down only. Name; When (a clock
- * time in two boxes, or a trigger with an offset); Repeat; Asleep when; Rings on (each device with
- * a sound); Ring and snooze; Actions; Delete (with Undo). No On row: each alarm has its toggle in
- * the list (#42). `null` fields use the person's default and show it with "Default" (Q3).
+ * time in two boxes, or a trigger with an offset); Repeat; Rings only when (v0.5: Ring only while
+ * asleep beside Also only when); Rings on (each device with a sound); Ring and snooze; Actions;
+ * Delete (with Undo). The sections after Repeat fold to one summary line each (Q17); a new alarm
+ * opens them all. No On row: each alarm has its toggle in the list (#42). `null` fields use the
+ * person's default and show it with "Default" (Q3).
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { Draft, WakeupApp } from "../app";
-import type { AlarmDevice, AllCommands, Device, Person, Repeat, RingMinutes, TriggerView, Weekday } from "../types";
+import type { AlarmDevice, AllCommands, ConditionSet, Device, Person, Repeat, RingMinutes, TriggerView, Weekday } from "../types";
 import {
   clock,
   dayNames,
@@ -24,9 +26,11 @@ import {
   WEEK,
 } from "../format";
 import { icon } from "../icons";
-import { numBox, section, segments, select, stepper, timeRow, toggle } from "../ui";
-import { conditionRows, defaultSet, plain } from "./conditions";
-import { renderEntries } from "./entries";
+import { numBox, segments, select, stepper, timeRow, toggle } from "../ui";
+import { conditionRows, defaultSets, plain } from "./conditions";
+import { entriesRight, entriesSummary, renderEntries } from "./entries";
+import { asleepNowText } from "./asleep";
+import { extraKind } from "../asleep";
 import { addNamedSet, openSet } from "./sets";
 import { resolveTrigger, ringMs, triggerById, triggers } from "../words";
 import type { PickItem } from "../entity-picker";
@@ -34,6 +38,8 @@ import { whenText } from "../format";
 import { ALEXA_SOUNDS, alexaLabel, hasVolume, isAlexaSound, noVolumeText } from "./devices";
 
 const OFFSET_MAX = 720;
+/** The sections that fold (Q17); the first card (name, when, repeat) always stays open. */
+export const SECTIONS = ["asleep", "devices", "ring", "actions"] as const;
 const DURATIONS: RingMinutes[] = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, "indefinite"];
 
 
@@ -58,6 +64,7 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
       repeat: "once",
       days: [],
       window: null,
+      ring_asleep: true,
       conditions: null,
       devices: null,
       ring_minutes: null,
@@ -65,6 +72,7 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
       actions: [],
       sound: "random",
       enabled: true,
+      open: [...SECTIONS],
     };
   }
   const c = alarm.config;
@@ -83,14 +91,15 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
     repeat: alarm.repeat,
     days: alarm.repeat === "custom" ? dayNames(c.days) : [],
     window: c.window,
-    // v0.5 {none: true} is edited as an own empty set, which rings the same (P5.S6 shows it).
-    conditions: c.conditions && "none" in c.conditions ? { condition: "and", conditions: [] } : c.conditions,
+    ring_asleep: c.ring_asleep ?? true,
+    conditions: c.conditions,
     devices: c.devices,
     ring_minutes: c.ring_minutes,
     snooze: c.snooze,
     actions: c.actions.map((a) => ({ ...a })),
     sound: alarm.sound,
     enabled: alarm.enabled,
+    open: [],
   };
 }
 
@@ -395,6 +404,25 @@ function volumeRow(app: WakeupApp, d: Device, pick: AlarmDevice, change: (volume
   </div>`;
 }
 
+/** "Alex's phone, Bedroom speaker · Random" (the folded Rings on). */
+function devicesSummary(app: WakeupApp, person: Person, draft: Draft): string {
+  if (!person.devices.length) return `All of ${possessive(person.name)} devices`;
+  const chosen = draft.devices ?? defaultDevices(app, person);
+  const names = chosen.map((c) => person.devices.find((d) => d.id === c.device)?.label).filter((n): n is string => !!n);
+  const sound = draft.sound === "random" ? "Random" : soundLabel(draft.sound);
+  return `${names.length ? names.join(", ") : "No device"} · ${sound}`;
+}
+
+/** "45 min · snooze 7 min × 6" (the folded Ring and snooze). */
+function ringSummary(person: Person, draft: Draft): string {
+  const d = person.defaults;
+  const ring = draft.ring_minutes ?? (d.ring_duration === "indefinite" ? "indefinite" : parseInt(d.ring_duration, 10));
+  const snooze = draft.snooze ?? { enabled: d.snooze_on, minutes: d.snooze_minutes, count: d.snooze_limit };
+  const ringText = ring === "indefinite" ? "Indefinite" : `${ring} min`;
+  const snoozeText = snooze.enabled ? `snooze ${snooze.minutes} min × ${snooze.count}` : "no snooze";
+  return `${ringText} · ${snoozeText}${draft.ring_minutes === null && draft.snooze === null ? " (defaults)" : ""}`;
+}
+
 // ----- ring and snooze -----
 
 function defaultTag(isDefault: boolean): TemplateResult | typeof nothing {
@@ -450,45 +478,120 @@ function ringAndSnooze(app: WakeupApp, person: Person, draft: Draft): TemplateRe
   </div>`;
 }
 
-// ----- asleep when: the person's default, a library set, or the alarm's own (DESIGN.md v0.4 13) -----
+// ----- folding sections (Q17) -----
+
+/** A section that folds: closed, one card with its title and a summary line; open, its body. */
+function fold(
+  app: WakeupApp,
+  draft: Draft,
+  key: (typeof SECTIONS)[number],
+  title: string,
+  summary: string,
+  body: () => TemplateResult,
+  right: TemplateResult | typeof nothing = nothing,
+): TemplateResult {
+  const open = draft.open.includes(key);
+  const flip = (): void => set(app, { open: open ? draft.open.filter((k) => k !== key) : [...draft.open, key] });
+  if (!open) {
+    return html`<button class="card row rowbtn fold" data-fold=${key} aria-expanded="false" @click=${flip}>
+      <span class="rl"><span class="fh">${title}</span><span class="s">${summary}</span></span>
+      ${icon("down")}
+    </button>`;
+  }
+  return html`<div class="sec">
+      <button class="foldh" data-fold=${key} aria-expanded="true" aria-label="${title}: fold" @click=${flip}><h3>${title}</h3>${icon("up")}</button>
+      ${right}
+    </div>
+    ${body()}`;
+}
+
+// ----- rings only when: asleep beside the extra conditions (v0.5; review 54a, 4) -----
 
 const CUSTOM = "__custom";
+const NONE = "__none";
 
-function asleepWhen(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
+/** The extra conditions in a few words: "At home (default)", "Custom: 2 conditions", "no extra conditions". */
+function extrasWords(person: Person, draft: Draft): string {
   const form = draft.conditions;
-  const fallback = defaultSet(person);
-  const library = form === null ? fallback : "set" in form ? person.condition_sets.find((v) => v.config.id === form.set) : undefined;
-  const own = form && !("set" in form) ? form : null;
-  const choice = form === null ? "" : "set" in form ? form.set : CUSTOM;
+  switch (extraKind(form)) {
+    case "default": {
+      const sets = defaultSets(person).filter((v) => v.config.conditions.length);
+      return sets.length ? `${listWords(sets.map((v) => v.config.name))} (default)` : "no extra conditions";
+    }
+    case "none":
+      return "no extra conditions";
+    case "set":
+      return person.condition_sets.find((v) => form && "set" in form && v.config.id === form.set)?.config.name ?? "a deleted set";
+    default: {
+      const n = form && "conditions" in form ? form.conditions.length : 0;
+      return n ? `Custom: ${plural(n, "condition")}` : "no extra conditions";
+    }
+  }
+}
+
+function asleepSummary(person: Person, draft: Draft): string {
+  return `${draft.ring_asleep ? "While asleep" : "Awake or asleep"} · ${extrasWords(person, draft)}`;
+}
+
+function ringsOnlyWhen(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
+  const form = draft.conditions;
+  const kind = extraKind(form);
+  const defaults = defaultSets(person);
+  const library = form && "set" in form ? person.condition_sets.find((v) => v.config.id === form.set) : undefined;
+  const own = form && "conditions" in form ? form : null;
+  const choice = kind === "default" ? "" : kind === "none" ? NONE : kind === "set" ? (form as { set: string }).set : CUSTOM;
   const actionIds = draft.actions.map((a) => a.action);
+  const defaultNames = defaults.length ? listWords(defaults.map((v) => v.config.name)) : "none";
   const options = [
-    { value: "", label: `${fallback?.config.name ?? "Asleep"} (${possessive(person.name)} default)` },
+    { value: "", label: `${possessive(person.name)} default conditions (${defaultNames})` },
+    { value: NONE, label: "No extra conditions" },
     ...person.condition_sets.filter((v) => !v.default || choice === v.config.id).map((v) => ({ value: v.config.id, label: v.config.name })),
     { value: CUSTOM, label: "Custom for this alarm" },
   ];
-  const lost = !!form && "set" in form && !library;
+  const lost = kind === "set" && !library;
   if (lost) options.push({ value: choice, label: "A deleted set" });
   const naming = app.ui.alarmSetName as string | null | undefined;
   const others = library ? library.used_by.filter((u) => !u.action && u.alarm !== draft.id).length : 0;
-  return html`${section(
-      "Asleep when",
-      library && app.mayChange(person)
-        ? html`<button class="lnk" data-action="edit-set" @click=${() => openSet(app, library.config.id)}>Edit set</button>`
-        : nothing,
-    )}
-    <div class="card pad">
-      ${select(
-        choice,
-        options,
-        (v) =>
-          set(app, {
-            conditions: v === "" ? null : v === CUSTOM ? structuredClone(plain(library ?? fallback)) : { set: v },
-          }),
-        "Asleep when",
-      )}
+  // Custom starts from what is shown: the chosen set, or the default conditions when they join as
+  // one "all of these" (several sets join with and; review 55b, 4b), else empty.
+  const customStart = (): ConditionSet => {
+    if (library) return plain(library);
+    if (kind !== "default" || !defaults.length) return { condition: "and", conditions: [] };
+    if (defaults.length === 1) return plain(defaults[0]);
+    const flat = defaults.every((v) => v.config.condition === "and" || v.config.conditions.length <= 1);
+    return { condition: "and", conditions: flat ? defaults.flatMap((v) => v.config.conditions) : [] };
+  };
+  const pick = (v: string): void => {
+    set(app, {
+      conditions: v === "" ? null : v === NONE ? { none: true } : v === CUSTOM ? structuredClone(own ?? customStart()) : { set: v },
+    });
+  };
+  const may = app.mayChange(person);
+  const body = (): TemplateResult => html`<div class="card form" data-section="asleep">
+    <div class="f row0">
+      <span class="pn">Ring only while asleep</span>
+      ${toggle(draft.ring_asleep, "Ring only while asleep", (v) => set(app, { ring_asleep: v }))}
+    </div>
+    <div class="f s ${draft.ring_asleep ? "" : "warn"}" data-asleep-line>
+      ${draft.ring_asleep
+        ? html`${asleepNowText(app, person)} Change it in Settings, Asleep.`
+        : html`${icon("info")} Off: it rings even when ${person.name} is awake.`}
+    </div>
+    <div class="f">
+      <span class="lbl">Also only when</span>
+      ${select(choice, options, pick, "Also only when")}
       ${lost ? html`<div class="s warn">${icon("info")} This set was deleted: choose another one, or Custom.</div>` : nothing}
+      ${kind === "default"
+        ? defaults.length
+          ? defaults.map(
+              (v) => html`${defaults.length > 1 ? html`<div class="s">${v.config.name}:</div>` : nothing}
+                ${conditionRows(app, person, v.config, "alarm", null, actionIds, "No conditions: always true.")}`,
+            )
+          : html`<div class="s">${possessive(person.name)} default conditions are empty: nothing more is checked. Set them in Settings.</div>`
+        : nothing}
+      ${kind === "none" ? html`<div class="s">Only ${draft.ring_asleep ? "asleep" : "the time"} decides, not even ${possessive(person.name)} default conditions.</div>` : nothing}
       ${library
-        ? html`${conditionRows(app, person, library.config, "alarm", null, actionIds)}
+        ? html`${conditionRows(app, person, library.config, "alarm", null, actionIds, "No conditions: always true.")}
             <div class="s">
               ${others
                 ? `${library.config.name} is used by ${plural(others, "other alarm")} too: Edit set changes ${others === 1 ? "both" : "them all"}.`
@@ -496,7 +599,7 @@ function asleepWhen(app: WakeupApp, person: Person, draft: Draft): TemplateResul
             </div>`
         : nothing}
       ${own
-        ? html`${conditionRows(app, person, own, "alarm", (c) => set(app, { conditions: c }), actionIds)}
+        ? html`${conditionRows(app, person, own, "alarm", (c) => set(app, { conditions: c }), actionIds, "No conditions yet: nothing more is checked.")}
             ${own.conditions.length
               ? naming === null || naming === undefined
                 ? html`<button class="lnk" data-action="save-named-set" @click=${() => app.setUi("alarmSetName", "")}>Save as a named set</button>`
@@ -513,8 +616,21 @@ function asleepWhen(app: WakeupApp, person: Person, draft: Draft): TemplateResul
                   </div>`
               : nothing}`
         : nothing}
-      <div class="s">Not asleep at the alarm time: it does not ring.</div>
-    </div>`;
+    </div>
+    <div class="f s">${draft.ring_asleep ? "Not asleep, or a condition false," : "A condition false"} at the alarm time: it does not ring.</div>
+  </div>`;
+  const editable = library ?? (kind === "default" && defaults.length === 1 ? defaults[0] : undefined);
+  return fold(
+    app,
+    draft,
+    "asleep",
+    "Rings only when",
+    asleepSummary(person, draft),
+    body,
+    editable && may
+      ? html`<button class="lnk" data-action="edit-set" @click=${() => openSet(app, editable.config.id)}>Edit set</button>`
+      : nothing,
+  );
 }
 
 // ----- save and delete -----
@@ -531,6 +647,7 @@ function changesOf(app: WakeupApp, draft: Draft): AllCommands["wakeup/alarm/upda
     repeat: draft.repeat,
     days: draft.repeat === "custom" ? dayNumbers(draft.days) : [],
     window: draft.whenKind === "trigger" && event ? draft.window : null,
+    ring_asleep: draft.ring_asleep,
     conditions: draft.conditions,
     devices: draft.devices,
     ring_minutes: draft.ring_minutes,
@@ -631,10 +748,10 @@ export function renderEditor(app: WakeupApp, person: Person, draft: Draft): Temp
           ${draft.whenKind === "trigger" ? html`<div class="s">Repeat days count the day it rings.</div>` : nothing}
         </div>
       </div>
-      ${asleepWhen(app, person, draft)}
-      ${section("Rings on")} ${ringsOn(app, person, draft)}
-      ${section("Ring and snooze")} ${ringAndSnooze(app, person, draft)}
-      ${renderEntries(app, person, draft)}
+      ${ringsOnlyWhen(app, person, draft)}
+      ${fold(app, draft, "devices", "Rings on", devicesSummary(app, person, draft), () => ringsOn(app, person, draft))}
+      ${fold(app, draft, "ring", "Ring and snooze", ringSummary(person, draft), () => ringAndSnooze(app, person, draft))}
+      ${fold(app, draft, "actions", "Actions", entriesSummary(person, draft), () => renderEntries(app, person, draft), entriesRight(app, person, draft))}
       ${draft.id
         ? html`<button class="danger" data-action="delete" @click=${() => void remove(app, person, draft)}>
               ${icon("trash")} Delete alarm

@@ -5,10 +5,10 @@
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { SetDraft, WakeupApp } from "../app";
-import type { ConditionCheck, ConditionSet, ConditionSetEntry, ConditionSetView, ConditionsForm, Person, WithoutId } from "../types";
+import type { AlarmConditionsForm, ConditionCheck, ConditionSet, ConditionSetEntry, ConditionSetView, Person, WithoutId } from "../types";
 import { icon } from "../icons";
 import { listWords, plural, possessive } from "../format";
-import { section, toggle } from "../ui";
+import { toggle } from "../ui";
 import { conditionRows, itemText } from "./conditions";
 
 const NAME_MAX = 40;
@@ -64,9 +64,9 @@ function keepDrafts(app: WakeupApp, person: Person, sets: WithoutId<ConditionSet
     person.condition_sets.filter((v) => !sets.some((c) => c.id === v.config.id)).map((v) => [v.config.id, v.config] as const),
   );
   if (!gone.size) return;
-  const copy = (form: ConditionsForm): ConditionsForm => {
+  const copy = <T extends AlarmConditionsForm>(form: T): T => {
     const old = form && "set" in form ? gone.get(form.set) : undefined;
-    return old ? { condition: old.condition, conditions: structuredClone(old.conditions) } : form;
+    return (old ? { condition: old.condition, conditions: structuredClone(old.conditions) } : form) as T;
   };
   if (app.draft) {
     app.draft = {
@@ -94,32 +94,51 @@ export async function addNamedSet(app: WakeupApp, person: Person, name: string, 
   return (await saveSets(app, person, sets, person.default_conditions, `Saved ${clean}`)) ? id : null;
 }
 
-// ----- Settings: the library -----
+// ----- Settings: the default conditions and the library (v0.5) -----
 
-export function renderSetRows(app: WakeupApp, person: Person): TemplateResult {
+/** Toggle a saved condition as a default condition (`condition_sets/set` with the library unchanged). */
+async function toggleDefault(app: WakeupApp, person: Person, id: string, on: boolean): Promise<void> {
+  const others = person.default_conditions.filter((i) => i !== id);
+  const name = person.condition_sets.find((v) => v.config.id === id)?.config.name ?? "It";
+  await saveSets(app, person, configs(person), on ? [...others, id] : others, on ? `${name} is a default condition` : `${name} is no longer a default condition`);
+}
+
+/**
+ * "Default conditions" inside "Defaults for alarms": folded, the defaults' names; open, every saved
+ * condition with a toggle (on: a default condition), each opening its sheet, and "+ New condition".
+ */
+export function renderDefaultConditions(app: WakeupApp, person: Person): TemplateResult {
   const may = app.mayChange(person);
   const full = person.condition_sets.length >= SETS_MAX;
-  return html`${section(
-      "Condition sets",
-      may && !full ? html`<button class="lnk" data-action="new-set" @click=${() => openSet(app, null)}>+ New set</button>` : nothing,
-    )}
-    <div class="card">
-      ${person.condition_sets.map(
-        (v) =>
-          html`<button class="row rowbtn" data-set=${v.config.id} ?disabled=${!may} @click=${() => openSet(app, v.config.id)}>
-            <span class="dk">${icon(v.default ? "bed" : "check", "acc")}</span>
-            <span class="rl">
-              <span class="pn">${v.config.name} ${v.default ? html`<span class="tag on">Default</span>` : nothing}</span>
-              <span class="s">${v.config.conditions.length ? v.text : "No conditions: always true"}</span>
-              ${v.error ? html`<span class="s2 warn">${v.error}</span>` : html`<span class="s2">${usedByText(v)}</span>`}
-            </span>
-            ${may ? icon("chev") : nothing}
-          </button>`,
-      )}
-    </div>
-    <div class="hint">
-      Each alarm uses ${possessive(person.name)} default set, another set, or its own conditions. Action entries can use a set too.
-    </div>`;
+  const open = app.ui.defaultsOpen === true;
+  const defaults = person.condition_sets.filter((v) => v.default);
+  const summary = defaults.length ? defaults.map((v) => v.config.name).join(", ") : "None";
+  return html`<button class="row rowbtn" data-action="default-conditions" aria-expanded=${open ? "true" : "false"}
+      @click=${() => app.setUi("defaultsOpen", !open)}>
+      <span class="dk">${icon("check", "acc")}</span>
+      <span class="rl"><span class="pn">Default conditions</span><span class="s">${summary}</span></span>
+      ${icon(open ? "up" : "down")}
+    </button>
+    ${open
+      ? html`<div class="row s">Alarms that keep the default also need these to hold. Each alarm can choose others, or none.</div>
+          ${person.condition_sets.map(
+            (v) =>
+              html`<div class="row dev" data-set=${v.config.id}>
+                <button class="rowbtn devbtn" ?disabled=${!may} @click=${() => openSet(app, v.config.id)}>
+                  <span class="rl">
+                    <span class="pn">${v.config.name}</span>
+                    <span class="s">${v.config.conditions.length ? v.text : "No conditions: always true"}</span>
+                    ${v.error ? html`<span class="s2 warn">${v.error}</span>` : html`<span class="s2">${usedByText(v)}</span>`}
+                  </span>
+                </button>
+                ${toggle(v.default, `${v.config.name}: a default condition`, (on) => void toggleDefault(app, person, v.config.id, on), !may)}
+              </div>`,
+          )}
+          ${person.condition_sets.length ? nothing : html`<div class="row s">No saved conditions yet: at home, a time window, a helper that is off.</div>`}
+          ${may && !full
+            ? html`<div class="row"><button class="lnk" data-action="new-set" @click=${() => openSet(app, null)}>${icon("plus")} New condition</button></div>`
+            : nothing}`
+      : nothing}`;
 }
 
 // ----- the set sheet -----
@@ -209,7 +228,7 @@ async function saveSet(app: WakeupApp, remove = false): Promise<void> {
   else if (d.id) sets = list.map((c) => (c.id === d.id ? entry : c));
   else sets = [...list, entry];
   const others = person.default_conditions.filter((i) => i !== id);
-  const defaults = !remove && d.makeDefault ? [...others, id] : remove ? others : person.default_conditions;
+  const defaults = !remove && d.makeDefault ? (person.default_conditions.includes(id) ? person.default_conditions : [...others, id]) : others;
   const done = remove ? `Deleted ${name || "the set"}` : d.id ? `Saved ${name}` : `Added ${name}`;
   if (await saveSets(app, person, sets, defaults, done)) app.closeSheet();
 }
@@ -225,17 +244,17 @@ export function renderSetForm(app: WakeupApp): TemplateResult {
   // The default's alarms (those saying null) are in used_by, so its rows' frozen marks are not per alarm here.
   return html`<div class="ebar sh">
       <button class="lnk" @click=${() => app.closeSheet()}>Cancel</button>
-      <h2>${d.id ? "Condition set" : "New condition set"}</h2>
+      <h2>${d.id ? "Saved condition" : "New condition"}</h2>
       <button class="lnk strong" data-action="save-set" @click=${() => void saveSet(app)}>Save</button>
     </div>
     <div class="form-sheet">
       <label class="lbl" for="wk-setname">Name</label>
-      <input id="wk-setname" class="in" maxlength=${NAME_MAX} placeholder="Asleep, At home, Lie-in" .value=${d.name}
+      <input id="wk-setname" class="in" maxlength=${NAME_MAX} placeholder="At home, Weekdays, Lie-in off" .value=${d.name}
         @input=${(e: Event) => setDraft(app, { name: (e.target as HTMLInputElement).value })} />
       <div class="f row0 tight">
-        <span class="rl"><span class="pn">${possessive(person.name)} default</span>
-          <span class="s">${isDefault ? "Alarms that do not choose a set use this one." : "Alarms that do not choose a set use the default."}</span></span>
-        ${toggle(d.makeDefault, `${possessive(person.name)} default`, (v) => setDraft(app, { makeDefault: v }), isDefault)}
+        <span class="rl"><span class="pn">A default condition</span>
+          <span class="s">Alarms that keep ${possessive(person.name)} default conditions also need this to hold.</span></span>
+        ${toggle(d.makeDefault, "A default condition", (v) => setDraft(app, { makeDefault: v }))}
       </div>
       ${conditionRows(app, person, set, "set", (next) => setDraft(app, { condition: next.condition, conditions: next.conditions }), [], "No conditions: always true.")}
       ${view?.error ? html`<div class="s warn">${view.error}</div>` : nothing}
@@ -248,11 +267,11 @@ export function renderSetForm(app: WakeupApp): TemplateResult {
           </div>`
         : nothing}
       ${d.id
-        ? html`<button class="danger" data-action="delete-set" ?disabled=${isDefault} @click=${() => void saveSet(app, true)}>
-              ${icon("trash")} Delete set
+        ? html`<button class="danger" data-action="delete-set" @click=${() => void saveSet(app, true)}>
+              ${icon("trash")} Delete
             </button>
             ${isDefault
-              ? html`<div class="hint c">The default set cannot be deleted; make another set the default first.</div>`
+              ? html`<div class="hint c">Deleting it takes it out of the default conditions; an alarm that chose it by name keeps its own copy.</div>`
               : names.length
                 ? html`<div class="hint c">Deleting it gives ${listWords(names)} ${names.length === 1 ? "its own copy" : "their own copies"}, so nothing rings differently.</div>`
                 : nothing}`

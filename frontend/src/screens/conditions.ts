@@ -1,10 +1,11 @@
 /**
- * "Asleep when" condition sets: rows in words (Settings, the alarm editor) and the condition sheet (DESIGN.md v0.3 9). The sheet writes only state, not,
- * numeric_state, zone and time items, a time window always with both ends (#46).
+ * Condition rows in words (Settings, the alarm editor, the entry and asleep sheets) and the
+ * condition sheet (DESIGN.md v0.3 9). The sheet writes only state, not, numeric_state, zone and
+ * time items, a time window always with both ends (#46); for an asleep entry only entity states (#68).
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { CondDraft, WakeupApp } from "../app";
-import type { ConditionItem, ConditionSet, ConditionSetView, ConditionsForm, EntityStates, Person } from "../types";
+import type { AlarmConditionsForm, ConditionItem, ConditionSet, ConditionSetView, EntityStates, Person } from "../types";
 import { entityName, type EntityFilter } from "../entity-picker";
 import { icon, type IconName } from "../icons";
 import { segments, stepper, timeRow } from "../ui";
@@ -43,9 +44,9 @@ export function stateLabel(app: WakeupApp, entity: string, value: string): strin
   }
 }
 
-/** The person's first default condition (v0.5: the library sets marked default; P5.S6 shows them all). */
-export function defaultSet(person: Person): ConditionSetView | undefined {
-  return person.condition_sets.find((s) => s.default);
+/** The person's default conditions (v0.5: the library sets toggled as default, joined with and). */
+export function defaultSets(person: Person): ConditionSetView[] {
+  return person.condition_sets.filter((s) => s.default);
 }
 
 /** A library set's items only (no id or name). */
@@ -53,10 +54,9 @@ export function plain(view: ConditionSetView | undefined): ConditionSet {
   return view ? { condition: view.config.condition, conditions: view.config.conditions } : { condition: "and", conditions: [] };
 }
 
-/** The set an alarm's conditions stand for: its own, a library set (`{set: id}`), or the default (null). */
-export function resolveConditions(person: Person, form: ConditionsForm): ConditionSet {
-  if (form && "set" in form) return plain(person.condition_sets.find((s) => s.config.id === form.set) ?? defaultSet(person));
-  return form ?? plain(defaultSet(person));
+/** An alarm's own set, or an empty one (the condition sheet adds to it). */
+export function ownSet(form: AlarmConditionsForm): ConditionSet {
+  return form && "conditions" in form ? form : { condition: "and", conditions: [] };
 }
 
 /** One item in words: "Bed (Alex) is on", "Bedroom AC is not off", "Between 21:00 and 12:00". */
@@ -377,7 +377,7 @@ function done(app: WakeupApp, remove = false): void {
     return { ...current, conditions: list };
   };
   if (draft.where === "alarm" && app.draft) {
-    app.draft = { ...app.draft, conditions: put(resolveConditions(person, app.draft.conditions)) };
+    app.draft = { ...app.draft, conditions: put(ownSet(app.draft.conditions)) };
   } else if (draft.where === "entry" && app.entDraft) {
     const entry = app.entDraft.entry;
     const own = entry.conditions && !("set" in entry.conditions) ? entry.conditions : { condition: "and" as const, conditions: [] };
@@ -385,8 +385,11 @@ function done(app: WakeupApp, remove = false): void {
   } else if (draft.where === "set" && app.setDraft) {
     const next = put(app.setDraft);
     app.setDraft = { ...app.setDraft, conditions: next.conditions };
+  } else if (draft.where === "asleep" && app.asleepDraft) {
+    const next = put(app.asleepDraft);
+    app.asleepDraft = { ...app.asleepDraft, conditions: next.conditions };
   }
-  // Back to the editor, the entry sheet or the set sheet (app.closeSheet).
+  // Back to the editor, the entry sheet, the set sheet or the asleep sheet (app.closeSheet).
   app.closeSheet();
 }
 
@@ -398,12 +401,13 @@ export function renderConditionForm(app: WakeupApp): TemplateResult {
   const d = app.condDraft;
   if (!d) return html``;
   const person = app.person;
+  // An asleep entry takes entity states only (`wakeup/asleep/set` refuses zone and time).
   const kinds: { value: CondDraft["kind"]; label: string }[] = [
-    { value: "state", label: "Entity state" },
-    { value: "numeric", label: "Number" },
-    { value: "zone", label: "At a place (zone)" },
-    { value: "time", label: "Time window" },
-  ];
+    { value: "state" as const, label: "Entity state" },
+    { value: "numeric" as const, label: "Number" },
+    { value: "zone" as const, label: "At a place (zone)" },
+    { value: "time" as const, label: "Time window" },
+  ].filter((k) => d.where !== "asleep" || k.value === "state" || k.value === "numeric");
   let body: TemplateResult;
   if (d.kind === "state") {
     const offered = d.entity ? (d.known ?? stateChoices(app, d.entity)) : [];

@@ -2027,4 +2027,67 @@ export const styles = css`
     flex: none;
     white-space: nowrap;
   }
+  /* ----- v0.5 (P5.S6): folding editor sections (Q17), groups by place, Settings sub-cards ----- */
+  .fold {
+    margin-top: var(--wk-s3);
+    text-align: left;
+    color: inherit;
+  }
+  .fold .ic {
+    flex: none;
+    color: var(--wk-text-2);
+  }
+  .fh {
+    font-size: var(--wk-fs-2);
+    font-weight: 600;
+    color: var(--wk-text-2);
+    text-transform: uppercase;
+    letter-spacing: var(--wk-caps);
+  }
+  .foldh {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wk-s2);
+    min-height: var(--wk-touch);
+    color: var(--wk-text-2);
+  }
+  .foldh .ic {
+    width: var(--wk-icon-s);
+    height: var(--wk-icon-s);
+  }
+  .row.grp {
+    padding-top: var(--wk-s2);
+    padding-bottom: var(--wk-s1);
+    background: var(--wk-surface-2);
+  }
+  .row.grp .s {
+    margin: 0;
+    font-weight: 500;
+  }
+  .row.grp.off .s {
+    color: var(--wk-text-2);
+    font-style: italic;
+  }
+  .card.sub {
+    margin-top: var(--wk-s3);
+  }
+  .row.subh {
+    padding-bottom: var(--wk-s2);
+  }
+  .row > .f.row0 {
+    flex: 1;
+    min-width: 0;
+  }
+  .chk.gate {
+    align-items: flex-start;
+    text-align: left;
+    padding: var(--wk-s1) 0;
+  }
+  .chk.gate .ic {
+    flex: none;
+    margin-top: var(--wk-line);
+  }
+  .card .row .lnk {
+    align-self: flex-start;
+  }
 `;

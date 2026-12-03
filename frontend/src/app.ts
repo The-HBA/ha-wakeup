@@ -15,7 +15,7 @@ import type {
   Appearance,
   CardConfig,
   NotifyConfig,
-  ConditionsForm,
+  AlarmConditionsForm,
   Person,
   Repeat,
   RingMinutes,
@@ -42,6 +42,7 @@ import { renderActions, renderActionForm, renderPickAction } from "./screens/act
 import { renderCopyActions, renderEntryForm } from "./screens/entries";
 import { refreshSetCheck, renderSetForm } from "./screens/sets";
 import { renderConditionForm } from "./screens/conditions";
+import { refreshAsleepCheck, renderAsleepForm } from "./screens/asleep";
 import { renderSettings, renderLook } from "./screens/settings";
 import { renderPicker, renderRestore } from "./screens/people";
 import { openSetup, renderSetup, wantsSetup, type SetupFlow } from "./screens/setup";
@@ -100,19 +101,25 @@ export interface Draft {
   repeat: Repeat;
   days: Weekday[];
   window: { after: string; before: string } | null;
-  conditions: ConditionsForm;
+  /** v0.5: ring only while asleep, beside the extra conditions (review 54a, 4). */
+  ring_asleep: boolean;
+  /** v0.5: null the default conditions, `{none: true}`, a library set, or its own. */
+  conditions: AlarmConditionsForm;
   devices: AlarmDevice[] | null;
   ring_minutes: RingMinutes | null;
   snooze: SnoozeConfig | null;
   actions: AlarmActionEntry[];
   sound: string;
   enabled: boolean;
+  /** The editor's open sections (Q17): a new alarm opens them all; not saved. */
+  open: string[];
 }
 
 /** The condition being written in the condition sheet, and where it goes. */
 export interface CondDraft {
-  /** The alarm's own set (editor), an action entry's own set (entry sheet), or a library set (set sheet). */
-  where: "alarm" | "entry" | "set";
+  /** The alarm's own set (editor), an action entry's own set (entry sheet), a library set (set
+   * sheet), or an asleep entry (asleep sheet: entity states only). */
+  where: "alarm" | "entry" | "set" | "asleep";
   /** The item's index in its set, null for a new one. */
   index: number | null;
   kind: "state" | "numeric" | "zone" | "time";
@@ -161,6 +168,21 @@ export interface TrigDraft {
 export interface ActDraft {
   index: number | null;
   config: WithoutId<ActionConfig>;
+  /** A new place's name while "+ New place" is open (null or missing: closed). */
+  newPlace?: string | null;
+}
+
+/** One asleep entry in the asleep sheet (v0.5): Everywhere (place null) or a place's. */
+export interface AsleepDraft {
+  /** The person (subentry id): the setup flow opens it for its own person. */
+  person: string;
+  place: string | null;
+  /** A place's choice: its own sensors (false: the same as Everywhere). */
+  own: boolean;
+  condition: "and" | "or";
+  conditions: ConditionItem[];
+  /** The "Right now" line, from `wakeup/conditions/check`. */
+  check: string | null;
 }
 
 /** An action entry of the alarm being edited, in its sheet (DESIGN.md v0.4 15); Done writes it back. */
@@ -215,6 +237,7 @@ export type Sheet =
   | "sounds-help"
   | "place"
   | "notify"
+  | "asleep"
   | "look";
 
 const UNDO_MS = 8000;
@@ -261,6 +284,7 @@ export class WakeupApp extends LitElement {
     notifyDraft: { state: true },
     entDraft: { state: true },
     setDraft: { state: true },
+    asleepDraft: { state: true },
     config: { state: true },
     flow: { state: true },
     users: { state: true },
@@ -297,6 +321,7 @@ export class WakeupApp extends LitElement {
   notifyDraft: NotifyDraft | null = null;
   entDraft: EntryDraft | null = null;
   setDraft: SetDraft | null = null;
+  asleepDraft: AsleepDraft | null = null;
   /** The setup flow while it is open (RULES.md 17). */
   flow: SetupFlow | null = null;
   /** Finished or skipped in this session: it does not open by itself again before the snapshot says so. */
@@ -629,9 +654,16 @@ export class WakeupApp extends LitElement {
       void refreshSetCheck(this);
       return;
     }
+    if (back === "asleep" && this.asleepDraft) {
+      this.condDraft = null;
+      this.sheet = "asleep";
+      void refreshAsleepCheck(this);
+      return;
+    }
     this.sheet = null;
     this.entDraft = null;
     this.setDraft = null;
+    this.asleepDraft = null;
     this.condDraft = null;
     this.trigDraft = null;
     this.actDraft = null;
@@ -784,6 +816,7 @@ export class WakeupApp extends LitElement {
       place: () => ({ title: "Place", body: renderPlaceForm(this), form: true }),
       look: () => ({ title: "Look of the view", body: renderLook(this) }),
       notify: () => ({ title: "Notification", body: renderNotifyForm(this), form: true }),
+      asleep: () => ({ title: "Asleep", body: renderAsleepForm(this), form: true }),
     };
     const { title, body, form } = forms[sheet]();
     return html`<div class="scrim" @click=${close}></div>

@@ -18,7 +18,8 @@ import { clockBoxes, repeat } from "./editor";
 import { ACTIONABLE, doChips, kindFields } from "./actions";
 import { TIME_ENTITY } from "./triggers";
 import { DURATIONS, stepRow } from "./settings";
-import { kindForEntity } from "../words";
+import { actionTime, kindForEntity } from "../words";
+import { asleepNowText, openAsleep } from "./asleep";
 
 export const PAGES = 6;
 const OFFSET_MAX = 720;
@@ -56,7 +57,11 @@ export interface SetupFlow {
   /** The answers the trigger was made from ("entity|name|place|"), so Next after Back reuses it. */
   made: string;
   alarm: string | null;
+  /** Page 5: the action in the form once saved (Back and Next change it), and the ones made before it. */
   action: string | null;
+  madeActions: string[];
+  /** Page 6: a new place's name while "+ New place" is open (null: closed). */
+  placeName: string | null;
   /** Page 5: when the action runs. */
   actWhen: "before" | "at" | "after";
   actMinutes: number;
@@ -100,6 +105,8 @@ export function openSetup(app: WakeupApp): void {
     made: "",
     alarm: null,
     action: null,
+    madeActions: [],
+    placeName: null,
     actWhen: "before",
     actMinutes: 15,
   };
@@ -319,7 +326,15 @@ async function saveAction(app: WakeupApp): Promise<boolean> {
   const offset = flow.actWhen === "before" ? -minutes : flow.actWhen === "after" ? minutes : 0;
   const entry: AlarmActionEntry = { action: id, offset, when: null, conditions: null };
   const actions = [...alarm.config.actions.filter((e) => e.action !== id), entry];
-  return !!(await app.call("wakeup/alarm/update", { person: person.id, alarm: alarm.config.id, changes: { actions } }));
+  if (!(await app.call("wakeup/alarm/update", { person: person.id, alarm: alarm.config.id, changes: { actions } }))) return false;
+  // The next action's save starts from the snapshot's entries: wait until it holds this one (review 55b, 1).
+  const saved = (): boolean =>
+    !!flowPerson(app)?.alarms.find((a) => a.config.id === alarm.config.id)?.config.actions.some((e) => e.action === id && e.offset === offset);
+  if (!(await waitFor(app, saved))) {
+    app.toast("Wake-up did not show the action in the alarm yet: try again");
+    return false;
+  }
+  return true;
 }
 
 /** Next: save the page, then move on (page 3's first part only chooses). */
@@ -358,11 +373,28 @@ function back(app: WakeupApp): void {
   else if (flow.page > 1) set(app, { page: flow.page - 1, sub: flow.page - 1 === 3 && flow.kind === "trigger" ? "changing" : "choose" });
 }
 
+const EMPTY_ACTION = (): WithoutId<ActionConfig> => ({ name: "", kind: "on", entities: [], areas: [] });
+
+/** "+ Add another" (page 5): save the action in the form, list it, and start an empty one. */
+export async function addAnother(app: WakeupApp): Promise<void> {
+  if (!app.flow || app.flow.busy) return;
+  if (!app.actDraft?.config.entities[0]) {
+    app.toast("Choose what the first action changes, or press Next");
+    return;
+  }
+  set(app, { busy: true });
+  const ok = await saveAction(app).finally(() => set(app, { busy: false }));
+  const flow = app.flow;
+  if (!ok || !flow?.action) return;
+  set(app, { madeActions: [...flow.madeActions.filter((id) => id !== flow.action), flow.action], action: null, actWhen: "before", actMinutes: 15 });
+  app.actDraft = { index: null, config: EMPTY_ACTION() };
+}
+
 /** Page 5's action draft: the one the flow made (Back and Next again), else a new one. */
 function startAction(app: WakeupApp): void {
   const made = flowPerson(app)?.actions.find((a) => a.config.id === app.flow?.action);
   if (made) app.actDraft = { index: null, config: structuredClone(made.config) };
-  else if (!app.actDraft) app.actDraft = { index: null, config: { name: "", kind: "on", entities: [], areas: [] } };
+  else if (!app.actDraft) app.actDraft = { index: null, config: EMPTY_ACTION() };
 }
 
 // ----- the frame: top line, progress bars, title, Back and Next -----
@@ -659,11 +691,24 @@ function pageActions(app: WakeupApp): TemplateResult {
     const kind = kindForEntity(id);
     app.actDraft = {
       ...app.actDraft,
-      config: { ...c, entities: [id], areas: [], ...kindFields(kind, id, app), name: entityName(app.hass, id) } as WithoutId<ActionConfig>,
+      config: { ...c, entities: [id], areas: [], ...kindFields(kind, id, app), name: "" } as WithoutId<ActionConfig>,
     };
   };
-  const body = html`<div class="form-sheet su-form">
-    <span class="lbl">Add one to ${alarm?.config.name || "your alarm"} (optional)</span>
+  const made = flow.madeActions
+    .filter((id) => id !== flow.action)
+    .map((id) => ({ view: person?.actions.find((a) => a.config.id === id), entry: alarm?.config.actions.find((e) => e.action === id) }))
+    .filter((m) => !!m.view);
+  const body = html`${made.length
+      ? html`<div class="s">Made for ${alarm?.config.name || "your alarm"}:</div>
+          <div class="card" data-made-actions>
+            ${made.map(
+              (m) => html`<div class="row"><span class="dk">${icon("check", "acc")}</span>
+                <span class="rl"><span class="pn">${m.view!.config.name}</span><span class="s">${m.entry ? actionTime(m.entry.offset) : ""}</span></span></div>`,
+            )}
+          </div>`
+      : nothing}
+    <div class="form-sheet su-form">
+    <span class="lbl">${made.length ? "Another one (optional)" : `Add one to ${alarm?.config.name || "your alarm"} (optional)`}</span>
     <wk-entity-picker label="Entity" placeholder="Search a lamp, the AC, a switch" .source=${app.states} .filter=${ACTIONABLE} .value=${entity}
       @picked=${(e: CustomEvent<{ value: string }>) => pick(e.detail.value)}></wk-entity-picker>
     ${entity && draft
@@ -683,9 +728,15 @@ function pageActions(app: WakeupApp): TemplateResult {
             ? nothing
             : html`<div class="f row0 tight"><span class="pn">${flow.actWhen === "before" ? "Before the alarm" : "After the alarm"}</span>
                 ${stepper(flow.actMinutes, "Minutes", 1, OFFSET_MAX, 5, (v) => set(app, { actMinutes: v }), "min")}</div>`}
-          <button class="lnk" data-action="clear-action" @click=${() => (app.actDraft = { index: null, config: { name: "", kind: "on", entities: [], areas: [] } })}>
-            No action now
-          </button>`
+          <div class="links">
+            <button class="lnk" data-action="add-another" ?disabled=${flow.busy} @click=${() => void addAnother(app)}>${icon("plus")} Add another</button>
+            <button class="lnk" data-action="clear-action" @click=${() => {
+              app.actDraft = { index: null, config: EMPTY_ACTION() };
+              set(app, { action: null });
+            }}>
+              ${made.length ? "No more" : "No action now"}
+            </button>
+          </div>`
       : nothing}
     <div class="s">Not now is fine: the Actions tab is always there.</div>
   </div>`;
@@ -699,30 +750,57 @@ function pageActions(app: WakeupApp): TemplateResult {
 
 // ----- page 6: settings -----
 
+/** Page 6's "+ New place": make it (`wakeup/places/add`) and make it the person's place. */
+async function addPlace(app: WakeupApp): Promise<void> {
+  const name = app.flow?.placeName?.trim();
+  if (!name) {
+    app.toast("Name the new place first");
+    return;
+  }
+  const answer = await app.call("wakeup/places/add", { name });
+  if (!answer || typeof answer.place !== "string") return;
+  set(app, { placeName: null });
+  await app.setSettings({ place: answer.place }, "place", answer.place);
+}
+
 function pageSettings(app: WakeupApp): TemplateResult {
+  const flow = app.flow!;
   const person = flowPerson(app);
   if (!person) return frame(app, "Settings", "", html`<div class="hint">Loading…</div>`, "Finish");
   const places = app.snapshot?.hub.places ?? [];
   const place = app.val("place", person.defaults.place) ?? "";
-  const asleep = person.asleep_config; // v0.5; P5.S6 gives this page the new Asleep entry
-  const asleepText = !asleep.config.conditions.length
-    ? "Always (no conditions yet)"
-    : asleep.text.join(asleep.config.condition === "or" ? " or " : " and ");
   const snoozeOn = app.val("snooze_on", person.defaults.snooze_on);
+  const chip = (id: string, name: string): TemplateResult => {
+    const on = flow.placeName === null && place === id;
+    return html`<button class="rep ${on ? "on" : ""}" role="radio" aria-checked=${on ? "true" : "false"} data-place-chip=${id || "none"}
+      @click=${() => {
+        set(app, { placeName: null });
+        void app.setSettings({ place: id || null }, "place", id || null);
+      }}>${name}</button>`;
+  };
   const body = html`<div class="card form">
-      <div class="f row0">
+      <div class="f">
         <span class="pn">Place</span>
-        ${select(
-          place,
-          [{ value: "", label: places.length ? "No place" : "No places yet" }, ...places.map((p) => ({ value: p.id, label: p.name }))],
-          (v) => void app.setSettings({ place: v || null }, "place", v || null),
-          "Place",
-          !places.length,
-        )}
+        <div class="chips" role="radiogroup" aria-label="Place">
+          ${chip("", "No place")} ${places.map((p) => chip(p.id, p.name))}
+          <button class="rep dash ${flow.placeName !== null ? "on" : ""}" data-action="new-place"
+            @click=${() => set(app, { placeName: flow.placeName === null ? "" : null })}>${icon("plus")} New place</button>
+        </div>
+        ${flow.placeName !== null
+          ? html`<div class="namerow">
+              <input class="in" aria-label="New place name" maxlength="40" placeholder="City C" .value=${flow.placeName}
+                @input=${(e: Event) => set(app, { placeName: (e.target as HTMLInputElement).value })} />
+              <button class="btn" data-action="add-place" @click=${() => void addPlace(app)}>Add</button>
+            </div>`
+          : nothing}
+        <div class="s">A place for each city whose times differ; alarms on a trigger follow it.</div>
       </div>
-      <div class="f row0">
-        <span class="pn">Asleep when</span>
-        <span class="s acc su-val">${asleepText}</span>
+      <div class="f">
+        <div class="row0">
+          <span class="pn">Asleep</span>
+          <button class="lnk" data-action="setup-asleep" @click=${() => openAsleep(app, person, place && places.some((p) => p.id === place) ? place : null)}>Change</button>
+        </div>
+        <span class="s acc su-val" data-asleep-now>${asleepNowText(app, person)}</span>
       </div>
       <div class="f row0">
         <span class="pn">Ring for</span>
@@ -733,7 +811,8 @@ function pageSettings(app: WakeupApp): TemplateResult {
         : nothing}
     </div>
     <div class="s su-note">
-      Add conditions later so an alarm rings only while you are asleep (bed sensor, focus, at home). Run this setup again from Settings.
+      Asleep: the sensors that say ${person.name} is asleep (a focus, a bed sensor). Alarms ring only while asleep unless an alarm says
+      otherwise; no sensors counts as asleep. Run this setup again from Settings.
     </div>`;
   return frame(app, "Settings", `Last, the settings that apply to all of ${possessive(person.name)} alarms.`, body, "Finish");
 }

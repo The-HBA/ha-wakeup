@@ -18,6 +18,9 @@
  * the setup flow opens by itself), nolink=1 (no Home Assistant person linked to the user),
  * setup=<page 1-6> (drives the setup flow there through its own Next), setupsub=changing,
  * setupkind=clock|trigger, see=<user ids> (the hub's see_everyone list), skipsetup=1 (the user skipped it).
+ * v0.5 (P5.S6): open=all|<sections> (with editor), ringasleep=0, defaultsopen=1, asleepsheet=everywhere|<place id>,
+ * actplaces=<place ids>, actnewplace=<name> (with action), setupmore=1 (setup=5), setupplace=<name> (setup=6),
+ * whereis=<place id> (Alex's place; default p_b).
  */
 import "../src/index";
 import type { WakeupApp, Tab } from "../src/app";
@@ -47,12 +50,14 @@ import type {
   TriggerView,
   Weekday,
 } from "../src/types";
-import { loadConditionStates, openCondition, resolveConditions } from "../src/screens/conditions";
+import { loadConditionStates, openCondition, ownSet } from "../src/screens/conditions";
 import { openPlace, openTrigger } from "../src/screens/triggers";
 import { openAction } from "../src/screens/actions";
 import { openEntry } from "../src/screens/entries";
 import { openSet } from "../src/screens/sets";
-import { openSetup, setupNext } from "../src/screens/setup";
+import { addAnother, openSetup, setupNext } from "../src/screens/setup";
+import { openAsleep } from "../src/screens/asleep";
+import { SECTIONS } from "../src/screens/editor";
 
 const params = new URLSearchParams(window.location.search);
 
@@ -202,12 +207,12 @@ function act(config: ActionConfig, summary: string, on = true): ActionView {
 const zoneHome: ConditionSet = { condition: "and", conditions: [{ condition: "zone", entity_id: "person.alex", zone: "zone.home" }] };
 const alexActions: ActionView[] = [
   act(
-    { id: "x_lamp", name: "Lights on", kind: "light", entities: ["light.bedside_lamp"], areas: [],
+    { id: "x_lamp", name: "Lights on", kind: "light", entities: ["light.bedside_lamp"], areas: [], places: ["p_a"],
       fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
     "Light on, fade 1 % to 100 % over 15 min",
   ),
-  act({ id: "x_ac", name: "AC off", kind: "climate", entities: ["climate.bedroom"], areas: [], hvac_mode: "off", temperature: null }, "Bedroom AC: off"),
-  act({ id: "x_shades", name: "Open shades", kind: "cover", entities: ["cover.bedroom_shades"], areas: [], position: 100, ramp_minutes: 5 }, "Bedroom shades open over 5 min"),
+  act({ id: "x_ac", name: "Turn AC off", kind: "climate", entities: ["climate.bedroom"], areas: [], hvac_mode: "off", temperature: null }, "Bedroom AC: off"),
+  act({ id: "x_shades", name: "Open shades", kind: "cover", entities: ["cover.bedroom_shades"], areas: [], places: ["p_b"], position: 100, ramp_minutes: 5 }, "Bedroom shades open over 5 min"),
   act({ id: "x_heater", name: "Heater on", kind: "on", entities: ["climate.bathroom_heater"], areas: [] }, "Bathroom heater on"),
   act({ id: "x_coffee", name: "Start coffee", kind: "press", entities: ["button.coffee_start"], areas: [] }, "Press Coffee maker start"),
   act({ id: "x_pc", name: "Wake PC", kind: "script", entities: ["script.wake_desktop"], areas: [] }, "Run script Wake desktop", false),
@@ -278,7 +283,7 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
       snooze: config.snooze ?? { enabled: d.snooze_on, minutes: d.snooze_minutes, count: d.snooze_limit },
       devices_text: devicesText(person, config),
       ring_asleep: config.ring_asleep,
-      conditions_text: setText(resolveConditions(person, oldForm(config.conditions))),
+      conditions_text: extrasText(person, config.conditions),
       defaults: [],
       actions: config.actions.map((e) => {
         const a = person.actions.find((x) => x.config.id === e.action);
@@ -287,7 +292,7 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
           name: a?.config.name ?? e.action,
           offset: e.offset,
           when: e.when ?? (e.offset > 0 ? "always" : "asleep"),
-          conditions_text: e.conditions ? setText(resolveConditions(person, e.conditions)) : "No extra conditions",
+          conditions_text: e.conditions ? setText(formSet(person, e.conditions)) : "No extra conditions",
           summary: a?.summary ?? "",
           places: a?.config.places ?? null,
         };
@@ -295,27 +300,73 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
     },
     next: enabled && !held && trigger?.config.kind !== "event" ? next : null,
     estimated: false,
-    asleep: false,
+    asleep: alarmCheck(person, config),
     held,
     error: when.kind === "trigger" && !chosen ? "The trigger of this alarm was deleted" : null,
   };
 }
 
 function setText(set: ConditionSet): string {
-  return set.conditions.map((c) => condText(c)).join(set.condition === "and" ? " and " : " or ") || "No conditions: always counts as asleep";
+  return set.conditions.map((c) => condText(c)).join(set.condition === "and" ? " and " : " or ") || "No conditions: always true";
 }
 
-function setViews(sets: ConditionSetEntry[], defaultId: string): ConditionSetView[] {
-  return sets.map((config) => ({ config, text: setText(config), error: null, default: config.id === defaultId, used_by: [] }));
+function setViews(sets: ConditionSetEntry[], defaults: string[]): ConditionSetView[] {
+  return sets.map((config) => ({ config, text: setText(config), error: null, default: defaults.includes(config.id), used_by: [] }));
 }
 
-// v0.5 (P5.S5): the mock keeps the v0.4 screens; P5.S6 shows Asleep and the default conditions.
-function oldForm(form: AlarmConditionsForm): ConditionsForm {
-  return form && "none" in form ? { condition: "and", conditions: [] } : form;
+/** A library reference or an own set as items (a gone reference: none, as the integration). */
+function formSet(person: Person, form: ConditionsForm): ConditionSet {
+  if (!form) return { condition: "and", conditions: [] };
+  if ("set" in form) return person.condition_sets.find((v) => v.config.id === form.set)?.config ?? { condition: "and", conditions: [] };
+  return form;
 }
 
-function asleepView(config: AsleepConfig = { condition: "and", conditions: [], places: {} }): AsleepView {
-  return { config, place: null, text: config.conditions.map((c) => condText(c)), error: null, places: {} };
+/** The extra conditions' sets (v0.5): null the default conditions, {none} none, a set, its own. */
+function extraSets(person: Person, form: AlarmConditionsForm): ConditionSet[] {
+  if (form === null) return person.condition_sets.filter((v) => person.default_conditions.includes(v.config.id)).map((v) => v.config);
+  if ("none" in form) return [];
+  return [formSet(person, form)];
+}
+
+/** As AlarmEffective.conditions_text: "No extra conditions", one set's words, or several in brackets. */
+function extrasText(person: Person, form: AlarmConditionsForm): string {
+  const sets = extraSets(person, form).filter((c) => c.conditions.length);
+  if (!sets.length) return "No extra conditions";
+  return sets.length === 1 ? setText(sets[0]) : sets.map((c) => `(${setText(c)})`).join(" and ");
+}
+
+function holds(set: ConditionSet): boolean {
+  if (!set.conditions.length) return true;
+  const results = set.conditions.map((c) => condResult(c));
+  return set.condition === "and" ? results.every(Boolean) : results.some(Boolean);
+}
+
+/** The asleep entry of the person's place now (a listed place its own, else Everywhere). */
+function asleepNow(person: Person): ConditionSet {
+  const config = person.asleep_config.config;
+  return (person.place ? config.places[person.place] : undefined) ?? config;
+}
+
+/** The alarm's whole check: asleep where it asks for it, and each extra set. */
+function alarmCheck(person: Person, config: AlarmConfig): boolean {
+  return (!config.ring_asleep || holds(asleepNow(person))) && extraSets(person, config.conditions).every(holds);
+}
+
+function asleepView(config: AsleepConfig, place: string | null): AsleepView {
+  const words = (e: { conditions: ConditionSet["conditions"] }): string[] => e.conditions.map((c) => condText(c));
+  return {
+    config,
+    place: place && config.places[place] ? place : null,
+    text: words(config),
+    error: null,
+    places: Object.fromEntries(Object.entries(config.places).map(([id, e]) => [id, { text: words(e), error: null }])),
+  };
+}
+
+/** The person's asleep view and state, as the integration sends them after a change. */
+function refreshAsleep(person: Person): void {
+  person.asleep_config = asleepView(person.asleep_config.config, person.place);
+  person.asleep = holds(asleepNow(person));
 }
 
 const alex: Person = {
@@ -330,25 +381,28 @@ const alex: Person = {
   next: null,
   place: alexPlace,
   defaults: alexDefaults,
+  // As the migration 4 to 5 leaves a split v0.4 default set: its entity states became Asleep
+  // Everywhere, the time window stayed a saved condition that is a default condition (#68).
   condition_sets: setViews(
     [
-      {
-        id: "cs_asleep",
-        name: "Asleep",
-        condition: "and",
-        conditions: [
-          { condition: "state", entity_id: "binary_sensor.bed_alex", state: "on" },
-          { condition: "not", conditions: [{ condition: "state", entity_id: "climate.bedroom", state: "off" }] },
-          { condition: "time", after: "21:00", before: "12:00" },
-        ],
-      },
+      { id: "cs_night", name: "Night hours", condition: "and", conditions: [{ condition: "time", after: "21:00", before: "12:00" }] },
       { id: "cs_home", name: "At home", ...zoneHome },
       { id: "cs_focus", name: "Focus on", condition: "and", conditions: [{ condition: "state", entity_id: "binary_sensor.alex_focus", state: "on" }] },
     ],
-    "cs_asleep",
+    ["cs_night"],
   ),
-  asleep_config: asleepView(),
-  default_conditions: ["cs_asleep"],
+  asleep_config: asleepView(
+    {
+      condition: "and",
+      conditions: [
+        { condition: "state", entity_id: "binary_sensor.bed_alex", state: "on" },
+        { condition: "not", conditions: [{ condition: "state", entity_id: "climate.bedroom", state: "off" }] },
+      ],
+      places: { p_b: { condition: "or", conditions: [{ condition: "state", entity_id: "binary_sensor.alex_focus", state: "on" }] } },
+    },
+    alexPlace,
+  ),
+  default_conditions: ["cs_night"],
   alarms: [],
   trash: [],
   devices: alexDevices,
@@ -365,9 +419,8 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
       conditions: {
         condition: "and",
         conditions: [
-          { condition: "state", entity_id: "binary_sensor.bed_alex", state: "on" },
-          { condition: "not", conditions: [{ condition: "state", entity_id: "climate.bedroom", state: "off" }] },
-          { condition: "time", after: "21:00", before: "12:00" },
+          { condition: "time", after: "22:00", before: "06:00" },
+          { condition: "state", entity_id: "binary_sensor.bedroom_door", state: "off" },
         ],
       },
       devices: [{ device: "d3", sound: "amzn_sfx_church_bell_1x_02", volume: null }],
@@ -389,7 +442,11 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
         { device: "d1", sound: null, volume: 1 },
         { device: "d2", sound: null, volume: null },
       ],
-      actions: [{ action: "x_lamp", offset: -15, when: null, conditions: { set: "cs_home" } }],
+      actions: [
+        { action: "x_lamp", offset: -15, when: null, conditions: { set: "cs_home" } },
+        { action: "x_shades", offset: 0, when: "always", conditions: null },
+        { action: "x_ac", offset: 0, when: null, conditions: null },
+      ],
     }),
     {},
   ],
@@ -399,6 +456,7 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
       name: "Work",
       when: { kind: "clock", time: "06:00" },
       repeat: "sun_thu",
+      conditions: { none: true },
       devices: [{ device: "d1", sound: "Soft bells.mp3", volume: null }],
       actions: [
         { action: "x_shades", offset: -20, when: null, conditions: null },
@@ -415,6 +473,8 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
       when: { kind: "trigger", trigger: "t_dhuhra", offset: -10 },
       repeat: "custom",
       days: [0, 1, 2, 3, 5, 6],
+      // As migrated from v0.4's own set: no asleep check, the set as an extra condition.
+      ring_asleep: false,
       conditions: { set: "cs_focus" },
       devices: [{ device: "d1", sound: null, volume: null }],
       actions: [{ action: "x_pc", offset: 0, when: null, conditions: null }],
@@ -442,9 +502,9 @@ const sam: Person = {
   person: "person.sam",
   place: null,
   defaults: { ...alexDefaults, place: null },
-  condition_sets: setViews([{ id: "cs_sam", name: "Asleep", condition: "or", conditions: [] }], "cs_sam"),
-  asleep_config: asleepView(),
-  default_conditions: ["cs_sam"],
+  condition_sets: [],
+  asleep_config: asleepView({ condition: "and", conditions: [], places: {} }, null),
+  default_conditions: [],
   devices: [],
   actions: [],
   trash: [],
@@ -632,7 +692,10 @@ type Listener = (s: Snapshot) => void;
 const listeners = new Set<Listener>();
 
 function push(): void {
-  for (const p of snapshot.people) p.alarms = p.alarms.map((a) => view(p, a.config, {}, a));
+  for (const p of snapshot.people) {
+    refreshAsleep(p);
+    p.alarms = p.alarms.map((a) => view(p, a.config, {}, a));
+  }
   snapshot.people.forEach(refreshNext);
   refreshPlaces();
   const copy = JSON.parse(JSON.stringify(snapshot)) as Snapshot;
@@ -753,7 +816,7 @@ function answer(msg: Message): unknown {
           e.conditions = keep(e.conditions, `${a.config.name}: ${name}`) as ConditionsForm;
         }
       }
-      person.condition_sets = setViews(sets, defaults[0] ?? "");
+      person.condition_sets = setViews(sets, defaults);
       person.default_conditions = defaults;
       return { copied };
     }
@@ -761,17 +824,30 @@ function answer(msg: Message): unknown {
       const person = find(msg.person);
       const alarm = msg.alarm ? person.alarms.find((a) => a.config.id === msg.alarm) : undefined;
       const entry = alarm && msg.action ? alarm.config.actions.find((e) => e.action === msg.action) : undefined;
+      if (alarm && !entry && !msg.set && !msg.conditions) {
+        // The alarm's whole check: asleep's items first when it asks for asleep (#68).
+        const parts = [...(alarm.config.ring_asleep ? [asleepNow(person)] : []), ...extraSets(person, alarm.config.conditions)];
+        const items = parts.flatMap((c) => c.conditions).map((c) => ({ text: condText(c), result: condResult(c), frozen: false }));
+        return { result: alarmCheck(person, alarm.config), assumed: false, items };
+      }
       const set =
         (msg.conditions as ConditionSet | undefined) ??
-        (msg.set
-          ? resolveConditions(person, { set: String(msg.set) })
-          : entry
-            ? entry.conditions
-              ? resolveConditions(person, entry.conditions)
-              : { condition: "and" as const, conditions: [] }
-            : resolveConditions(person, oldForm(alarm?.config.conditions ?? null)));
+        (msg.set ? formSet(person, { set: String(msg.set) }) : entry ? formSet(person, entry.conditions) : { condition: "and" as const, conditions: [] });
       const items = set.conditions.map((c) => ({ text: condText(c), result: condResult(c), frozen: false }));
-      return { result: items.every((i) => i.result), assumed: false, items };
+      return { result: holds(set), assumed: false, items };
+    }
+    case "wakeup/asleep/set": {
+      // As websocket asleep/set: entity states only, known places only.
+      const person = find(msg.person);
+      const asleep = msg.asleep as AsleepConfig;
+      const entries = [asleep, ...Object.values(asleep.places)];
+      const isState = (c: Record<string, unknown>): boolean =>
+        c.condition === "state" || c.condition === "numeric_state" || (c.condition === "not" && (c.conditions as Record<string, unknown>[])?.length === 1 && (c.conditions as Record<string, unknown>[])[0].condition === "state");
+      if (entries.some((e) => e.conditions.some((c) => !isState(c)))) throw { code: "invalid_format", message: "Asleep takes entity states only" };
+      const unknown = Object.keys(asleep.places).find((id) => !hubPlaces.some((p) => p.id === id));
+      if (unknown) throw { code: "invalid_format", message: `Unknown place ${unknown}` };
+      person.asleep_config = asleepView(structuredClone(asleep), person.place);
+      return {};
     }
     case "wakeup/triggers/set": {
       if (!admin) throw { code: "unauthorized", message: "Unauthorized" };
@@ -829,6 +905,11 @@ function answer(msg: Message): unknown {
       const list = (msg.places as { id?: string; name: string }[]).map((p) => ({ id: p.id ?? newId(), name: p.name }));
       const gone = hubTriggers.filter((t) => t.config.place && !list.some((p) => p.id === t.config.place));
       if (gone.length) throw { code: "not_allowed", message: `Still used by ${gone.map((t) => t.name).join(", ")}` };
+      const acts = snapshot.people.flatMap((p) => p.actions.filter((a) => a.config.places?.some((id) => !list.some((x) => x.id === id))).map((a) => `${a.config.name} (${p.name})`));
+      if (acts.length) throw { code: "not_allowed", message: `Still used by ${acts.join(", ")}` };
+      for (const p of snapshot.people) {
+        for (const id of Object.keys(p.asleep_config.config.places)) if (!list.some((x) => x.id === id)) delete p.asleep_config.config.places[id];
+      }
       hubPlaces.splice(0, hubPlaces.length, ...list.map((p) => ({ ...p, triggers: 0, people: [], missing: [] })));
       return {};
     }
@@ -844,6 +925,8 @@ function answer(msg: Message): unknown {
       const list = msg.actions as ActionConfig[];
       const timed = list.find((c) => ["offset", "when", "conditions"].some((k) => k in c));
       if (timed) throw { code: "invalid_format", message: `${timed.name}: offset, when and conditions belong to each alarm's entry` };
+      const placed = list.find((c) => c.places !== undefined && c.places !== null && (!c.places.length || c.places.some((id) => !hubPlaces.some((p) => p.id === id))));
+      if (placed) throw { code: "invalid_format", message: `${placed.name}: places must be known places, or null for every place` };
       person.actions = list.map((c) => {
         const config = { ...c, id: c.id ?? newId() };
         const old = person.actions.find((a) => a.config.id === config.id);
@@ -954,9 +1037,9 @@ function answer(msg: Message): unknown {
         person: target.entity,
         place: null,
         defaults: { ...alexDefaults, place: null },
-        condition_sets: setViews([{ id: "cs_new", name: "Asleep", condition: "and", conditions: [] }], "cs_new"),
-        asleep_config: asleepView(),
-        default_conditions: ["cs_new"],
+        condition_sets: [],
+        asleep_config: asleepView({ condition: "and", conditions: [], places: {} }, null),
+        default_conditions: [],
         alarms: [],
         devices: [],
         actions: [],
@@ -1209,7 +1292,19 @@ async function driveSetup(el: WakeupApp): Promise<void> {
       index: null,
       config: { name: "Lights on", kind: "light", entities: ["light.bedside_lamp"], areas: [], brightness_pct: 100, fade: { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 } },
     };
+    // setupmore=1: "+ Add another" twice (v0.5), so two made actions are listed above an empty form.
+    if (params.get("setupmore")) {
+      await addAnother(el);
+      el.actDraft = { index: null, config: { name: "Turn AC off", kind: "climate", entities: ["climate.bedroom"], areas: [], hvac_mode: "off", temperature: null } };
+      set({ actWhen: "at" });
+      await addAnother(el);
+    }
   }
+  // setupplace=<name>: page 6's "+ New place" open with that name typed.
+  const typed = params.get("setupplace");
+  if (page === 6 && typed !== null) set({ placeName: typed });
+  // asleepsheet=everywhere on setup=6: the person exists only now.
+  if (page === 6 && params.get("asleepsheet") && el.person) openAsleep(el, el.person, null);
 }
 
 async function main(): Promise<void> {
@@ -1225,6 +1320,15 @@ async function main(): Promise<void> {
   await el.updateComplete;
   const editor = params.get("editor");
   if (editor) el.openEditor(editor === "new" ? null : editor);
+  // open=all|<sections>: the editor's sections unfolded (Q17; a saved alarm opens folded).
+  const open = params.get("open");
+  if (open && el.draft) el.draft = { ...el.draft, open: open === "all" ? [...SECTIONS] : open.split(",") };
+  // ringasleep=0: the editor's "Ring only while asleep" off.
+  if (params.get("ringasleep") === "0" && el.draft) el.draft = { ...el.draft, ring_asleep: false };
+  // defaultsopen=1: Settings' Default conditions unfolded; asleepsheet=everywhere|<place id>: the asleep sheet.
+  if (params.get("defaultsopen")) el.setUi("defaultsOpen", true);
+  const asleepSheet = params.get("asleepsheet");
+  if (asleepSheet && el.person) openAsleep(el, el.person, asleepSheet === "everywhere" ? null : asleepSheet);
   if (params.get("picker")) el.openPicker();
   if (params.get("addperson")) el.setUi("addPerson", true);
   if (params.get("removeperson")) el.setUi("removePerson", true);
@@ -1273,13 +1377,15 @@ async function main(): Promise<void> {
   if (naming) el.setUi(el.entDraft ? "entrySetName" : "alarmSetName", naming);
   const condition = params.get("condition");
   if (condition) {
-    const [where, which] = condition.split(":") as ["set" | "alarm" | "entry", string];
+    const [where, which] = condition.split(":") as ["set" | "alarm" | "entry" | "asleep", string];
     const person = el.person;
     const set =
       where === "set" && el.setDraft
         ? { condition: el.setDraft.condition, conditions: el.setDraft.conditions }
-        : person
-          ? resolveConditions(person, el.draft?.conditions ?? null)
+        : where === "asleep" && el.asleepDraft
+          ? { condition: el.asleepDraft.condition, conditions: el.asleepDraft.conditions }
+          : person
+          ? ownSet(el.draft?.conditions ?? null)
           : undefined;
     const index = which === "new" ? null : Number(which);
     openCondition(el, where, index === null ? null : (set?.conditions[index] ?? null), index);
@@ -1303,6 +1409,11 @@ async function main(): Promise<void> {
   }
   const action = params.get("action");
   if (action) openAction(el, action === "new" ? null : Number(action));
+  // actplaces=<place ids>: the action form's places; actnewplace=<name>: "+ New place" open.
+  const actPlaces = params.get("actplaces");
+  if (actPlaces !== null && el.actDraft) el.actDraft = { ...el.actDraft, config: { ...el.actDraft.config, places: actPlaces ? actPlaces.split(",") : null } };
+  const actNew = params.get("actnewplace");
+  if (actNew !== null && el.actDraft) el.actDraft = { ...el.actDraft, newPlace: actNew };
   // Light actions (P5.S4): lightdo=on, lightcolour=temperature|colour, lightentity=<light>, fademinutes=<n>.
   if (el.actDraft && (params.get("lightdo") || params.get("lightentity") || params.get("fademinutes"))) {
     const c = { ...el.actDraft.config };

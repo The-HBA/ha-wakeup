@@ -9,6 +9,7 @@ import { entityName } from "../entity-picker";
 import { icon } from "../icons";
 import { section, segments, stepper, toggle } from "../ui";
 import { actionIcon, kindForEntity, whatOnly } from "../words";
+import { sectionsByPlace } from "../asleep";
 import { listWords, possessive } from "../format";
 import { openEntry } from "./entries";
 import { EMPTY_CALL, callProblem, renderAnyAction } from "./any-action";
@@ -17,44 +18,65 @@ import { COLOURS, KELVIN_DEFAULT, KELVIN_MAX, KELVIN_MIN, WHITES, colourMode, he
 /** Domains an action can change (ARCHITECTURE.md "Actions"): the kinds' own and those with turn_on/turn_off. */
 const ACTION_DOMAINS = new Set(["light", "cover", "climate", "button", "input_button", "script", "scene", "switch", "fan", "input_boolean", "media_player", "humidifier", "siren", "valve", "water_heater", "vacuum"]);
 export const ACTIONABLE = (id: string): boolean => ACTION_DOMAINS.has(id.split(".")[0]);
+const PLACE_WAIT_MS = 20_000;
 const FADE = { minutes: null, start_pct: 1, end_pct: 100, start_kelvin: 2200, end_kelvin: 5000 };
 
+function actionRow(app: WakeupApp, person: Person, a: ActionView, admin: boolean, section: string): TemplateResult {
+  const key = `action_on:${a.config.id}`;
+  const on = app.val(key, a.on);
+  const index = person.actions.indexOf(a);
+  const failed = a.last && a.last.result !== "ok" && !a.last.result.startsWith("skipped") ? a.last.result : null;
+  return html`<div class="row dev ${on ? "" : "off"}" data-in=${section}>
+    <button class="rowbtn devbtn" data-actionrow=${a.config.id} ?disabled=${!admin} @click=${() => openAction(app, index)}>
+      <span class="dk">${icon(actionIcon(a.config))}</span>
+      <span class="rl">
+        <span class="pn">${a.config.name}</span>
+        <span class="s">${whatOnly(a)}</span>
+        <span class="s2">${usedBy(a.used_by)}</span>
+        <span class="s2 ${on ? "" : "warn"}" data-switchword>${on ? "On for every alarm" : "Paused for every alarm"}</span>
+        ${failed ? html`<span class="s2 warn">Last run: ${failed}</span>` : nothing}
+      </span>
+    </button>
+    ${toggle(on, `${a.config.name}: on for every alarm`, (v) => void app.setSettings({ action_on: { [a.config.id]: v } }, key, v))}
+  </div>`;
+}
+
+/** The Actions tab (v0.5, #64): one section per place, the person's first, then "Every place". */
 export function renderActions(app: WakeupApp, person: Person): TemplateResult {
   const admin = app.mayChange(person);
+  const places = app.snapshot?.hub.places ?? [];
+  const here = app.val("place", person.defaults.place) ?? null;
+  const add = (place: string | null, label: string): TemplateResult | typeof nothing =>
+    admin
+      ? html`<button class="lnk" data-action="add-action" aria-label=${label} @click=${() => openAction(app, null, place ? [place] : null)}>+ Add action</button>`
+      : nothing;
+  const empty = html`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating, runs a script or any Home Assistant action.</div>`;
+  const hint = html`<div class="hint">
+    An action says what to do. Each alarm sets when it runs, whether only while asleep, and its conditions. The switch pauses an action
+    for every alarm; it is an entity too, so an automation can pause it.
+  </div>`;
+  if (!places.length) {
+    return html`
+      ${section(`${possessive(person.name)} actions`, add(null, "Add action"))}
+      <div class="card">${person.actions.map((a) => actionRow(app, person, a, admin, "every"))} ${person.actions.length ? nothing : empty}</div>
+      ${hint}
+    `;
+  }
   return html`
-    ${section(
-      `${possessive(person.name)} actions`,
-      admin ? html`<button class="lnk" data-action="add-action" @click=${() => openAction(app, null)}>+ Add action</button>` : nothing,
+    ${sectionsByPlace(person.actions, (a) => a.config.places, places, here).map(
+      (g) => html`<section class="place" data-place-section=${g.place ?? "every"}>
+        ${section(
+          g.place === here && g.place ? `${g.title} (${person.name} is here)` : g.title,
+          add(g.place, g.place ? `Add action in ${g.title}` : "Add action for every place"),
+        )}
+        <div class="card">
+          ${g.items.map((a) => actionRow(app, person, a, admin, g.place ?? "every"))}
+          ${g.items.length ? nothing : html`<div class="row s">${g.place ? "None here yet." : "None yet."}</div>`}
+        </div>
+      </section>`,
     )}
-    <div class="card">
-      ${person.actions.map((a, index) => {
-        const key = `action_on:${a.config.id}`;
-        const on = app.val(key, a.on);
-        const failed = a.last && a.last.result !== "ok" && !a.last.result.startsWith("skipped") ? a.last.result : null;
-        return html`<div class="row dev ${on ? "" : "off"}">
-          <button class="rowbtn devbtn" data-actionrow=${a.config.id} ?disabled=${!admin} @click=${() => openAction(app, index)}>
-            <span class="dk">${icon(actionIcon(a.config))}</span>
-            <span class="rl">
-              <span class="pn">${a.config.name}</span>
-              <span class="s">${whatOnly(a)}</span>
-              <span class="s2">${usedBy(a.used_by)}</span>
-              <span class="s2 ${on ? "" : "warn"}" data-switchword>${on ? "On for every alarm" : "Paused for every alarm"}</span>
-              ${failed ? html`<span class="s2 warn">Last run: ${failed}</span>` : nothing}
-            </span>
-          </button>
-          ${toggle(on, `${a.config.name}: on for every alarm`, (v) =>
-            void app.setSettings({ action_on: { [a.config.id]: v } }, key, v),
-          )}
-        </div>`;
-      })}
-      ${person.actions.length
-        ? nothing
-        : html`<div class="row s">No actions yet. An action turns on a light (with a sunrise fade), opens covers slowly, starts the heating, runs a script or any Home Assistant action.</div>`}
-    </div>
-    <div class="hint">
-      An action says what to do. Each alarm sets when it runs, whether only while asleep, and its conditions. The switch pauses an action
-      for every alarm; it is an entity too, so an automation can pause it.
-    </div>
+    <div class="hint" data-hint="action-places">An action in a place runs only while ${person.name} is there; in another place the alarm rings without it.</div>
+    ${hint}
   `;
 }
 
@@ -66,14 +88,14 @@ function usedBy(list: ActionView["used_by"]): string {
 
 // ----- the action sheet -----
 
-export function openAction(app: WakeupApp, index: number | null): void {
+export function openAction(app: WakeupApp, index: number | null, places: string[] | null = null): void {
   if (!app.mayChange()) return;
   const person = app.person;
   const view = index === null ? undefined : person?.actions[index];
   const config: WithoutId<ActionConfig> = view
     ? structuredClone(view.config)
-    : { name: "", kind: "on", entities: [], areas: [] };
-  app.actDraft = { index, config };
+    : { name: "", kind: "on", entities: [], areas: [], places };
+  app.actDraft = { index, config, newPlace: null };
   app.sheet = "action";
 }
 
@@ -268,8 +290,10 @@ async function save(app: WakeupApp, remove = false): Promise<void> {
     app.toast("Give it a name and an entity first");
     return;
   }
+  const places = remove ? (c.places ?? null) : await withNewPlace(app, d);
+  if (places === undefined) return;
   const list: WithoutId<ActionConfig>[] = person.actions.map((a) => a.config);
-  const clean = JSON.parse(JSON.stringify({ ...c, name: c.name.trim() })) as WithoutId<ActionConfig>;
+  const clean = JSON.parse(JSON.stringify({ ...c, name: c.name.trim(), places })) as WithoutId<ActionConfig>;
   if (d.index === null) list.push(clean);
   else if (remove) list.splice(d.index, 1);
   else list[d.index] = clean;
@@ -277,6 +301,65 @@ async function save(app: WakeupApp, remove = false): Promise<void> {
     app.closeSheet();
     app.toast(remove ? `Deleted ${c.name}` : d.index === null ? `Added ${c.name}` : "Action saved");
   }
+}
+
+/** The draft's places with "+ New place" made first (`wakeup/places/add`); undefined: refused. */
+async function withNewPlace(app: WakeupApp, d: ActDraft): Promise<string[] | null | undefined> {
+  const chosen = d.config.places?.length ? d.config.places : null;
+  const fresh = d.newPlace?.trim();
+  if (d.newPlace === null || d.newPlace === undefined) return chosen;
+  if (!fresh) {
+    app.toast("Name the new place first");
+    return undefined;
+  }
+  const answer = await app.call("wakeup/places/add", { name: fresh });
+  if (!answer || typeof answer.place !== "string") return undefined;
+  const id = answer.place;
+  // actions/set checks places against the loaded hub: wait for the reload that has the new one (review 55b, 3).
+  const end = Date.now() + PLACE_WAIT_MS;
+  while (!app.snapshot?.hub.places.some((p) => p.id === id)) {
+    if (Date.now() > end) {
+      app.toast(`${fresh} is made; Wake-up did not show it yet: press Save again`);
+      if (app.actDraft) app.actDraft = { ...app.actDraft, config: { ...app.actDraft.config, places: [...(chosen ?? []), id] } as WithoutId<ActionConfig>, newPlace: null };
+      return undefined;
+    }
+    await new Promise((r) => window.setTimeout(r, 150));
+  }
+  const places = [...(chosen ?? []), id];
+  if (app.actDraft) app.actDraft = { ...app.actDraft, config: { ...app.actDraft.config, places } as WithoutId<ActionConfig>, newPlace: null };
+  return places;
+}
+
+/** Place chips (v0.5, #64): "Every place", each place (several may be on), "+ New place". */
+export function placeChips(app: WakeupApp, d: ActDraft, person: Person): TemplateResult {
+  const places = app.snapshot?.hub.places ?? [];
+  const chosen = d.config.places ?? [];
+  const every = !chosen.length && (d.newPlace === null || d.newPlace === undefined);
+  const put = (next: string[]): void => set(app, { places: next.length ? next : null });
+  const names = [...chosen.map((id) => places.find((p) => p.id === id)?.name ?? id), ...(d.newPlace != null ? [d.newPlace.trim() || "the new place"] : [])];
+  return html`<span class="lbl">Places</span>
+    <div class="chips" role="group" aria-label="Places">
+      <button class="rep ${every ? "on" : ""}" aria-pressed=${every ? "true" : "false"} data-place-chip="every"
+        @click=${() => {
+          if (app.actDraft) app.actDraft = { ...app.actDraft, config: { ...app.actDraft.config, places: null } as WithoutId<ActionConfig>, newPlace: null };
+        }}>Every place</button>
+      ${places.map((p) => {
+        const on = chosen.includes(p.id);
+        return html`<button class="rep ${on ? "on" : ""}" aria-pressed=${on ? "true" : "false"} data-place-chip=${p.id}
+          @click=${() => put(on ? chosen.filter((x) => x !== p.id) : [...chosen, p.id])}>${p.name}</button>`;
+      })}
+      <button class="rep dash ${d.newPlace != null ? "on" : ""}" aria-pressed=${d.newPlace != null ? "true" : "false"} data-action="new-place"
+        @click=${() => app.actDraft && (app.actDraft = { ...app.actDraft, newPlace: d.newPlace != null ? null : "" })}>${icon("plus")} New place</button>
+    </div>
+    ${d.newPlace != null
+      ? html`<input class="in" aria-label="New place name" maxlength="40" placeholder="City C" .value=${d.newPlace}
+          @input=${(e: Event) => app.actDraft && (app.actDraft = { ...app.actDraft, newPlace: (e.target as HTMLInputElement).value })} />`
+      : nothing}
+    <div class="s" data-places-line>
+      ${every
+        ? `Runs wherever ${person.name} is.`
+        : `Runs only while ${person.name} is in ${listWords(names)}; elsewhere the alarm rings without it.`}
+    </div>`;
 }
 
 async function test(app: WakeupApp): Promise<void> {
@@ -358,6 +441,7 @@ export function renderActionForm(app: WakeupApp): TemplateResult {
       <label class="lbl" for="wk-aname">Name</label>
       <input id="wk-aname" class="in" maxlength="40" placeholder=${any ? "Announce wake-up, Start vacuum" : "Lights on, Turn AC off"} .value=${c.name}
         @input=${(e: Event) => set(app, { name: (e.target as HTMLInputElement).value })} />
+      ${(app.snapshot?.hub.places ?? []).length || d.newPlace != null || d.config.places?.length ? placeChips(app, d, person) : nothing}
       ${any ? renderAnyAction(app, d) : entityPart(app, d)}
       <div class="s">When it runs, only while asleep or always, and its conditions are set in each alarm.</div>
       ${d.index !== null

@@ -1,6 +1,7 @@
 /**
- * Settings tab (DESIGN.md v0.4 10): the person's place, the condition sets, the
- * defaults for alarms, the master switch, a test ring, and "Look of the view" as a sheet.
+ * Settings tab (DESIGN.md v0.4 10, v0.5): the person's place; the defaults for alarms (ring and
+ * snooze, Asleep everywhere and per place, Ring when asleep is unknown, the default conditions with
+ * the saved conditions, the master switch); a test ring; and "Look of the view" as a sheet.
  */
 import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
@@ -10,7 +11,8 @@ import { heldIn, placeName } from "../words";
 import { icon } from "../icons";
 import { section, segments, select, stepper, toggle } from "../ui";
 import { DEFAULT_HEX, HEX, SWATCHES } from "../theme";
-import { renderSetRows } from "./sets";
+import { renderDefaultConditions } from "./sets";
+import { renderAsleepRows } from "./asleep";
 import { openSetup } from "./setup";
 import type { PickItem } from "../entity-picker";
 
@@ -51,7 +53,7 @@ export function stepRow(
 function rightNow(person: Person): string {
   if (person.asleep === null) return "unknown";
   const word = person.asleep ? "asleep" : "not asleep";
-  return person.asleep_assumed ? `${word} (assumed: no condition could be read)` : word;
+  return person.asleep_assumed ? `${word} (assumed: no sensor could be read)` : word;
 }
 
 export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
@@ -81,8 +83,6 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
           : nothing}
       </div>
     </div>
-    ${renderSetRows(app, person)}
-    <div class="s now pad-h">${possessive(person.name)} default right now: <b class="acc">${rightNow(person)}</b></div>
     ${section("Defaults for alarms")}
     <div class="card form">
       <div class="f row0">
@@ -99,9 +99,16 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
         ? html`${stepRow(app, person, "snooze_minutes", "Snooze length", 1, 30, "min")}
           ${stepRow(app, person, "snooze_limit", "Snooze times", 0, 10, "")}`
         : nothing}
-      ${switchRow(app, person, "ring_when_unknown", "Ring when asleep is unknown", "When no condition can be read")}
       ${switchRow(app, person, "alarms_on", `All of ${possessive(person.name)} alarms`)}
     </div>
+    <div class="card sub" data-card="asleep">
+      <div class="row subh"><span class="rl"><span class="lbl m0">Asleep</span>
+        <span class="s">Alarms ring only while ${person.name} is asleep, unless an alarm says otherwise.</span></span></div>
+      ${renderAsleepRows(app, person)}
+      <div class="row">${switchRow(app, person, "ring_when_unknown", "Ring when asleep is unknown", "When no asleep sensor can be read")}</div>
+      <div class="row s" data-now>Right now: <b class="acc">&nbsp;${rightNow(person)}</b></div>
+    </div>
+    <div class="card sub" data-card="default-conditions">${renderDefaultConditions(app, person)}</div>
     <div class="hint">Each alarm can use these or its own.</div>
     <div class="actions">
       <button class="btn" data-action="test-ring" @click=${() => void app.testRing()}>${icon("bell")} Test ring</button>
