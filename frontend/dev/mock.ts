@@ -21,6 +21,7 @@
  * v0.5 (P5.S6): open=all|<sections> (with editor), ringasleep=0, defaultsopen=1, asleepsheet=everywhere|<place id>,
  * actplaces=<place ids>, actnewplace=<name> (with action), setupmore=1 (setup=5), setupplace=<name> (setup=6),
  * whereis=<place id> (Alex's place; default p_b).
+ * v0.5 (P5.S7): fit=1 (Fajr, a2, with two devices and two actions: the big-screen editor's check).
  */
 import "../src/index";
 import type { WakeupApp, Tab } from "../src/app";
@@ -444,7 +445,7 @@ const alexConfigs: [AlarmConfig, { enabled?: boolean; sound?: string }][] = [
       ],
       actions: [
         { action: "x_lamp", offset: -15, when: null, conditions: { set: "cs_home" } },
-        { action: "x_shades", offset: 0, when: "always", conditions: null },
+        ...(params.get("fit") ? [] : [{ action: "x_shades", offset: 0, when: "always" as const, conditions: null }]),
         { action: "x_ac", offset: 0, when: null, conditions: null },
       ],
     }),

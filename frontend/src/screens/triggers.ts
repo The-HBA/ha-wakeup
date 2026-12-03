@@ -97,7 +97,7 @@ export function renderTriggers(app: WakeupApp, person: Person): TemplateResult {
     return html`
       ${placesCard(app, person, places)}
       ${section("Triggers", addIn(null, "Add trigger"))}
-      <div class="card">
+      <div class="card list2">
         ${list.map((t) => triggerRow(app, t, false))}
         ${list.length
           ? nothing
@@ -116,14 +116,14 @@ export function renderTriggers(app: WakeupApp, person: Person): TemplateResult {
       const who = p.people.length ? ` (${listWords(p.people)} ${p.people.length === 1 ? "is" : "are"} here)` : "";
       return html`<section class="place" data-place-section=${p.id}>
         ${section(`${p.name}${who}`, addIn(p.id, `Add trigger in ${p.name}`))}
-        <div class="card">
+        <div class="card list2">
           ${here.map((t) => triggerRow(app, t, true))} ${p.missing.map((label) => missingRow(app, p, label))}
           ${here.length || p.missing.length ? nothing : html`<div class="row s">No triggers here yet.</div>`}
         </div>
       </section>`;
     })}
     ${section("Every place", addIn(null, "Add trigger for every place"))}
-    <div class="card">
+    <div class="card list2">
       ${free.map((t) => triggerRow(app, t, false))}
       ${free.length ? nothing : html`<div class="row s">None yet.</div>`}
     </div>

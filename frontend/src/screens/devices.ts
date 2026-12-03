@@ -324,7 +324,7 @@ export function renderDevices(app: WakeupApp, person: Person): TemplateResult {
       app.mayChange(person) ? html`<button class="lnk" data-action="add-device" @click=${add}>+ Add a device</button>` : nothing,
     )}
     ${person.devices.length
-      ? html`<div class="card">${person.devices.map((d) => deviceRow(app, person, d))}</div>`
+      ? html`<div class="card list2">${person.devices.map((d) => deviceRow(app, person, d))}</div>`
       : html`<div class="card pad s">
           No ring device chosen: Wake-up rings all of ${possessive(person.name)} devices with the Companion app.
           ${app.mayChange(person) ? html`<button class="lnk inl" @click=${add}>Add a phone, speaker, TTS, siren, Alexa or script.</button>` : nothing}

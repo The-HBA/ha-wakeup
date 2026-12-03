@@ -355,7 +355,7 @@ export function renderSounds(app: WakeupApp, _person: Person): TemplateResult {
     ${list.reason_text ? html`<div class="hint warnbox">${list.reason_text}</div>` : nothing}
     ${app.admin && list.media_ok && list.folder_id ? uploadArea(app, list) : nothing}
     ${list.media_ok
-      ? html`<div class="card">
+      ? html`<div class="card list2">
           ${list.files.map((f) => fileRow(app, list, f))}
           ${list.files.length ? nothing : html`<div class="row s">No sounds in the Wake-up folder yet.</div>`}
         </div>`

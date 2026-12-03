@@ -63,7 +63,8 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
   const confirming = app.ui.removePerson === true;
   const look = app.appearance;
   const lookText = `${SWATCHES.find((s) => s.accent === look.accent)?.label ?? look.accent.toUpperCase()} · ${look.mode[0].toUpperCase()}${look.mode.slice(1)}`;
-  return html`
+  // Big screens: the person's settings on the left, setup, sharing and the look on the right (P5.S7).
+  return html`<div class="setcols"><div class="setcol">
     ${section("Place")}
     <div class="card form">
       <div class="f">
@@ -113,6 +114,7 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
     <div class="actions">
       <button class="btn" data-action="test-ring" @click=${() => void app.testRing()}>${icon("bell")} Test ring</button>
     </div>
+    </div><div class="setcol">
     ${section("Setup and sharing")}
     <div class="card">
       <button
@@ -158,7 +160,7 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
               </button>`}
         </div>`
       : nothing}
-  `;
+  </div></div>`;
 }
 
 /** "These users see everyone" (admins, RULES.md 18): users on shared screens see every person. */

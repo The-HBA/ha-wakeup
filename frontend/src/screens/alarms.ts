@@ -95,7 +95,7 @@ export function renderAlarms(app: WakeupApp, person: Person): TemplateResult {
       ? nothing
       : html`<div class="hint warnbox">All of ${person.name}'s alarms are switched off (Settings).</div>`}
     ${person.alarms.length
-      ? html`<div class="card">${person.alarms.map((a) => alarmRow(app, person, a))}</div>`
+      ? html`<div class="card list2">${person.alarms.map((a) => alarmRow(app, person, a))}</div>`
       : html`<div class="card pad s">No alarms yet. An alarm rings at a clock time or at a trigger, such as a prayer time.</div>`}
   `;
 }

@@ -64,15 +64,28 @@ export function entriesSummary(person: Person, draft: Draft): string {
 /** The Actions section's "+ Add action" link. */
 export function entriesRight(app: WakeupApp, person: Person, draft: Draft): TemplateResult | typeof nothing {
   const free = person.actions.filter((a) => !draft.actions.some((e) => e.action === a.config.id));
-  return free.length
+  const add = free.length
     ? html`<button class="lnk" data-action="add-alarm-action" @click=${() => (app.sheet = "pick-action")}>+ Add action</button>`
     : nothing;
+  // Big screens (P5.S7): "Copy" moves up beside "+ Add action", so the section stays short.
+  if (!app.cols || !copySources(person, draft).length) return add;
+  return html`<span class="links">
+    <button class="lnk" data-action="copy-actions" aria-label="Copy actions from another alarm" @click=${() => (app.sheet = "copy-actions")}>
+      Copy
+    </button>
+    ${free.length ? html`<span class="dot-sep" aria-hidden="true">·</span>${add}` : nothing}
+  </span>`;
+}
+
+/** The other alarms with actions to copy from. */
+function copySources(person: Person, draft: Draft): Person["alarms"] {
+  return person.alarms.filter((a) => a.config.id !== draft.id && a.config.actions.length);
 }
 
 /** The entries grouped by their action's places (#64): "In City A", "Every place". */
 export function renderEntries(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   const rows = entryRows(person, draft);
-  const others = person.alarms.filter((a) => a.config.id !== draft.id && a.config.actions.length);
+  const others = app.cols ? [] : copySources(person, draft);
   const places = app.snapshot?.hub.places ?? [];
   const here = app.val("place", person.defaults.place) ?? null;
   const groups = groupsByPlaces(rows, (r) => r.view.config.places, places, here);
@@ -313,7 +326,7 @@ export function renderCopyActions(app: WakeupApp): TemplateResult {
   const person = app.person;
   const draft = app.draft;
   if (!person || !draft) return html``;
-  const others = person.alarms.filter((a) => a.config.id !== draft.id && a.config.actions.length);
+  const others = copySources(person, draft);
   const copy = (from: (typeof others)[number]): void => {
     const known = from.config.actions.filter((e) => person.actions.some((a) => a.config.id === e.action));
     const ids = new Set(known.map((e) => e.action));

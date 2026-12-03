@@ -2090,4 +2090,163 @@ export const styles = css`
   .card .row .lnk {
     align-self: flex-start;
   }
+
+  /* ----- big screens (RULES.md 20, P5.S7): folds and tablets 600 px and up, desktops 1024 px and up ----- */
+  /* The content column grows; lists go two columns where the column has room (a container query, so
+     the bedside layout's right side follows its own width). Container widths cannot be tokens. */
+  .content,
+  .br-body {
+    container: wk-list / inline-size;
+  }
+  :host([layout="wide"]) .content {
+    max-width: var(--wk-content-wide);
+  }
+  @container wk-list (min-width: 680px) {
+    .card.list2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    /* Lines between the cells: each cell draws its right and bottom edge; the card clips the outer ones. */
+    .card.list2 > .row,
+    .card.list2 > .item,
+    .card.list2 > .exp {
+      border-bottom: 0;
+      box-shadow: var(--wk-hair) var(--wk-hair) 0 var(--wk-divider);
+    }
+    .card.list2 > .row.open,
+    .card.list2 > .exp,
+    .card.list2 > .row.s {
+      grid-column: 1 / -1;
+    }
+  }
+  @container wk-list (min-width: 900px) {
+    .setcols {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0 var(--wk-s5);
+      align-items: start;
+    }
+  }
+  /* The alarm editor: when on the left, the open sections on the right (app.cols, app.desk). */
+  :host([cols]) .editor .ebar {
+    max-width: var(--wk-content-wide);
+  }
+  .ecols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--wk-s5);
+    align-items: start;
+    max-width: var(--wk-content-wide);
+    margin: 0 auto;
+  }
+  .ecols {
+    grid-template-rows: auto 1fr;
+    row-gap: 0;
+  }
+  .ecols.desk {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+  .ecol-r {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .ecol-end {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: start;
+  }
+  .ecol-r.two {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--wk-s5);
+    align-items: start;
+  }
+  .ecol {
+    min-width: 0;
+  }
+  .ecol > .sec:first-child {
+    margin-top: 0;
+  }
+  /* Denser fields in the columns, so a whole alarm fits a desktop screen. */
+  :host([cols]) .editor .form .f {
+    padding-top: var(--wk-s2);
+    padding-bottom: var(--wk-s2);
+  }
+  :host([cols]) .editor .ecol .sec {
+    margin-top: var(--wk-s2);
+  }
+  /* The devices not chosen: the label and its chips flow as one wrapping row. */
+  .devmore {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--wk-s2);
+  }
+  .devmore .chips {
+    display: contents;
+  }
+  .devmore .lbl {
+    margin: 0;
+  }
+  :host([cols]) .editor {
+    padding-bottom: var(--wk-s3);
+  }
+  /* Sheets open as dialogs centred on the view's box (the panel beside Home Assistant's sidebar). */
+  :host([layout="wide"]) .sheet,
+  :host([layout="bedside"]) .sheet {
+    top: 0;
+    bottom: 0;
+    left: calc(var(--wk-view-l) + (var(--wk-view-w) - var(--wk-dlg-w)) / 2);
+    right: auto;
+    width: var(--wk-dlg-w);
+    height: -webkit-fit-content;
+    height: fit-content;
+    max-height: var(--wk-dlg-max-h);
+    margin: auto 0;
+    border-radius: var(--wk-radius-l);
+  }
+  /* The snackbar follows the view's box too (review 56a, 6). */
+  :host([layout="wide"]) .snack,
+  :host([layout="bedside"]) .snack {
+    left: calc(var(--wk-view-l) + (var(--wk-view-w) - var(--wk-snack-w)) / 2);
+    right: auto;
+    width: var(--wk-snack-w);
+    margin: 0;
+  }
+  :host([layout="wide"]) .sheet > .grab,
+  :host([layout="bedside"]) .sheet > .grab {
+    visibility: hidden;
+  }
+  /* The setup flow: a card centred on the view, its Back and Next at the card's foot. */
+  .su-wrap {
+    display: flex;
+    flex-direction: column;
+    min-height: var(--wk-full-h);
+    padding: var(--wk-s5);
+    background: var(--wk-bg);
+  }
+  :host(:not([panel])) .su-wrap {
+    min-height: 0;
+    border-radius: var(--wk-radius);
+  }
+  :host .su-wrap > .setup.app {
+    width: 100%;
+    min-height: 0;
+    margin: auto;
+    padding: var(--wk-s5) var(--wk-s5) 0;
+    border-radius: var(--wk-radius-l);
+    background: var(--wk-surface);
+    box-shadow: var(--wk-shadow);
+  }
+  .su-wrap .su-foot {
+    margin: 0 calc(var(--wk-s5) * -1);
+    padding: var(--wk-s3) var(--wk-s5) var(--wk-s4);
+    border-radius: 0 0 var(--wk-radius-l) var(--wk-radius-l);
+    background: var(--wk-surface);
+  }
+  .su-wrap .card,
+  .su-wrap .su-opt {
+    background: var(--wk-bg);
+    box-shadow: none;
+  }
 `;

@@ -115,6 +115,14 @@ const FIXED = `
   --wk-radius-l: 22px;
   --wk-pill: 999px;
   --wk-content-max: 760px;
+  /* Big screens (P5.S7): the content column grows to this; sheets become dialogs centred on the
+     view's own box, which the element measures (--wk-view-l, --wk-view-w; the window until then). */
+  --wk-content-wide: 1200px;
+  --wk-view-l: 0px;
+  --wk-view-w: 100vw;
+  --wk-dlg-w: min(var(--wk-form-max), calc(var(--wk-view-w) - var(--wk-s5) * 2));
+  --wk-snack-w: min(var(--wk-snack-max), calc(var(--wk-view-w) - var(--wk-s4) * 2));
+  --wk-dlg-max-h: calc(100dvh - var(--wk-s7) * 2);
   --wk-form-max: 560px;
   --wk-bed-left: 430px;
   --wk-help-indent: 64px;

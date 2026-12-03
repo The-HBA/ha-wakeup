@@ -246,6 +246,9 @@ const TICK_MS = 30_000;
 const WIDE_MIN = 600;
 const BEDSIDE_MAX_HEIGHT = 560;
 const TIGHT_WIDTH = 380;
+/** Big screens (RULES.md 20, P5.S7): the alarm editor in two columns from 720 px, three from 1024 px. */
+const COLS_MIN = 720;
+const DESK_MIN = 1024;
 
 export class WakeupApp extends LitElement {
   static override styles = [tokens, styles];
@@ -272,6 +275,8 @@ export class WakeupApp extends LitElement {
     draft: { state: true },
     snack: { state: true },
     layout: { state: true },
+    cols: { state: true },
+    desk: { state: true },
     now: { state: true },
     pending: { state: true },
     targets: { state: true },
@@ -307,6 +312,10 @@ export class WakeupApp extends LitElement {
   draft: Draft | null = null;
   snack: Snack | null = null;
   layout: Layout = "phone";
+  /** The element is 720 px or wider: the editor's columns, its sections always open (P5.S7). */
+  cols = false;
+  /** The element is 1024 px or wider: the editor's right column splits in two (P5.S7). */
+  desk = false;
   now = Date.now();
   /** Values set by the user and not yet in a snapshot (toggles flip at once). */
   pending: Record<string, unknown> = {};
@@ -388,6 +397,12 @@ export class WakeupApp extends LitElement {
     const layout: Layout = width < WIDE_MIN ? "phone" : height < BEDSIDE_MAX_HEIGHT ? "bedside" : "wide";
     if (layout !== this.layout) this.layout = layout;
     this.setAttribute("layout", layout);
+    const cols = width >= COLS_MIN;
+    const desk = width >= DESK_MIN;
+    if (cols !== this.cols) this.cols = cols;
+    if (desk !== this.desk) this.desk = desk;
+    this.toggleAttribute("cols", cols);
+    this.placeSheet();
     // Five tabs share the width: under 380 px their labels step down to 12 px (DESIGN.md v0.4 1).
     this.toggleAttribute("tight", width < TIGHT_WIDTH);
   }
@@ -695,7 +710,12 @@ export class WakeupApp extends LitElement {
     const ringing = this.ringing;
     if (ringing) return html`${renderRinging(this, ringing)}${this.renderSnack()}`;
     if (onlyRinging) return nothing;
-    if (this.flow) return html`${renderSetup(this)}${this.renderSheet()}${this.renderSnack()}`;
+    if (this.flow) {
+      // Big screens: the setup flow is a card centred on the view, with its sheets (P5.S7).
+      const card = this.layout !== "phone" && this.flow.page !== 2;
+      const setup = card ? html`<div class="su-wrap">${renderSetup(this)}</div>` : renderSetup(this);
+      return html`${setup}${this.renderSheet()}${this.renderSnack()}`;
+    }
     const person = this.person;
     if (!person) {
       return html`<div class="app">
@@ -862,8 +882,27 @@ export class WakeupApp extends LitElement {
   /** Focus the first field of a sheet or editor after it opens. */
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.has("sheet") && this.sheet) {
+      this.placeSheet();
       this.renderRoot.querySelector<HTMLElement>(".sheet")?.focus({ preventScroll: true });
     }
+  }
+
+  /**
+   * Sheets (and the snackbar) open centred on the view's own column (RULES.md 20), not on the whole window:
+   * in Home Assistant the panel sits beside the sidebar. The scrim covers the fixed-position box
+   * (the window, or a transformed ancestor), so the view's left edge is measured from it.
+   */
+  private placeSheet(): void {
+    if (!this.renderRoot) return;
+    const scrim = this.renderRoot.querySelector<HTMLElement>(".scrim");
+    const box = this.getBoundingClientRect();
+    // Without an open sheet (the snackbar), the window is the frame.
+    const frame = scrim?.getBoundingClientRect() ?? { left: 0, width: window.innerWidth };
+    if (!box.width || !frame.width) return;
+    const left = Math.max(0, box.left - frame.left);
+    const width = Math.min(box.width, frame.width - left);
+    this.style.setProperty("--wk-view-l", `${Math.round(left)}px`);
+    this.style.setProperty("--wk-view-w", `${Math.round(width)}px`);
   }
 
   // ----- Lovelace card API -----

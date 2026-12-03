@@ -329,9 +329,12 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
     : names.length <= 2
       ? `Rings on ${listWords(names)}.`
       : `Rings on ${names.length} devices: ${listWords(names)}.`;
+  // Big screens (P5.S7): the devices not chosen are one row of chips, so the section stays short.
+  const others = app.cols ? person.devices.filter((d) => !chosen.some((c) => c.device === d.id)) : [];
   return html`<div class="card form">
     ${person.devices.map((d) => {
       const pick = chosen.find((c) => c.device === d.id);
+      if (!pick && app.cols) return nothing;
       const sounds = soundChoices(app, d);
       return html`<div class="f devpick ${pick ? "" : "off"}">
         <div class="row0">
@@ -340,6 +343,7 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
             role="checkbox"
             aria-checked=${pick ? "true" : "false"}
             aria-label="${d.label} rings for this alarm"
+            data-device-pick=${d.id}
             @click=${() => toggleDevice(d, !pick)}
           >
             ${icon(pick ? "check" : "box", pick ? "acc" : "")}<span class="pn">${d.label}</span>
@@ -358,12 +362,36 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
               )
             : html`<span class="s">Plays the sound set on the device.</span>`
           : nothing}
-        ${pick && sounds && !pick.sound && usualSound(app, d)
+        ${pick && sounds && !pick.sound && usualSound(app, d) && !app.cols
           ? html`<span class="s">Plays ${usualSound(app, d)}, the sound set for ${d.label} in Devices.</span>`
           : nothing}
         ${pick ? volumeRow(app, d, pick, (volume) => set(app, { devices: chosen.map((c) => (c.device === d.id ? { ...c, volume } : c)) })) : nothing}
       </div>`;
     })}
+    ${others.length
+      ? html`<div class="f devmore">
+          <span class="lbl">Also ring on</span>
+          <div class="chips">
+            ${others.map(
+              (d) =>
+                html`<button
+                  class="rep"
+                  aria-label="Add ${d.label} to this alarm"
+                  data-device-add=${d.id}
+                  @click=${() => {
+                    toggleDevice(d, true);
+                    // The chip goes; keep the keyboard on the device's own row (review 56a, 1).
+                    void app.updateComplete.then(() =>
+                      app.renderRoot.querySelector<HTMLElement>(`[data-device-pick="${d.id}"]`)?.focus(),
+                    );
+                  }}
+                >
+                  ${icon("plus")}${d.label}
+                </button>`,
+            )}
+          </div>
+        </div>`
+      : nothing}
     <div class="f s">
       ${summary}
       ${usingDefault
@@ -490,6 +518,11 @@ function fold(
   body: () => TemplateResult,
   right: TemplateResult | typeof nothing = nothing,
 ): TemplateResult {
+  // Two columns on a big screen keep every section open (Q17, P5.S7): there is room, so nothing folds.
+  if (app.cols) {
+    return html`<div class="sec" data-section-head=${key}><h3>${title}</h3>${right}</div>
+      ${body()}`;
+  }
   const open = draft.open.includes(key);
   const flip = (): void => set(app, { open: open ? draft.open.filter((k) => k !== key) : [...draft.open, key] });
   if (!open) {
@@ -697,6 +730,64 @@ async function remove(app: WakeupApp, person: Person, draft: Draft): Promise<voi
   app.undo(`Deleted ${name}`, () => void app.call("wakeup/alarm/restore", { person: person.id, alarm: id }));
 }
 
+/** The first card: name, when and repeat (always open). */
+function whenCard(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
+  return html`<div class="card form" data-section="when">
+    <div class="f">
+      <label class="lbl" for="wk-name">Name</label>
+      <input
+        id="wk-name"
+        class="in"
+        .value=${draft.name}
+        placeholder=${draft.whenKind === "trigger" ? (triggerById(app, draft.trigger)?.config.label ?? "Alarm") : "Alarm"}
+        maxlength="40"
+        @input=${(e: Event) => set(app, { name: (e.target as HTMLInputElement).value })}
+      />
+    </div>
+    <div class="f">
+      <span class="lbl">When</span>
+      ${segments(
+        [
+          { value: "clock", label: "Time" },
+          { value: "trigger", label: "Trigger" },
+        ],
+        draft.whenKind,
+        (v) => set(app, { whenKind: v }),
+        "When",
+      )}
+      ${draft.whenKind === "clock" ? clockBoxes(app, draft) : nothing}
+    </div>
+    ${draft.whenKind === "trigger" ? whenTrigger(app, person, draft) : nothing}
+    <div class="f">
+      <span class="lbl">Repeat</span>
+      ${repeat(app, draft)}
+      ${draft.whenKind === "trigger" ? html`<div class="s">Repeat days count the day it rings.</div>` : nothing}
+    </div>
+  </div>`;
+}
+
+/**
+ * The editor's layout (RULES.md 20, P5.S7). A phone: one column, the sections folded (Q17).
+ * 720 px and wider: name, when and repeat on the left, the sections open on the right; 1024 px and
+ * wider: the right side in two columns (rings only when with ring and snooze; rings on with actions),
+ * so an alarm with two devices and two actions fits a 1280 x 800 screen without scrolling.
+ */
+function editorBody(app: WakeupApp, top: TemplateResult, sections: TemplateResult[], end: TemplateResult | typeof nothing): TemplateResult {
+  if (!app.cols) return html`<div class="form-wrap">${top} ${sections} ${end}</div>`;
+  const right = app.desk
+    ? html`<div class="ecol-r two">
+        <div class="ecol">${sections[0]} ${sections[2]}</div>
+        <div class="ecol">${sections[1]} ${sections[3]}</div>
+      </div>`
+    : html`<div class="ecol-r"><div class="ecol">${sections}</div></div>`;
+  // Delete comes last in the page's order (Tab, screen readers) and sits under the first card (review 56a, 2).
+  return html`<div class="ecols ${app.desk ? "desk" : ""}">
+    <div class="ecol ecol-l">${top}</div>
+    ${right}
+    <div class="ecol ecol-end">${end}</div>
+  </div>`;
+}
+
 export function renderEditor(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
   const cancel = (): void => {
     app.draft = null;
@@ -714,50 +805,19 @@ export function renderEditor(app: WakeupApp, person: Person, draft: Draft): Temp
       <h2>${draft.id ? "Edit alarm" : "New alarm"}</h2>
       <button class="lnk strong" data-action="save" @click=${() => void save(app, person, draft)}>Save</button>
     </header>
-    <div class="form-wrap">
-      ${saved?.error ? html`<div class="hint warnbox">${saved.error}</div>` : nothing}
-      <div class="card form">
-        <div class="f">
-          <label class="lbl" for="wk-name">Name</label>
-          <input
-            id="wk-name"
-            class="in"
-            .value=${draft.name}
-            placeholder=${draft.whenKind === "trigger" ? (triggerById(app, draft.trigger)?.config.label ?? "Alarm") : "Alarm"}
-            maxlength="40"
-            @input=${(e: Event) => set(app, { name: (e.target as HTMLInputElement).value })}
-          />
-        </div>
-        <div class="f">
-          <span class="lbl">When</span>
-          ${segments(
-            [
-              { value: "clock", label: "Time" },
-              { value: "trigger", label: "Trigger" },
-            ],
-            draft.whenKind,
-            (v) => set(app, { whenKind: v }),
-            "When",
-          )}
-          ${draft.whenKind === "clock" ? clockBoxes(app, draft) : nothing}
-        </div>
-        ${draft.whenKind === "trigger" ? whenTrigger(app, person, draft) : nothing}
-        <div class="f">
-          <span class="lbl">Repeat</span>
-          ${repeat(app, draft)}
-          ${draft.whenKind === "trigger" ? html`<div class="s">Repeat days count the day it rings.</div>` : nothing}
-        </div>
-      </div>
-      ${ringsOnlyWhen(app, person, draft)}
-      ${fold(app, draft, "devices", "Rings on", devicesSummary(app, person, draft), () => ringsOn(app, person, draft))}
-      ${fold(app, draft, "ring", "Ring and snooze", ringSummary(person, draft), () => ringAndSnooze(app, person, draft))}
-      ${fold(app, draft, "actions", "Actions", entriesSummary(person, draft), () => renderEntries(app, person, draft), entriesRight(app, person, draft))}
-      ${draft.id
-        ? html`<button class="danger" data-action="delete" @click=${() => void remove(app, person, draft)}>
-              ${icon("trash")} Delete alarm
-            </button>
+    ${editorBody(
+      app,
+      html`${saved?.error ? html`<div class="hint warnbox">${saved.error}</div>` : nothing} ${whenCard(app, person, draft)}`,
+      [
+        ringsOnlyWhen(app, person, draft),
+        fold(app, draft, "devices", "Rings on", devicesSummary(app, person, draft), () => ringsOn(app, person, draft)),
+        fold(app, draft, "ring", "Ring and snooze", ringSummary(person, draft), () => ringAndSnooze(app, person, draft)),
+        fold(app, draft, "actions", "Actions", entriesSummary(person, draft), () => renderEntries(app, person, draft), entriesRight(app, person, draft)),
+      ],
+      draft.id
+        ? html`<button class="danger" data-action="delete" @click=${() => void remove(app, person, draft)}>${icon("trash")} Delete alarm</button>
             <div class="hint c">Deleted alarms can be restored from the list.</div>`
-        : nothing}
-    </div>
+        : nothing,
+    )}
   </div>`;
 }

@@ -58,7 +58,7 @@ export function renderActions(app: WakeupApp, person: Person): TemplateResult {
   if (!places.length) {
     return html`
       ${section(`${possessive(person.name)} actions`, add(null, "Add action"))}
-      <div class="card">${person.actions.map((a) => actionRow(app, person, a, admin, "every"))} ${person.actions.length ? nothing : empty}</div>
+      <div class="card list2">${person.actions.map((a) => actionRow(app, person, a, admin, "every"))} ${person.actions.length ? nothing : empty}</div>
       ${hint}
     `;
   }
@@ -69,7 +69,7 @@ export function renderActions(app: WakeupApp, person: Person): TemplateResult {
           g.place === here && g.place ? `${g.title} (${person.name} is here)` : g.title,
           add(g.place, g.place ? `Add action in ${g.title}` : "Add action for every place"),
         )}
-        <div class="card">
+        <div class="card list2">
           ${g.items.map((a) => actionRow(app, person, a, admin, g.place ?? "every"))}
           ${g.items.length ? nothing : html`<div class="row s">${g.place ? "None here yet." : "None yet."}</div>`}
         </div>
