@@ -565,6 +565,7 @@ if (ringState !== "none") {
     snoozes_left: ringState === "snoozed" ? 2 : 3,
     snoozed_until: ringState === "snoozed" ? "2026-12-02T06:07:00+03:00" : null,
     snooze_minutes: 5,
+    detail: null,
     devices: ["Alex's iPhone", "Bedside screen"],
   };
 }

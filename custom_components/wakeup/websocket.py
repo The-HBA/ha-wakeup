@@ -32,7 +32,6 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
-from homeassistant.helpers.trigger import async_validate_trigger_config
 import voluptuous as vol
 
 from . import (
@@ -104,7 +103,7 @@ from .snapshot import (
     watched_entities,
 )
 from .targets import default_way_for, device_ref, phone_from_device, target_domain
-from .triggers import ha_config as ha_trigger_config
+from .triggers import async_validate as async_validate_trigger
 
 if TYPE_CHECKING:
     from .controller import PersonController
@@ -1096,7 +1095,7 @@ async def _checked_trigger(hass: HomeAssistant, hub: WakeupHub, item: Any) -> di
         raise _invalid(f"The trigger {label or '(no name)'}: {err}") from err
     if trigger["kind"] == model.KIND_EVENT:
         try:
-            await async_validate_trigger_config(hass, ha_trigger_config(trigger))
+            await async_validate_trigger(hass, trigger)
         except (vol.Invalid, HomeAssistantError) as err:
             raise _invalid(f"The trigger {hub.triggers.name(trigger)}: {err}") from err
     return trigger

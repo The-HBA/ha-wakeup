@@ -27,6 +27,7 @@ import type {
   ActionConfig,
   ConditionItem,
   EventTriggerConfig,
+  TimerTriggerConfig,
   ServiceDescription,
   WithoutId,
 } from "./types";
@@ -162,6 +163,8 @@ export interface TrigDraft {
   preview: string | null;
   /** The event trigger as it was: fields the form does not show (from, more entities, seconds) are kept. */
   orig?: EventTriggerConfig;
+  /** A timer trigger as it was: kept unchanged while the entity box still shows its first timer (its form comes with P6.S4). */
+  timer?: TimerTriggerConfig;
 }
 
 /** The action being written in the action sheet (index null: a new action). */

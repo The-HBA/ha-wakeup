@@ -2,9 +2,10 @@
 
 ``TriggerManager`` lives on the hub. Entity-time triggers are read when an alarm is planned;
 the manager listens to the entities of the triggers that enabled alarms use and tells those
-controllers to plan again. Event triggers (state, numeric_state) are attached with Home
-Assistant's own ``async_validate_trigger_config`` and ``async_initialize_triggers``, once per
-trigger, only while an enabled alarm uses them; each firing goes to the controllers.
+controllers to plan again. Event triggers (state, numeric_state, a timer or a timer list
+finishing) are attached with Home Assistant's own ``async_validate_trigger_config`` and
+``async_initialize_triggers``, once per trigger, only while an enabled alarm uses them; each
+firing goes to the controllers, a timer's with its name (``detail``, "Kitchen timer finished").
 """
 
 from __future__ import annotations
@@ -14,7 +15,9 @@ from datetime import datetime
 import logging
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.trigger import async_initialize_triggers, async_validate_trigger_config
@@ -29,9 +32,72 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+TIMER_LIST_TOO_OLD = "Timer lists need Home Assistant 2026.12 or newer"
+
+
 def ha_config(trigger: dict[str, Any]) -> list[dict[str, Any]]:
     """An event trigger's config as Home Assistant's trigger schema reads it."""
     return cv.TRIGGER_SCHEMA([dict(trigger["trigger"])])
+
+
+def timer_lists_supported() -> bool:
+    """True on Home Assistant 2026.12 or newer, where the timer_list domain exists."""
+    return (MAJOR_VERSION, MINOR_VERSION) >= (2026, 12)
+
+
+async def async_validate(hass: HomeAssistant, trigger: dict[str, Any]) -> list[dict[str, Any]]:
+    """Home Assistant's check of an event trigger (saving, the preview, attaching); a timer list
+    trigger on an older Home Assistant is refused with a message that says why."""
+    if (trigger.get("trigger") or {}).get("platform") == model.PLATFORM_TIMER_LIST and not timer_lists_supported():
+        raise HomeAssistantError(TIMER_LIST_TOO_OLD)
+    return await async_validate_trigger_config(hass, ha_config(trigger))
+
+
+def timer_detail(hass: HomeAssistant, trigger: dict[str, Any] | None, variables: Any) -> str | None:
+    """What a timer trigger's ring says (#72): "Pasta: Kitchen speaker finished" for a timer list
+    item named Pasta, "Kitchen timer finished" for a timer helper or an unnamed item; None for
+    other triggers. The entity's name is its friendly name, else its entity ID."""
+    if not model.is_timer_trigger(trigger):
+        return None
+    data = variables.get("trigger") if isinstance(variables, dict) else None
+    data = data if isinstance(data, dict) else {}
+    entity_id = data.get("entity_id")
+    if not isinstance(entity_id, str):
+        entities = ((trigger or {}).get("trigger") or {}).get("target", {}).get("entity_id") or []
+        entity_id = entities[0] if len(entities) == 1 else None
+    state = hass.states.get(entity_id) if entity_id else None
+    entity_name = state.name if state is not None else entity_id
+    timer = data.get("timer")
+    item = timer.get("name") if isinstance(timer, dict) else None
+    item = item.strip() if isinstance(item, str) else ""
+    if item and entity_name:
+        return f"{item}: {entity_name} finished"
+    if item or entity_name:
+        return f"{item or entity_name} finished"
+    return None
+
+
+def timer_value(hass: HomeAssistant, trigger: dict[str, Any]) -> tuple[str | None, str | None]:
+    """A timer trigger's TriggerView ``(value, error)``: "running, finishes 14:32", "paused" or
+    "idle" for a timer helper, "2 running" for a timer list; several entities joined by ", "."""
+    values: list[str] = []
+    errors: list[str] = []
+    for entity_id in (trigger.get("trigger") or {}).get("target", {}).get("entity_id") or []:
+        state = hass.states.get(entity_id)
+        prefix = "" if len(trigger["trigger"]["target"]["entity_id"]) == 1 else f"{state.name if state else entity_id}: "
+        if state is None:
+            errors.append(f"{prefix}entity not found")
+        elif state.state in ("unavailable", "unknown"):
+            errors.append(f"{prefix}{state.state}")
+        elif entity_id.startswith("timer_list."):
+            values.append(f"{prefix}{state.state} running")
+        elif state.state == "active":
+            finishes = dt_util.parse_datetime(str(state.attributes.get("finishes_at") or ""))
+            shown = dt_util.as_local(finishes).strftime("%H:%M") if finishes else None
+            values.append(f"{prefix}running, finishes {shown}" if shown else f"{prefix}running")
+        else:
+            values.append(f"{prefix}{state.state}")
+    return (", ".join(values) or None, ", ".join(errors) or None)
 
 
 class TriggerManager:
@@ -105,7 +171,7 @@ class TriggerManager:
             # The place does not change a trigger's time: an unsaved trigger may name a place being made.
             checked = model.validate_trigger({**trigger, "place": None} if isinstance(trigger, dict) else trigger)
             if checked["kind"] == model.KIND_EVENT:
-                await async_validate_trigger_config(self.hass, ha_config(checked))
+                await async_validate(self.hass, checked)
                 return {"ok": True, "value": None, "next": None, "error": None}
         except Exception as err:
             return {"ok": False, "value": None, "next": None, "error": str(err)}
@@ -155,7 +221,7 @@ class TriggerManager:
             trigger = self.get(trigger_id)
             if trigger is None or self._stopped:
                 return
-            config = await async_validate_trigger_config(self.hass, ha_config(trigger))
+            config = await async_validate(self.hass, trigger)
             remove = await async_initialize_triggers(
                 self.hass, config, self._make_action(trigger_id), DOMAIN, self.name(trigger), self._log
             )
@@ -175,11 +241,16 @@ class TriggerManager:
 
     def _make_action(self, trigger_id: str) -> Callable[..., None]:
         @callback
-        def _fired(_variables: Any = None, _context: Any = None) -> None:
+        def _fired(variables: Any = None, _context: Any = None) -> None:
             if self._stopped:
                 return
+            try:  # the name only adds words: it must never cost the ring (RULES.md 8)
+                detail = timer_detail(self.hass, self.get(trigger_id), variables)
+            except Exception:
+                _LOGGER.exception("Wake-up: the timer of %s could not be named", trigger_id)
+                detail = None
             for controller in list(self.hub.controllers.values()):
-                controller.async_event_fired(trigger_id)
+                controller.async_event_fired(trigger_id, detail)
 
         return _fired
 

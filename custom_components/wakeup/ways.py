@@ -127,6 +127,8 @@ class Ring:
     time: str  # the local time, "06:00"
     snoozes_left: int
     snooze_minutes: int
+    # A timer trigger's "Kitchen timer finished" (v0.6, #72): the phone's message when none is set.
+    detail: str | None = None
 
 
 @dataclass
@@ -153,10 +155,10 @@ class Target:
 
 
 def message_text(template: str | None, ring: Ring) -> str:
-    """A TTS or Alexa text with {name}, {alarm} and {time} filled in."""
+    """A TTS or Alexa text with {name}, {alarm}, {time} and {detail} filled in."""
     text = template or DEFAULT_MESSAGE
     try:
-        return text.format(name=ring.name, alarm=ring.title, time=ring.time)
+        return text.format(name=ring.name, alarm=ring.title, time=ring.time, detail=ring.detail or "")
     except (KeyError, IndexError, ValueError):
         return text
 
@@ -169,11 +171,11 @@ def phone_repeat(seconds: float | None) -> int:
 
 
 def notify_text(template: str | None, default: str, ring: Ring, minutes: int | None = None) -> str:
-    """A phone title, message or final note with {alarm}, {time}, {person} (and {minutes}) filled in.
+    """A phone title, message or final note with {alarm}, {time}, {person}, {detail} (and {minutes}) filled in.
 
     A field that is not known stays as typed, so a typo shows instead of losing the note."""
     text = template or default
-    fields = {"alarm": ring.title, "time": ring.time, "person": ring.name, "name": ring.name}
+    fields = {"alarm": ring.title, "time": ring.time, "person": ring.name, "name": ring.name, "detail": ring.detail or ""}
     if minutes is not None:
         fields["minutes"] = str(minutes)
     return re.sub(r"\{(\w+)\}", lambda m: fields.get(m.group(1), m.group(0)), text)
@@ -229,7 +231,7 @@ def _android_ring_data(target: Target, ring: Ring) -> dict[str, Any]:
 def _phone_ring(target: Target, ring: Ring, kind: str) -> list[Call]:
     service = target.service or ""
     title = notify_text(target.notify.get("title"), DEFAULT_TITLE, ring)
-    message = notify_text(target.notify.get("message"), DEFAULT_PHONE_MESSAGE, ring)
+    message = notify_text(target.notify.get("message"), ring.detail or DEFAULT_PHONE_MESSAGE, ring)
     if target.os == OS_IOS:
         data = _ios_ring_data(target, ring)
     elif target.os == OS_ANDROID:

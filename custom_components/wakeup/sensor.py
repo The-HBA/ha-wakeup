@@ -183,9 +183,12 @@ class RingTargetsSensor(WakeupEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Per ring device of the current or last ring: way and result ("ok" or the error)."""
-        return {
-            "devices": {
-                r["label"]: {"way": r["way"], "result": r["result"]}
-                for r in self.controller.ring_results.values()
-            }
-        }
+        devices: dict[str, dict[str, Any]] = {}
+        for r in self.controller.ring_results.values():
+            # One row per phone: two phones with the same name get "iPhone", "iPhone (2)".
+            label, n = r["label"], 1
+            while label in devices:
+                n += 1
+                label = f"{r['label']} ({n})"
+            devices[label] = {"way": r["way"], "result": r["result"]}
+        return {"devices": devices}

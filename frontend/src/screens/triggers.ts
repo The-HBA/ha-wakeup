@@ -11,7 +11,7 @@ import { listWords, plural, whenText } from "../format";
 import { heldBy, missingTwin } from "../held";
 import { icon } from "../icons";
 import { section, segments, stepper } from "../ui";
-import { placeName, triggerIcon, triggerReads, triggers } from "../words";
+import { isTimerConfig, placeName, triggerIcon, triggerReads, triggers } from "../words";
 
 const PREVIEW_PAUSE_MS = 500;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|^\d{2}:\d{2}(:\d{2})?$/;
@@ -245,6 +245,10 @@ export function openTrigger(app: WakeupApp, index: number | null, preset: { plac
     if (c.kind === "entity_time") {
       draft.entity = c.entity;
       draft.attribute = c.attribute ?? "";
+    } else if (isTimerConfig(c.trigger)) {
+      // The "A timer finishes" form comes with P6.S4; until then the timer shows in the entity box.
+      draft.entity = c.trigger.target.entity_id[0] ?? "";
+      draft.timer = c.trigger;
     } else {
       const t = c.trigger;
       draft.orig = t;
@@ -270,6 +274,8 @@ function draftTrigger(d: TrigDraft, place: string | null): WithoutId<TriggerConf
   if (!label || !d.entity) return null;
   const base = { ...(d.id ? { id: d.id } : {}), label, place };
   if (d.kind === "entity_time") return { ...base, kind: "entity_time", entity: d.entity, attribute: d.attribute || null };
+  // Never turn a timer trigger into a state trigger on the timer (it would never fire).
+  if (d.timer && d.timer.target.entity_id[0] === d.entity) return { ...base, kind: "event", trigger: d.timer };
   let trigger: EventTriggerConfig;
   // Keep what the form does not show (from, more entities, the other bound, seconds) when unchanged.
   // Only when it still reads the same first entity (a `from` state belongs to that entity).

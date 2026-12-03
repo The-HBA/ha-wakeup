@@ -47,7 +47,11 @@ KIND_ENTITY_TIME = "entity_time"
 KIND_EVENT = "event"
 TRIGGER_KINDS = (KIND_ENTITY_TIME, KIND_EVENT)
 # Event trigger platforms the view offers; others are refused.
-EVENT_PLATFORMS = ("state", "numeric_state")
+EVENT_PLATFORMS = ("state", "numeric_state", "timer.finished", "timer_list.timer_finished")
+# Timer triggers (v0.6, #62): new-style, a target of entities of one domain, no options;
+# every finish rings (no once-per-day rule). Timer lists need HA 2026.12 or newer.
+TIMER_PLATFORMS = {"timer.finished": "timer", "timer_list.timer_finished": "timer_list"}
+PLATFORM_TIMER_LIST = "timer_list.timer_finished"
 
 WHEN_CLOCK = "clock"
 WHEN_TRIGGER = "trigger"
@@ -118,7 +122,10 @@ class EntityTimeTrigger(TypedDict):
 
 
 class EventTrigger(TypedDict):
-    """A Home Assistant trigger (state or numeric_state) whose firing starts the alarm."""
+    """A Home Assistant trigger (state, numeric_state, or a timer finishing) whose firing starts the alarm.
+
+    A timer trigger's config is ``{platform: "timer.finished" | "timer_list.timer_finished",
+    target: {entity_id: [..]}, options: {}}``."""
 
     id: str
     label: str
@@ -408,8 +415,10 @@ def _trigger_body(trigger: Any) -> dict[str, Any]:
     if kind == KIND_EVENT:
         config = _mapping(data.get("trigger"), f"{where} trigger")
         platform = config.get("platform", config.get("trigger"))
+        if platform in TIMER_PLATFORMS:
+            return {"id": trigger_id, "label": label, "place": place, "kind": kind, "trigger": _timer_config(config, platform, where)}
         if platform not in EVENT_PLATFORMS:
-            raise _fail(where, f"only {' and '.join(EVENT_PLATFORMS)} triggers are offered, not {platform!r}")
+            raise _fail(where, f"only state and numeric_state triggers, or a timer finishing, are offered, not {platform!r}")
         entity_ids = config.get("entity_id")
         if isinstance(entity_ids, str):
             entity_ids = [entity_ids]
@@ -419,6 +428,35 @@ def _trigger_body(trigger: Any) -> dict[str, Any]:
             _entity(entity_id, f"{where} entity_id")
         return {"id": trigger_id, "label": label, "place": place, "kind": kind, "trigger": copy.deepcopy(config)}
     raise _fail(where, f"unknown kind {kind!r}")
+
+
+def _timer_config(config: dict[str, Any], platform: str, where: str) -> dict[str, Any]:
+    """A timer trigger's config in its stored shape: entities of the platform's domain only, no
+    other target kinds, no options (HA fills ``behavior: each``; the deprecated values are never written)."""
+    extra = set(config) - {"platform", "trigger", "target", "options"}
+    if extra:
+        raise _fail(where, f"a timer trigger takes no {', '.join(sorted(extra))}")
+    target = _mapping(config.get("target"), f"{where} target")
+    if set(target) - {"entity_id"}:
+        raise _fail(where, "a timer trigger's target is entities only")
+    entity_ids = target.get("entity_id")
+    if isinstance(entity_ids, str):
+        entity_ids = [entity_ids]
+    if not isinstance(entity_ids, list) or not entity_ids:
+        raise _fail(where, "the trigger needs an entity_id")
+    domain = TIMER_PLATFORMS[platform]
+    checked = [_entity(e, f"{where} entity_id", (domain,)) for e in entity_ids]
+    if config.get("options") not in (None, {}):
+        raise _fail(where, "a timer trigger takes no options")
+    return {"platform": platform, "target": {"entity_id": checked}, "options": {}}
+
+
+def is_timer_trigger(trigger: dict[str, Any] | None) -> bool:
+    """True for an event trigger on a timer finishing: every finish rings (no once-per-day rule)."""
+    if not trigger or trigger.get("kind") != KIND_EVENT:
+        return False
+    config = trigger.get("trigger") or {}
+    return config.get("platform", config.get("trigger")) in TIMER_PLATFORMS
 
 
 # ----- places (v0.4: objects made by the user, RULES.md 16) -----

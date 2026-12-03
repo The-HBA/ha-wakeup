@@ -75,6 +75,7 @@ from .const import (
     S_LAST_FIRED,
     S_OCCURRENCE,
     S_PENDING,
+    S_PENDING_DETAIL,
     S_PLACE,
     S_PLANNED,
     S_PLANNED_VALUE,
@@ -146,6 +147,8 @@ class RingState:
     assumed: bool = False
     # Restored while snoozed: the ring loop starts when the snooze ends.
     needs_loop: bool = False
+    # What rang it beside its name: a timer trigger's "Kitchen timer finished" (v0.6, #72), else None.
+    detail: str | None = None
     unsubs: list[CALLBACK_TYPE] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -168,6 +171,7 @@ class RingState:
             "devices": self.devices,
             "snooze_on": self.snooze_on,
             "assumed": self.assumed,
+            "detail": self.detail,
         }
 
     @classmethod
@@ -199,6 +203,7 @@ class RingState:
                 devices=[dict(d) for d in devices] if isinstance(devices, list) else None,
                 snooze_on=data.get("snooze_on", True) is not False,
                 assumed=bool(data.get("assumed")),
+                detail=str(data["detail"]) if data.get("detail") else None,
             )
         except (KeyError, TypeError, ValueError):
             return None
@@ -459,6 +464,7 @@ class PersonController:
         now = dt_util.now()
         last = self.settings.setdefault(S_LAST_FIRED, {})
         pending = self.settings.setdefault(S_PENDING, {})
+        details = self.settings.setdefault(S_PENDING_DETAIL, {})
         missed: list[tuple[datetime, str]] = []
         for key, iso in previous.items():
             when = dt_util.parse_datetime(iso)
@@ -471,6 +477,7 @@ class PersonController:
                 # Missed too long ago to ring: a once alarm must not ring a day late.
                 last[key] = iso
                 pending.pop(alarm_id, None)
+                details.pop(alarm_id, None)
                 self._after_ring(alarm_id)
         if not missed:
             self.hub.store.async_save()
@@ -481,7 +488,10 @@ class PersonController:
             last[other] = previous[other]
             other_id = other.split(":", 1)[1]
             pending.pop(other_id, None)
+            if other != key:
+                details.pop(other_id, None)
             self._after_ring(other_id)
+        detail = details.pop(key.split(":", 1)[1], None)
         self.hub.store.async_save()
         alarm = self.alarm(key.split(":", 1)[1])
         if alarm is not None:
@@ -491,7 +501,7 @@ class PersonController:
                 self.alarm_name(alarm),
                 when,
             )
-            await self._async_occur(alarm, when)
+            await self._async_occur(alarm, when, detail)
         if not self._stopped:
             self.async_reschedule()
 
@@ -849,9 +859,12 @@ class PersonController:
         self.held = {}
         pending = self.settings.setdefault(S_PENDING, {})
         known = {a[ALARM_ID] for a in self.alarms}
-        for records in (pending, self.settings.setdefault(S_OCCURRENCE, {})):
+        details = self.settings.setdefault(S_PENDING_DETAIL, {})
+        for records in (pending, details, self.settings.setdefault(S_OCCURRENCE, {})):
             for alarm_id in [a for a in records if a not in known]:
                 records.pop(alarm_id)  # the alarm was deleted
+        for alarm_id in [a for a in details if a not in pending]:
+            details.pop(alarm_id)  # its wait was dropped
         for alarm in self.alarms:
             alarm_id = alarm[ALARM_ID]
             key = alarm_key(alarm_id)
@@ -993,12 +1006,16 @@ class PersonController:
         return _fire
 
     @callback
-    def async_event_fired(self, trigger_id: str) -> None:
-        """An event trigger fired: each enabled alarm on it whose day and window allow now waits out its offset."""
+    def async_event_fired(self, trigger_id: str, detail: str | None = None) -> None:
+        """An event trigger fired: each enabled alarm on it whose day and window allow now waits out its offset.
+
+        A timer trigger (v0.6): every finish rings, so the once-per-day-and-window rule is skipped;
+        ``detail`` (the timer's name) is kept beside the wait and said by the ring."""
         if self._stopped:
             return
         now = dt_util.now()
         pending = self.settings.setdefault(S_PENDING, {})
+        details = self.settings.setdefault(S_PENDING_DETAIL, {})
         last = self.settings.setdefault(S_LAST_FIRED, {})
         due: list[str] = []
         added = False
@@ -1007,18 +1024,29 @@ class PersonController:
             trigger = self.alarm_trigger(alarm)
             if trigger is None or trigger["id"] != trigger_id or not self._alarm_active(alarm_id):
                 continue
-            if alarm_id in pending or (self.ring is not None and self.ring.alarm == alarm_id):
-                continue  # a second firing while it waits or rings is ignored
+            key = alarm_key(alarm_id)
+            if (
+                alarm_id in pending
+                or (self.ring is not None and self.ring.alarm == alarm_id)
+                or any(k == key for k, _fire in self._in_flight)
+            ):
+                continue  # a second firing while it waits, starts ringing or rings is ignored
             if now.weekday() not in self.alarm_days(alarm):
                 continue
             start = window_start(now, alarm.get("window"))
             if start is None:
                 continue
             previous = dt_util.parse_datetime(str(last.get(alarm_key(alarm_id)) or ""))
-            if previous is not None and previous >= start:
-                continue  # rings at most once per day and window
+            if previous is not None and previous >= start and not model.is_timer_trigger(trigger):
+                continue  # rings at most once per day and window (a flapping sensor); a timer every finish
             fire = now + timedelta(minutes=max(self.alarm_when(alarm)["offset"], 0))
+            if previous is not None and fire <= previous:
+                fire = previous + timedelta(microseconds=1)  # a fire time is rung once (S_LAST_FIRED)
             pending[alarm_id] = fire.isoformat()
+            if detail:
+                details[alarm_id] = detail
+            else:
+                details.pop(alarm_id, None)
             added = True
             _LOGGER.debug("%s: %s fired; %s rings at %s", self.name, trigger_id, alarm_id, fire)
             if fire <= now:
@@ -1031,7 +1059,8 @@ class PersonController:
             alarm = self.alarm(alarm_id)
             if alarm is None:
                 continue
-            item = Planned(alarm_key(alarm_id), now, self.alarm_name(alarm), KIND_TRIGGER, alarm_id)
+            fire = dt_util.parse_datetime(str(pending.get(alarm_id) or "")) or now
+            item = Planned(alarm_key(alarm_id), fire, self.alarm_name(alarm), KIND_TRIGGER, alarm_id)
             self.hub.entry.async_create_task(self.hass, self._async_fire(item), "wakeup event alarm")
 
     async def _async_fire(self, item: Planned) -> None:
@@ -1068,14 +1097,16 @@ class PersonController:
             return  # deleted or switched off meanwhile
         self.settings.setdefault(S_LAST_FIRED, {})[key] = item.fire.isoformat()
         self.settings.setdefault(S_PENDING, {}).pop(item.alarm_id, None)
+        detail = self.settings.setdefault(S_PENDING_DETAIL, {}).pop(item.alarm_id, None)
         self._after_ring(item.alarm_id)
         self.hub.store.async_save()
-        await self._async_occur(alarm, item.fire)
+        await self._async_occur(alarm, item.fire, detail)
         if not self._stopped:
             self.async_reschedule()
 
-    async def _async_occur(self, alarm: dict[str, Any], fire: datetime) -> None:
-        """At T: the first check (unless an earlier one of this occurrence was made), then the ring."""
+    async def _async_occur(self, alarm: dict[str, Any], fire: datetime, detail: str | None = None) -> None:
+        """At T: the first check (unless an earlier one of this occurrence was made), then the ring
+        (``detail``: a timer trigger's name, said by the ring)."""
         alarm_id = alarm[ALARM_ID]
         occurrences = self.settings.setdefault(S_OCCURRENCE, {})
         occurrence = occurrences.get(alarm_id)
@@ -1117,7 +1148,7 @@ class PersonController:
             return
         kind = KIND_CLOCK if (alarm.get("when") or {}).get("kind") == model.WHEN_CLOCK else KIND_TRIGGER
         rang = await self.async_ring(
-            name, kind, self.alarm_setting(alarm_id, A_SOUND), alarm_id=alarm_id, assumed=assumed
+            name, kind, self.alarm_setting(alarm_id, A_SOUND), alarm_id=alarm_id, assumed=assumed, detail=detail
         )
         occurrence["rang"] = rang
         self.hub.store.async_save()
@@ -1242,6 +1273,7 @@ class PersonController:
         alarm_id: str | None = None,
         only_device: str | None = None,
         assumed: bool = False,
+        detail: str | None = None,
     ) -> bool:
         """Start ringing now. Returns True when it rang.
 
@@ -1250,7 +1282,7 @@ class PersonController:
         """
         async with self._ring_lock:
             return await self._async_ring(
-                name, kind, alarm_sound, alarm_id, only_device if kind == KIND_TEST else None, assumed
+                name, kind, alarm_sound, alarm_id, only_device if kind == KIND_TEST else None, assumed, detail
             )
 
     async def _async_ring(
@@ -1261,6 +1293,7 @@ class PersonController:
         alarm_id: str | None,
         only_device: str | None,
         assumed: bool,
+        detail: str | None = None,
     ) -> bool:
         if self._stopped:
             return False
@@ -1328,6 +1361,7 @@ class PersonController:
             devices=[dict(d) for d in devices] if devices is not None else None,
             snooze_on=bool(snooze.get("enabled", True)),
             assumed=assumed and not is_test,
+            detail=detail if not is_test else None,
         )
         self.last_end_reason = None
         self._arm_deadline()
@@ -1346,6 +1380,7 @@ class PersonController:
                 "alarm_id": alarm_id if not is_test else None,
                 "kind": kind,
                 "trigger": self.hub.triggers.name(trigger) if trigger else None,
+                "detail": self.ring.detail,
                 "ring_id": self.ring.ring_id,
             },
         )
@@ -1593,6 +1628,7 @@ class PersonController:
             "alarm": ring.name,
             "alarm_id": ring.alarm,
             "kind": ring.kind,
+            "detail": ring.detail,
             "started": ring.started.isoformat(),
             "deadline": ring.deadline.isoformat() if ring.deadline else None,
             "snoozes": ring.snoozes,

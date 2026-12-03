@@ -57,7 +57,7 @@ PERSON_KEYS = {
 ASLEEP_VIEW = {"config", "place", "text", "error", "places"}  # v0.5 (P5.S5)
 RING = {
     "ring_id", "name", "alarm", "kind", "started", "deadline", "snooze_on", "snoozes", "snooze_limit",
-    "snoozes_left", "snoozed_until", "snooze_minutes", "devices",
+    "snoozes_left", "snoozed_until", "snooze_minutes", "detail", "devices",
 }  # fmt: skip
 NEXT = {"time", "name", "kind", "trigger", "alarm_id", "estimated", "devices"}
 DEFAULTS = {"place", "ring_duration", "snooze_on", "snooze_minutes", "snooze_limit", "ring_when_unknown", "alarms_on"}

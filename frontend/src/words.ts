@@ -1,6 +1,6 @@
 /** Lookups and words shared by the screens: triggers, actions and alarms in plain words. */
 import type { Draft, WakeupApp } from "./app";
-import type { ActionConfig, ActionKind, AlarmView, Person, PlaceView, TriggerConfig, TriggerView, Weekday } from "./types";
+import type { ActionConfig, ActionKind, AlarmView, EventTriggerConfig, Person, PlaceView, TimerTriggerConfig, TriggerConfig, TriggerView, Weekday } from "./types";
 import type { IconName } from "./icons";
 import { entityName } from "./entity-picker";
 import { clock, daysOf, minutesText, offsetText, plural, two, weekdayOf } from "./format";
@@ -29,12 +29,20 @@ export function triggerIcon(config: TriggerConfig): IconName {
   return config.entity.startsWith("sun.") ? "sun" : "clock";
 }
 
-/** "Time from sensor.city_a_fajr_prayer" or "When Outdoor light goes above 2000 lx". */
+/** A timer finishing (v0.6): a timer helper or a timer list. */
+export function isTimerConfig(t: EventTriggerConfig | TimerTriggerConfig): t is TimerTriggerConfig {
+  return t.platform === "timer.finished" || t.platform === "timer_list.timer_finished";
+}
+
+/** "Time from sensor.city_a_fajr_prayer", "When Outdoor light goes above 2000 lx" or "When Kitchen timer finishes". */
 export function triggerReads(app: WakeupApp, config: TriggerConfig): string {
   if (config.kind === "entity_time") {
     return `Time from ${config.entity}${config.attribute ? `, ${config.attribute}` : ""}`;
   }
   const t = config.trigger;
+  if (isTimerConfig(t)) {
+    return `When ${t.target.entity_id.map((e) => entityName(app.hass, e)).join(" or ")} finishes`;
+  }
   const entity = Array.isArray(t.entity_id) ? t.entity_id[0] : t.entity_id;
   const name = entityName(app.hass, entity ?? "");
   const unit = app.hass?.states?.[entity ?? ""]?.attributes.unit_of_measurement;

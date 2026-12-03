@@ -55,6 +55,7 @@ from .const import (
     WEEKDAYS,
 )
 from .targets import device_ref
+from .triggers import timer_value
 
 if TYPE_CHECKING:
     from .controller import PersonController
@@ -163,6 +164,11 @@ def trigger_view(
         "error": hub.triggers.errors.get(trigger["id"]),
         "used_by": _used_by(hub, trigger["id"], set(hub.controllers) if visible is None else visible),
     }
+    if model.is_timer_trigger(trigger):
+        value, error = timer_value(hass, trigger)
+        view["value"] = value
+        view["error"] = view["error"] or error
+        return view
     if trigger["kind"] != model.KIND_ENTITY_TIME:
         return view
     state = hass.states.get(trigger["entity"])
@@ -508,6 +514,18 @@ def phone_os(hass: HomeAssistant, device: dict[str, Any]) -> str | None:
     return None
 
 
+def _device_result(c: PersonController, key: str) -> str | None:
+    """A ring device's last result: "ok", the error, or per phone "Alex Tablet: offline" for the
+    phones of a device that stands for several (errors only, joined; "ok" when all rang)."""
+    rows = [(k, r) for k, r in c.ring_results.items() if r.get("device", k) == key]
+    if not rows:
+        return None
+    if len(rows) == 1 and rows[0][0] == key:
+        return rows[0][1]["result"]
+    errors = [f"{r['label']}: {r['result']}" for _k, r in rows if r["result"] != "ok"]
+    return "; ".join(errors) if errors else "ok"
+
+
 def _devices(c: PersonController) -> list[dict[str, Any]]:
     hass = c.hass
     sounds = c.hub.sounds
@@ -516,7 +534,7 @@ def _devices(c: PersonController) -> list[dict[str, Any]]:
         ref = device_ref(device)
         target = TARGETS.get(target_lookup.target_domain(device), "person")
         sound = c.map_value(S_RING_SOUND, ref, SOUND_RANDOM)
-        result = c.ring_results.get(device.get("id") or ref)
+        result = _device_result(c, device.get("id") or ref)
         devices.append(
             {
                 "id": device["id"],
@@ -528,7 +546,7 @@ def _devices(c: PersonController) -> list[dict[str, Any]]:
                 "on": bool(c.map_value(S_RING_ON, ref, True)),
                 "sound": sound if sound in sounds else SOUND_RANDOM,
                 "volume": c.device_volume(ref),
-                "result": result["result"] if result else None,
+                "result": result,
             }
         )
     return devices
@@ -543,6 +561,7 @@ def _ring(c: PersonController) -> dict[str, Any] | None:
         "name": ring.name,
         "alarm": ring.alarm,
         "kind": ring.kind if ring.kind in (KIND_CLOCK, KIND_TEST) else KIND_TRIGGER,
+        "detail": ring.detail,
         "started": _iso(ring.started),
         "deadline": _iso(ring.deadline),
         "snooze_on": ring.snooze_on,

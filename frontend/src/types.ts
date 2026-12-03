@@ -172,6 +172,18 @@ export type EventTriggerConfig =
       for?: Duration;
     };
 
+/**
+ * A timer finishing (v0.6, #62): a timer helper (HA 2026.8 and newer) or a timer list, a voice
+ * satellite's timers (HA 2026.12 and newer; saving one on an older HA is refused with
+ * "Timer lists need Home Assistant 2026.12 or newer"). Entities of the platform's domain only,
+ * no options. Every finish rings (no once-per-day rule); days and a window still apply.
+ */
+export interface TimerTriggerConfig {
+  platform: "timer.finished" | "timer_list.timer_finished";
+  target: { entity_id: string[] };
+  options: Record<string, never>;
+}
+
 /** A place made by the user; triggers and the person's place hold its id (RULES.md 16). */
 export interface Place {
   id: string;
@@ -196,7 +208,7 @@ export interface EventTrigger {
   /** A place id, or null. */
   place: string | null;
   kind: "event";
-  trigger: EventTriggerConfig;
+  trigger: EventTriggerConfig | TimerTriggerConfig;
 }
 
 /** One trigger of the hub's options (`wakeup/triggers/set` sends the full list). */
@@ -390,7 +402,11 @@ export interface TriggerView {
   /** The next trigger time (entity time), or null (unknown, or an event trigger). */
   next: string | null;
   estimated: boolean;
-  /** The entity's value as read, or null. */
+  /**
+   * The entity's value as read (entity time: ISO), or null. A timer trigger: a timer helper's
+   * "running, finishes 14:32", "paused" or "idle"; a timer list's "2 running" (several
+   * entities: "Name: value" joined by ", "). An event trigger's `next` stays null.
+   */
   value: string | null;
   /** Why there is no time ("entity not found", "unavailable"), or null. */
   error: string | null;
@@ -533,6 +549,9 @@ export interface Ring {
   snoozes_left: number;
   snoozed_until: string | null;
   snooze_minutes: number;
+  /** What rang it: a timer trigger's "Kitchen timer finished" or "Pasta: Kitchen speaker finished"; else null. */
+  detail: string | null;
+  /** Labels of what rang: the ring devices, or each phone of a device that stands for several. */
   devices: string[];
 }
 

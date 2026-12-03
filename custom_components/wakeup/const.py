@@ -130,6 +130,8 @@ S_FADE: Final = "fade"
 S_RAMPS: Final = "ramps"
 S_OCCURRENCE: Final = "occurrence"
 S_PENDING: Final = "pending"
+# A timer trigger's name kept beside its pending fire (v0.6): {alarm id: "Kitchen timer finished"}.
+S_PENDING_DETAIL: Final = "pending_detail"
 S_DELETED: Final = "deleted_alarms"
 S_VOLUME: Final = "volume"
 # Deleted alarms kept per person for the Restore button, newest last.

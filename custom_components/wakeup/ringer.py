@@ -73,7 +73,8 @@ class RingLoop:
         self.targets: list[ways.Target] = []
         self.script_runs: list[ScriptRun] = []
         self._pending: list[DevicePlan] = []  # devices that could not be resolved yet
-        # Per ring device id: label, way, result ("ok" or the error), rang (at least once).
+        # Per row: device (the ring device id), label, way, result ("ok" or the error), rang (at
+        # least once). A row is a ring device, or one phone of a device that stands for several.
         self.results: dict[str, dict[str, Any]] = {}
         self._timers: dict[int, CALLBACK_TYPE] = {}
         self._last_sent: dict[int, Any] = {}
@@ -89,8 +90,8 @@ class RingLoop:
 
     @property
     def targets_ok(self) -> int:
-        """Ring devices that rang at least once in this ring."""
-        return sum(1 for r in self.results.values() if r["rang"])
+        """Ring devices that rang at least once in this ring (a device with several phones counts once)."""
+        return len({r["device"] for r in self.results.values() if r["rang"]})
 
     @property
     def _current(self) -> bool:
@@ -112,13 +113,26 @@ class RingLoop:
             time=dt_util.now().strftime("%H:%M"),
             snoozes_left=ring.snoozes_left if ring else 0,
             snooze_minutes=ring.snooze_minutes if ring else 0,
+            detail=ring.detail if ring else None,
         )
 
-    def _record(self, key: str, label: str, way: str, error: str | None) -> None:
-        # "rang" stays true once any target of the device rang (a person with two phones).
-        old = self.results.get(key)
-        rang = error is None or bool(old and old["rang"])
-        self.results[key] = {"label": label, "way": way, "result": error or "ok", "rang": rang}
+    def _row(self, index: int) -> str:
+        """The result row of a target: its ring device, or one phone of a device with several."""
+        target = self.targets[index]
+        if sum(1 for t in self.targets if t.key == target.key) == 1:
+            return target.key
+        return f"{target.key}/{target.service or target.entity or index}"
+
+    def _record(self, key: str, label: str, way: str, error: str | None, row: str | None = None) -> None:
+        """One result: per phone row when ``row`` differs from the ring device ``key``, else for
+        the device. A device row and its phone rows replace each other; "rang" stays true once
+        any of them rang."""
+        row = row or key
+        old = [k for k, r in self.results.items() if r["device"] == key and (k == row or (row == key) != (k == key))]
+        rang = error is None or any(self.results[k]["rang"] for k in old)
+        for k in old:
+            self.results.pop(k)
+        self.results[row] = {"device": key, "label": label, "way": way, "result": error or "ok", "rang": rang}
 
     @callback
     def _publish(self) -> None:
@@ -307,7 +321,7 @@ class RingLoop:
                 return
             if error:
                 _LOGGER.warning("%s: %s could not ring: %s", self.controller.name, target.label, error)
-            self._record(target.key, target.label, target.way, error)
+            self._record(target.key, target.label, target.way, error, self._row(index))
             self._last_sent[index] = dt_util.utcnow()
             self._seen_playing[index] = False
             if kind != ways.ROUND_START:
