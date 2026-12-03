@@ -4,21 +4,23 @@ A Home Assistant integration for per-person wake-up alarms. It decides when each
 
 - **Alarms** per person, each fully its own: a clock time, or a **trigger** plus an offset ("15 minutes before Fajr", "10 minutes after sunrise", "5 minutes after the bedroom door opens"); repeat days; and per alarm the ring devices, sounds, ring length, snooze, asleep conditions and actions.
 - **Triggers**: named time sources you build from any entity: a timestamp entity (a prayer-time sensor, `sun.sun`'s next sunrise, an `input_datetime`, a phone's next-alarm sensor), or something that happens (a state change, a number passing a value). No prayer code is built in: prayer alarms are triggers on the core Islamic Prayer Times sensors.
-- **Actions**: any entity, with its own offset before or after the alarm: lights on (optionally fading in like a sunrise), covers opened slowly, a climate set, a switch on or off, a button pressed, a script or a scene.
-- **Asleep conditions**: an alarm rings only while its conditions say the person is asleep (a focus or sleep mode, bed occupancy, at home, the AC on, a time window), all or any of them; each person has a default set.
-- **Places**: triggers can belong to a place; changing the person's place (by hand or from an automation) moves their alarms to that place's triggers, so travelling is one change.
+- **Actions**: what to do around an alarm: lights on (optionally fading in like a sunrise), covers opened slowly, a climate set, a switch on or off, a button pressed, a script or a scene, or **any Home Assistant action**. Each alarm chooses its actions and sets, per action, when it runs (minutes before or after the alarm), whether only while asleep, and its conditions.
+- **Asleep conditions**: an alarm rings only while its conditions say the person is asleep (a focus or sleep mode, bed occupancy, at home, the AC on, a time window), all or any of them. Each person keeps named **condition sets** ("Asleep", "Weekend", ...); an alarm uses the default set, a named set or its own. A state condition offers the entity's real states.
+- **Places**: you make the places ("City A", "City B") and give triggers a place; changing the person's place (by hand or from an automation) moves each alarm to the trigger of the same name in the new place, so travelling is one change. An alarm with no such trigger there is **held**: off while the person is there, on again when they return.
+- **Who sees what**: in the view, admins see and change everyone's alarms; other users see and change only their own (shared screens such as a bedside tablet can be allowed to see everyone).
+- **A setup flow** on first use walks through the person, a first alarm, where it rings, actions and settings; it can be skipped and run again.
 - A **way of alarming** per ring device: iPhone critical alert, Android alarm (optionally opening the Wake-up view), a sound on a media player, a spoken message (TTS), a siren, an Alexa announcement or Alexa sound, or your own script.
 - Snooze and stop from the phone's notification buttons, the Wake-up view, buttons, services or events.
 - Sounds in one folder of your local media, uploaded, renamed and deleted from the view, with an iPhone copy made for you.
-- The **Wake-up view**: one screen with the tabs Alarms, Triggers, Actions, Devices, Sounds and Settings, as a sidebar page and as a dashboard card.
+- The **Wake-up view**: one screen with the tabs Alarms, Devices (with Sounds), Triggers, Actions and Settings, as a sidebar page and as a dashboard card.
 
 Everything is set up from the Home Assistant UI: no YAML configuration. The everyday settings are also entities (each alarm's on/off, time, trigger, offset, repeat and sound, and the person's defaults), so native dashboard cards and automations can show and change them.
 
 ## How it works
 
-One Wake-up entry holds the home's settings and its triggers. Each person is added as a sub-entry, which creates one device with an entity for every everyday setting and one set of entities per alarm. The person's ring devices, actions, default asleep conditions and alarms are kept in the sub-entry and edited in the view.
+One Wake-up entry holds the home's settings and its triggers. Each person is added as a sub-entry, which creates one device with an entity for every everyday setting and one set of entities per alarm. The person's ring devices, actions, condition sets and alarms are kept in the sub-entry and edited in the view.
 
-For each alarm Wake-up computes the next fire time T: the clock time, or the trigger's time plus the alarm's offset. Actions with a negative offset run before T, but only while the alarm's conditions say asleep. At T, if the person is asleep, Wake-up runs the actions due at T, marks the person as ringing with a fresh `ring_id`, fires the event `wakeup_alarm` and rings each of the alarm's devices in that device's way of alarming. It repeats the ring until the person wakes up, stops it, or the ring length ends, pauses during a snooze, and sends phones a last note when the ring ends. Actions with a positive offset run after T (by default whether or not the alarm rang, for example a coffee maker). Stop and snooze are kept as entity states (the Ringing sensor and the Alarm state sensor), so dashboards and scripts can follow them.
+For each alarm Wake-up computes the next fire time T: the clock time, or the trigger's time (in the person's place) plus the alarm's offset. The alarm's actions with a negative offset run before T, by default only while the alarm's conditions say asleep. At T, if the person is asleep, Wake-up runs the actions due at T, marks the person as ringing with a fresh `ring_id`, fires the event `wakeup_alarm` and rings each of the alarm's devices in that device's way of alarming. It repeats the ring until the person wakes up, stops it, or the ring length ends, pauses during a snooze, and sends phones a last note when the ring ends. The alarm's actions with a positive offset run after T (by default whether or not the alarm rang, for example a coffee maker). Stop and snooze are kept as entity states (the Ringing sensor and the Alarm state sensor), so dashboards and scripts can follow them.
 
 ## Requirements
 
@@ -39,6 +41,23 @@ Wake-up is installed from the Home Assistant Marketplace (HACS) as a custom repo
 
 Manual installation: copy `custom_components/wakeup` into the `custom_components` folder of your configuration directory and restart Home Assistant.
 
+## Upgrading from 0.3
+
+**Make a backup first** (Settings > System > Backups). Version 0.4 moves the stored settings to a new format (config entry version 4) when it starts. Version 0.3 cannot read them: going back to 0.3 means restoring that backup.
+
+The upgrade keeps every alarm and every action at the same times, under the same conditions and with the same entity IDs, except the alarms listed below as held or following another trigger (a repair lists them). What it does:
+
+- **Places become things of their own.** One place is made for each place name your triggers had (for example "City A" and "City B"); triggers keep their IDs and point at their place. The person's place stays the same place (a place name no trigger had becomes no place, which is what 0.3 rang for anyway). Places are now added, renamed and deleted in the Triggers tab, and a rename changes nothing else.
+- **Trigger labels are unique per place, ignoring case.** If one place had "Fajr" and "FAJR", the later one becomes "FAJR (2)".
+- **Held alarms.** In 0.3 an alarm whose person was in a place without a trigger of the same name rang on its chosen trigger in the other place. In 0.4 such an alarm is **held**: off while the person is there (the Alarms tab says why in red, its `{alarm} next` sensor is `unknown` with the attribute `held`), and on again by itself when the person returns or you add the missing trigger. Its switch keeps your choice. Counterparts now also match labels ignoring case and surrounding spaces, so an alarm can follow "fajr " where 0.3 kept its own trigger.
+- **The upgrade tells you.** Every alarm that is held or now follows another trigger, and every person left with no place, is listed in a repair (Settings > System > Repairs, "Wake-up 0.4: some alarms changed with the upgrade"; only when something changed) and in the log. Dismiss it when you have checked them.
+- **Actions: the timing moves to the alarm.** In 0.3 an action had its own offset, "When" and conditions, and an alarm could override the offset. In 0.4 each alarm's entry for an action holds them: every entry gets the alarm's override, else the action's offset, plus the action's "When" and a copy of its conditions. The actions in the Actions tab keep only what they do. Change an action's time in the alarm editor.
+- **Conditions become a library.** The person's default asleep conditions become the condition set "Asleep", the default set. Alarms that used the default keep using it; alarms with their own conditions keep them as "Custom for this alarm".
+- **Deleted alarms** (the trash) are upgraded the same way, so Restore deleted alarm still works.
+- No entity is removed or renamed. The select "Place" shows the place names as before.
+
+The upgrade can stop and run again at any point without harm (each step gives the same result the second time; until it finishes, each person's 0.3 values are kept beside the new ones). After it, open the view, check the repair and each alarm's next time in the Alarms tab, and keep the home's old alarms on until you trust the new ones.
+
 ## Upgrading from 0.2
 
 **Make a backup first** (Settings > System > Backups). Version 0.3 moves the stored settings to a new format (config entry version 3) when it starts. Version 0.2 cannot read them: going back to 0.2 means restoring that backup.
@@ -56,6 +75,8 @@ The upgrade keeps every alarm ringing at the same times, the same entity IDs whe
 
 The upgrade can stop and run again at any point without harm (each step gives the same result the second time). After it, open the view, check each alarm's next time in the Alarms tab, and keep the home's old alarms on until you trust the new ones.
 
+Upgrading from 0.2 straight to 0.4 works in one go: the steps above, then those of [Upgrading from 0.3](#upgrading-from-03) (a migrated wake group's offset, "When" and conditions land in each alarm's entry for it).
+
 Upgrading from 0.1 works the same way, in one go: the 0.1 settings first take the 0.2 shape (every ring device and wake group keeps calling the 0.1 ringing and wake-actions scripts, `script.wake_up` and `script.wake_lights` by default), then the steps above. Make a backup first here too.
 
 ## Setup
@@ -69,13 +90,24 @@ Upgrading from 0.1 works the same way, in one go: the 0.1 settings first take th
 | Default TTS engine | The `tts` entity used by ring devices of the way TTS that choose none (optional). |
 | Show Wake-up in the sidebar | The Wake-up page in the sidebar (on by default). |
 
-**2. Add people.** In the Wake-up view (as an admin) choose **Add a person**, or on the Wake-up entry choose **Add person** and pick the `person` entity and its ring devices. With no ring device chosen, Wake-up rings all of the person's Companion app phones.
+**2. Open Wake-up in the sidebar.** The first time, the view opens the **setup flow**, six short pages:
 
-**3. Build the rest in the view:** triggers (Triggers tab), actions (Actions tab), ring devices and their ways (Devices tab), the person's place, default asleep conditions and defaults (Settings tab), then alarms (Alarms tab). The person sub-entry's **Reconfigure** keeps the ring devices and each device's way, sounds, volume and repeat.
+1. **Who it is for:** the Home Assistant person (an admin chooses anyone; another user gets their own person, which an admin has to have created in Settings > People and linked to their user). Their Companion app phones become ring devices.
+2. **The Alarms tab**, explained on the real tab.
+3. **The first alarm:** a set time, or a changing time (an existing trigger, or a new one made from a time entity such as a prayer-time sensor). If that time differs by city, choose or make its place. Then the offset.
+4. **Where it rings:** the devices found, and "Add a device".
+5. **Actions** (optional): one action, and when it runs for this alarm.
+6. **Settings:** the person's place, asleep conditions and defaults. Finish.
+
+Each page saves what it made when you press Next, so **Skip setup** keeps every page finished so far, and Back never deletes. The flow opens by itself for a user who has no person yet (for an admin: while the home has no person); **Settings > Run the setup again** starts it again, for example for a second person.
+
+You can also add people without the flow: in the view (as an admin) choose **Add a person**, or on the Wake-up entry choose **Add person** and pick the `person` entity and its ring devices. With no ring device chosen, Wake-up rings all of the person's Companion app phones.
+
+**3. Build the rest in the view:** triggers and places (Triggers tab), actions (Actions tab), ring devices, their ways and the sounds (Devices tab), the person's place, condition sets and defaults (Settings tab), then alarms (Alarms tab). The person sub-entry's **Reconfigure** keeps the ring devices and each device's way, sounds, volume and repeat.
 
 ## Triggers
 
-A trigger is a named time source for alarms, shared by everyone in the home (admins edit them in the **Triggers** tab; everyone can use them). Its name is its label, or "label - place" when it has a place.
+A trigger is a named time source for alarms, shared by everyone in the home, in the **Triggers** tab: everyone can use them and add new ones; changing and deleting them is for admins. Its name is its label, or "label - place" when it has a place.
 
 - **Time from an entity:** the entity's state, or one of its attributes, read as a date and time (timestamp sensors, `sun.sun` with `next_rising` or `next_setting`, an `input_datetime`, a phone's next-alarm sensor) or as a time of day (`input_datetime` without date, `time` entities; every day). The form shows the value it reads and the next time. Alarms on it ring at that time plus their offset (before or after, up to 12 hours).
 - **When something happens:** an entity turns to a state (optionally for some minutes), or a number goes above or below a value. Alarms on it ring that many minutes after it happens (0 or more), optionally only within a time window ("only between 05:00 and 10:00"), at most once per day and window. Such alarms have no known next time.
@@ -86,7 +118,11 @@ A trigger that is used by an alarm cannot be deleted (the view names the alarms)
 
 ## Places
 
-A trigger may belong to a place, for example "Fajr" in "City A" and "Fajr" in "City B". Each person has a place (the select **Place**, also in the Settings tab). An alarm on "Fajr - City A" rings, while the person's place is City B, at "Fajr - City B" with the same offset; if City B has no trigger with that label, it keeps City A's. So when travelling, change the place once (or let an automation set it from a zone), and every prayer alarm follows.
+Places are made by you, in the **Places** card of the Triggers tab (up to 20; anyone can add one, admins rename and delete them). A trigger may belong to a place, for example "Fajr" in "City A" and "Fajr" in "City B" (each on that city's Islamic Prayer Times sensor); a trigger with no place is the same everywhere. Each person has a place (the select **Place**, also in the Settings tab).
+
+An alarm on "Fajr - City A" rings, while the person's place is City B, at its **counterpart** "Fajr - City B" (the same label, ignoring case, and the same kind) with the same offset; the alarm editor says "Follows your place: Fajr - City B". If City B has no such trigger, the alarm is **held**: it is off while the person is in City B (the Alarms tab shows "Off in City B: no Fajr trigger there" in red, and nothing of it runs), and it rings again by itself when the person's place changes back or you add "Fajr" to City B. Its switch keeps your choice the whole time. An alarm already under way (its first action or its ring has started) finishes on its old trigger.
+
+So when travelling, change the place once (or let an automation set it from a zone, see [Services](#services)), and every prayer alarm follows. The Places card shows, per place, its triggers, its people and the labels other places have and it lacks, with **+ Add** to fill them in. Renaming a place changes nothing else; a place still used by a trigger cannot be deleted.
 
 ## Alarms
 
@@ -98,8 +134,8 @@ Each alarm in the **Alarms** tab has:
 | Repeat | Every day, Sun to Thu, Fri and Sat, Mon to Fri, Sat and Sun, once, or chosen days. The day counts by the ring time (Midnight at 23:50 plus 15 minutes rings on the next day). A "once" alarm switches itself off after ringing. |
 | Rings on | The ring devices for this alarm, each with its own sound; default: the person's enabled devices. |
 | Ring and snooze | Ring length (5 to 60 minutes in steps of 5, or Indefinite), snooze on or off, its minutes and how many times; and the alarm's sound. Default: the person's settings (30 minutes; snooze 5 minutes, 3 times). |
-| Asleep when | The alarm's own conditions; default: the person's set. |
-| Actions | The person's actions this alarm runs, each with its own offset or the action's default. |
+| Asleep when | The person's default condition set, one of their named sets, or the alarm's own ("Custom for this alarm"; **Save as a named set** keeps it in the library). |
+| Actions | The person's actions this alarm runs, each with its own time (minutes before or after the alarm), "When" and conditions (see [Actions](#actions)). **+ Add action** adds one at the alarm's time; **Copy actions from another alarm** copies that alarm's actions with their times and conditions. |
 
 Every setting left at its default follows the person's setting when that changes; the editor shows the value with "Default" beside it. Deleted alarms are kept (the last 10 per person); **Restore deleted alarm** brings back the newest with its entity IDs and values.
 
@@ -114,7 +150,9 @@ An alarm rings only when its conditions say the person is asleep. A condition se
 - **At a place (zone):** a person is in a zone, for example `person.alex` in `zone.home`.
 - **Time window:** between two times, crossing midnight when the first is later (21:00 to 12:00 counts 00:15 and not 20:30).
 
-Each person has a default set (Settings tab); an alarm can have its own. An empty set means always asleep. The form shows "Right now" for each item.
+For an entity state, the form offers the entity's real states, named as Home Assistant shows them: its current state, its options (select, enum sensors), its domain's states (on and off, open and closed, heat and cool, home and away and the zones, ...) and the states the recorder saw in the last 10 days. Choosing several means "any of these"; **Other value** types one in.
+
+**Condition sets.** Each person keeps a library of named sets in **Settings > Condition sets** (up to 30), for example "Asleep" and "Weekend away". One is the default (at first "Asleep"); the person's Asleep sensor follows it. An alarm uses the default set, a named set (a change to the set changes every alarm using it) or its own conditions. The default set cannot be deleted; deleting another set gives each alarm and action that used it its own copy, so nothing rings differently. An empty set means always asleep. The form shows "Right now" for each item.
 
 **The safety rule:** an item whose entities cannot be read (missing, unavailable or unknown) is left out, so one dead sensor never makes an alarm miss its ring. When no item can be read at all, the person counts as asleep (`assumed`), so the alarm rings, and an Indefinite ring then ends after 60 minutes. Each person can turn this off with the switch "Ring when asleep is unknown": the person then counts as awake and is not rung while nothing can be read.
 
@@ -122,7 +160,7 @@ During a ring, the alarm's conditions are checked again on every change and ever
 
 ## Actions
 
-An action is something to do around an alarm, kept per person (admins edit them in the **Actions** tab; each alarm chooses which ones it runs):
+An action is something to do around an alarm, kept per person in the **Actions** tab (by that person or an admin). An action only says what to do; each alarm that uses it says when:
 
 | Kind | What it does |
 |---|---|
@@ -132,9 +170,17 @@ An action is something to do around an alarm, kept per person (admins edit them 
 | Cover | A position (default open), at once or slowly over some minutes. A cover moved by hand leaves the slow opening. |
 | Press | A button or input_button. |
 | Run | A script (with variables, if migrated from a 0.2 script group) or a scene. |
-| Any action | One Home Assistant action, the same list as an automation's "Perform action" (for example `tts.speak` on a speaker, a notification to a phone, `vacuum.start`), with its target and fields filled in the form. No templates and one call only: for more, use a script. The entities its target names count as changed by the action (checked once, below). |
+| Any action | One Home Assistant action, the same list as an automation's "Perform action" (for example `tts.speak` on a speaker, a notification to a phone, `vacuum.start`), with its target entities and fields filled in a form built from the action's own description. No templates and one call only: for more, use a script. The entities its target names count as changed by the action (checked once, see [Asleep conditions](#asleep-conditions)). **Only admins can add or change an Any action**, because it can call any action in Home Assistant, including admin-only ones; other users can use existing ones in their alarms. Each call is checked against Home Assistant when it is saved. |
 
-Each action has an offset (minutes before or after the alarm; an alarm can override it), its own conditions (for example "Alex at home", so no lights in an empty house), a switch **Action {action}** to turn it off everywhere, and "When": **only while asleep** (the default before and at the alarm: an action before the alarm is skipped if the person is already awake; one after the alarm runs only if the alarm rang) or **always** (the default after the alarm: the coffee maker runs even when the person woke early). **Test** runs it now.
+Each action has a switch **Action {action}** to turn it off for every alarm, and **Test** runs it now. Removing an action removes it from every alarm.
+
+In the alarm editor, each of the alarm's actions has:
+
+- **Time:** minutes before (negative) or after the alarm, -720 to 720; default 0, at the alarm.
+- **When:** **only while asleep** (the default before and at the alarm: an action before the alarm is skipped if the person is already awake; one after the alarm runs only if the alarm rang) or **always** (the default after the alarm: the coffee maker runs even when the person woke early).
+- **Conditions:** none (the default), one of the person's condition sets, or its own, for example "Alex at home", so no lights in an empty house.
+
+So one action can run 30 minutes before a work alarm and at a weekend alarm, each with its own conditions. For an alarm on "When something happens", an action before the alarm runs when it rings. A fade without its own minutes fades over the time before the alarm (else 15 minutes).
 
 An action never delays or stops a ring: a failing call is logged and shown on the action ("last: failed ..."), and the event `wakeup_action` reports each run. A fade or slow cover stops changing when the ring ends (stopped, awake or the ring length is over); nothing is undone. A restart in the middle resumes it where the clock says it should be; an action is never run twice for one alarm.
 
@@ -148,7 +194,7 @@ A ring that was going on survives a reload of the integration and a restart of H
 
 ## The Wake-up view
 
-The view is one screen for everything, with the tabs **Alarms**, **Triggers**, **Actions**, **Devices**, **Sounds** and **Settings**. Every entity is chosen with a searchable picker. While someone's alarm rings, it shows large **Snooze** and **Stop** buttons instead.
+The view is one screen for everything, with the tabs **Alarms**, **Devices** (with **Sounds** below the devices), **Triggers**, **Actions** and **Settings**; `?tab=sounds` (or another tab's name) in the address opens a tab. Every entity is chosen with a searchable picker. While someone's alarm rings, it shows large **Snooze** and **Stop** buttons instead.
 
 - **Sidebar page:** **Wake-up** in the sidebar (turn it off with the hub setting "Show Wake-up in the sidebar"). The address `/wakeup?person=<id>` opens one person, where `<id>` is the person's sub-entry ID (listed in the integration's diagnostics download; Android phones that open the view get this address by themselves).
 - **Dashboard card:** add the card **Wake-up** from the card picker, or in YAML:
@@ -164,7 +210,15 @@ mode: full
 
 The card shows the card's `person` if set, else the person linked to the logged-in user, else the first; the person picker switches it. Nothing has to be added to the dashboard resources: the integration loads the card itself.
 
-Who can do what: every user can add and change any person's alarms (with their own conditions), place and defaults, and stop or snooze a ring; a person's default asleep conditions are changed by that person or an admin. Triggers, actions, ring devices, adding and removing people, and uploading, renaming and deleting sounds are for admins.
+**Who sees what.** A person is a user's own when their Home Assistant person is linked to that user (Settings > People).
+
+- **Admins** see and change everyone.
+- **Other users** see only their own person (the person picker hides) and change its alarms, actions (except Any action, above), condition sets, ring devices, place and defaults, and test its ring. They can add their own person through the setup flow if no admin did, and add new triggers and places.
+- **Shared screens:** users listed in **Settings > These users see everyone** (chosen by an admin; for example a bedside tablet's user) see every person and can stop and snooze their rings, but change only their own person.
+- Stop and Snooze work for every person a user sees.
+- Admins only: uploading, renaming and deleting sounds and the iPhone copy (Home Assistant's media upload is admin-only), changing and deleting triggers and places, removing people, the home's colours and the hub settings.
+
+This applies to the Wake-up view. The person's entities (alarm switches, times, triggers, Place, the buttons) and the services `wakeup.stop` and `wakeup.snooze` follow Home Assistant's own user rights, which do not limit users per person.
 
 **Look:** the accent colour follows your Home Assistant theme; the view's settings offer other colours and the mode Auto (follows the device), Light or Dark, for the whole home (admins) or for yourself.
 
@@ -196,7 +250,7 @@ Wake-up talks to phones through the Home Assistant Companion app. A phone is a r
 
 1. Install the Companion app, sign in, and allow notifications **and critical alerts** when it asks. If you said no: iPhone **Settings > Notifications > Home Assistant**, turn on **Critical Alerts**.
 2. Put the alarm sounds on the phone (a server cannot send a sound to an iPhone):
-   1. In the Wake-up view, **Sounds**, open the sound and tap its download link on the iPhone; save it to Files.
+   1. In the Wake-up view, **Devices > Sounds**, open the sound and tap its download link on the iPhone; save it to Files.
    2. In the Companion app: **Settings > Companion App > Notifications > Sounds**, tap **Import custom sound** and choose the file.
    3. Restart the iPhone once, so iOS finds the new sound.
 3. Sound rules: `.wav`, `.caf` or `.aiff`, shorter than 30 seconds (the view warns about longer ones); a longer sound or another format plays the default sound. The Companion app documentation recommends 32-bit float 48 kHz `.wav`. The iPhone knows a sound by its file name: after a rename, import it again.
@@ -211,13 +265,13 @@ Wake-up talks to phones through the Home Assistant Companion app. A phone is a r
 
 ## Sounds
 
-Sounds live in the folder `wakeup` of your local media (**Media > My media > wakeup**), created by Wake-up. In the view's **Sounds** an admin uploads files (up to 20 MB, audio only), renames and deletes them; each sound shows its length and which devices can play it (media players: mp3, wav, ogg, flac, m4a; iPhones: wav, caf, aiff under 30 s). Names already on the phones but not in the folder (for example `default`) are added in the hub setting "Sounds on the phones".
+Sounds live in the folder `wakeup` of your local media (**Media > My media > wakeup**), created by Wake-up. In the view's **Sounds** (below the devices in the Devices tab) an admin uploads files (up to 20 MB, audio only), renames and deletes them; each sound shows its length and which devices can play it (media players: mp3, wav, ogg, flac, m4a; iPhones: wav, caf, aiff under 30 s). Names already on the phones but not in the folder (for example `default`) are added in the hub setting "Sounds on the phones".
 
 A rename keeps the extension and updates every alarm, device and pool that uses the sound; names with `#` or `?` are refused (media players cannot fetch them). A rename is refused while an alarm rings. A deleted sound counts as `random` wherever it was chosen.
 
 Which sound rings: the device's sound chosen in the alarm (Rings on), else the alarm's sound, else the device's sound, else a random one from the device's pool, else from the person's pool (one switch per sound). Echo devices set to Alexa sound play Amazon's built-in sounds instead (see [Ways of alarming](#ways-of-alarming)).
 
-Files are not converted on upload. For a file an iPhone cannot play (another format, or longer than 30 seconds), an admin can make an **iPhone copy** in the Sounds tab: a 30-second `.caf` made with FFmpeg (the FFmpeg integration's binary, or `ffmpeg` on the path); without FFmpeg, convert it on a computer. The **?** in the Sounds tab explains which device plays what.
+Files are not converted on upload. For a file an iPhone cannot play (another format, or longer than 30 seconds), an admin can make an **iPhone copy** in Sounds: a 30-second `.caf` made with FFmpeg (the FFmpeg integration's binary, or `ffmpeg` on the path); without FFmpeg, convert it on a computer. The **?** in Sounds explains which device plays what.
 
 
 ## Entities
@@ -229,18 +283,18 @@ Each person gets a device named "<person> wake-up". Entity IDs follow the device
 | binary_sensor | Asleep | On while the person's default conditions say asleep; during a ring it stays on until the ring ends. Attributes `assumed`, `entities`. |
 | binary_sensor | Ringing | On while an alarm is active (ringing or snoozed). Attributes `ring_id`, `alarm`, `alarm_id`, `kind`, `started`, `deadline`, `snoozes`, `snooze_limit`, `snoozes_left`, `snoozed_until`. |
 | sensor | Alarm state | `idle`, `ringing` or `snoozed`. |
-| sensor | Next alarm | Timestamp of the person's next alarm. Attributes `alarm`, `kind` (`clock` or `trigger`), `trigger`, `estimated`. |
+| sensor | Next alarm | Timestamp of the person's next alarm (held alarms are skipped). Attributes `alarm`, `alarm_id`, `kind` (`clock` or `trigger`), `trigger`, `estimated`. |
 | sensor | Snoozes left, Snoozed until | Snooze counter and snooze end (timestamp). |
 | sensor | Ring devices that rang | How many ring devices rang in the current (or last) ring. Attribute `devices`: each device's way and result. |
 | sensor | Deleted alarms | How many deleted alarms can be restored. Attribute `alarms` (names, newest last). |
 | button | Stop, Snooze, Test alarm, New alarm, Restore deleted alarm | Stop or snooze the current alarm, ring a one-minute test, add a clock alarm, bring back the newest deleted one. |
-| select | Place | The person's place (one option per place of the triggers). After an upgrade from 0.2 it keeps the entity ID of the old City select. |
+| select | Place | The person's place (one option per place made in the Triggers tab, shown by name; renaming a place keeps the choice). After an upgrade from 0.2 it keeps the entity ID of the old City select. |
 | select | Ring duration | Default ring length: 5 to 60 minutes in 5-minute steps, or Indefinite. Default 30. |
 | switch | Snooze | Default snooze on or off. |
 | number | Snooze length, Snoozes allowed | Default 5 minutes, at most 3 snoozes. |
 | switch | Alarms | Master switch (default on): off plans no alarm; the single alarm switches keep their state. |
 | switch | Ring when asleep is unknown | On (default): when no condition can be read the person counts as asleep. Off: no ring then. |
-| switch | Action {action} | The action runs (for every alarm that chose it). |
+| switch | Action {action} | The action runs (for every alarm that uses it). |
 | switch, select, number | Ring {device}, {device} sound, {device} volume | Ring this device; its sound (`random` from its pool, or one sound); its volume in percent. |
 | switch | Sound {sound} | The sound is in the person's pool. |
 
@@ -254,10 +308,10 @@ Per alarm:
 | number | {alarm} offset | Minutes before (negative) or after the trigger, -720 to 720 (alarms on a trigger; 0 or more for a trigger "When something happens"). |
 | select | {alarm} repeat | `every_day`, `sun_thu`, `fri_sat`, `mon_fri`, `sat_sun`, `once`, `custom` (weekdays set in the view). |
 | select | {alarm} sound | `random` from the person's pool, or one sound. |
-| sensor | {alarm} next | Timestamp of this alarm's next ring. Attributes `estimated`, `trigger`, `asleep`. |
+| sensor | {alarm} next | Timestamp of this alarm's next ring; `unknown` while the alarm is held. Attributes `estimated`, `trigger` (the trigger used now, after the place rule), `asleep`, `held` (why the alarm is held, for example "No Fajr trigger in City B"). |
 | button | Delete {alarm} | Removes the alarm (Restore deleted alarm brings it back; the last 10 are kept). |
 
-Triggers, actions, conditions, per-alarm devices and per-alarm ring and snooze settings are edited in the view.
+Triggers, places, actions, condition sets, per-alarm actions, devices and ring and snooze settings are edited in the view.
 
 ## Events
 
@@ -497,6 +551,18 @@ sequence:
 The integration's diagnostics download (on the Wake-up entry) contains the options (with the triggers), the person sub-entries, the stored dashboard values and the planned schedule.
 
 ## Changelog
+
+**0.4.0** (unreleased)
+- Places are things of their own: made, renamed and deleted in the Triggers tab, with each trigger assigned to one. Changing a person's place swaps every alarm to its counterpart trigger in the new place; an alarm with none there is **held** (off while the person is there, shown in red with the reason, on again when they return), never left ringing on the old place.
+- Actions only say what to do; each alarm sets, per action, its time before or after the alarm, "only while asleep" or "always", and its conditions. "+ Add action" and "Copy actions from another alarm" in the alarm editor.
+- Condition sets: a named library per person (Settings > Condition sets) with a default set; an alarm uses the default, a named set or its own, with "Save as a named set".
+- Real states: a state condition offers the entity's current state, options, its domain's states and the states the recorder saw, named as Home Assistant shows them.
+- Any action: one Home Assistant action call as an action kind, with a form built from the action's description; checked on save; only admins add or change one.
+- Who sees what: admins see and change everyone; other users only their own person; "These users see everyone" for shared screens.
+- A setup flow on first use (the person, the Alarms tab, a first alarm with its place, where it rings, actions, settings); skippable, and "Run the setup again" in Settings.
+- The view's tabs are Alarms, Devices (Sounds below the devices), Triggers, Actions and Settings; `?tab=` opens one; 24-hour number boxes for times.
+- The `{alarm} next` sensor has the attribute `held`; the person's Next alarm skips held alarms.
+- Upgrading from 0.3 keeps every alarm's and action's times, makes places from the trigger place names, moves action timing into each alarm, turns the default conditions into the set "Asleep", and lists alarms that are now held or follow another trigger in a repair (see [Upgrading from 0.3](#upgrading-from-03)); going back to 0.3 needs a backup.
 
 **0.3.0** (2026-12-02)
 - Alarms are fully their own: per alarm a clock time or a trigger plus an offset, repeat days, ring devices with their own sounds, ring length, snooze on or off with its minutes and count, asleep conditions and actions. The person's settings are defaults an alarm can override.
