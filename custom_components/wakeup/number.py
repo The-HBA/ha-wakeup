@@ -1,4 +1,5 @@
-"""Numbers: snooze minutes and limit, volume per ring device, the offset of each alarm on a trigger."""
+"""Numbers: snooze minutes and limit, volume per ring device, the offset of each alarm on a trigger,
+the minutes of each countdown."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import model
-from .const import A_OFFSET, ALARM_ID, DOMAIN, S_SNOOZE_LIMIT, S_SNOOZE_MINUTES
+from .const import A_MINUTES, A_OFFSET, ALARM_ID, DOMAIN, S_SNOOZE_LIMIT, S_SNOOZE_MINUTES
 from .controller import PersonController, device_ref, item_slug
 from .entity import WakeupEntity, friendly
 from .hub import WakeupConfigEntry
@@ -34,6 +35,9 @@ async def async_setup_entry(
         entities.extend(VolumeNumber(controller, device_ref(d)) for d in controller.ring_devices)
         entities.extend(
             AlarmOffsetNumber(controller, a) for a in controller.alarms if (a.get("when") or {}).get("kind") == model.WHEN_TRIGGER
+        )
+        entities.extend(
+            AlarmMinutesNumber(controller, a) for a in controller.alarms if (a.get("when") or {}).get("kind") == model.WHEN_COUNTDOWN
         )
         async_add_entities(entities, config_subentry_id=subentry_id)
     entry.runtime_data.platforms_done.add("number")
@@ -134,3 +138,33 @@ class AlarmOffsetNumber(WakeupEntity, NumberEntity):
         if value < 0 and trigger is not None and trigger["kind"] == model.KIND_EVENT:
             raise ServiceValidationError(translation_domain=DOMAIN, translation_key="event_offset_negative")
         c.async_set_alarm(self._alarm_id, A_OFFSET, int(value))
+
+
+class AlarmMinutesNumber(WakeupEntity, NumberEntity):
+    """A countdown's minutes: switching it on rings after them (a change is for the next start)."""
+
+    _attr_native_min_value = model.COUNTDOWN_MINUTES[0]
+    _attr_native_max_value = model.COUNTDOWN_MINUTES[1]
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, controller: PersonController, alarm: dict[str, Any]) -> None:
+        """Create the number."""
+        self._alarm_id = alarm[ALARM_ID]
+        super().__init__(
+            controller,
+            f"alarm_{self._alarm_id}_minutes",
+            translation_key="alarm_minutes",
+            placeholders={"alarm": controller.alarm_name(alarm)},
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        """The minutes."""
+        alarm = self.controller.alarm(self._alarm_id)
+        return float(self.controller.alarm_when(alarm)["minutes"]) if alarm else None
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Store them; a running countdown keeps its end."""
+        self.controller.async_set_alarm(self._alarm_id, A_MINUTES, int(value))

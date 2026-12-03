@@ -50,9 +50,12 @@ from .config_flow import (
 )
 from .const import (
     A_ENABLED,
+    A_ENDS,
+    A_MINUTES,
     A_OFFSET,
     A_REPEAT,
     A_SOUND,
+    A_STARTED,
     A_TIME,
     A_TRIGGER,
     ACCENT_THEME,
@@ -139,6 +142,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_ring_stop,
         ws_ring_snooze,
         ws_ring_test,
+        ws_countdown_extend,
         ws_targets,
         ws_sounds_list,
         ws_sounds_rename,
@@ -503,6 +507,8 @@ def _when_values(when: dict[str, Any]) -> dict[str, Any]:
     """The store values that hold an alarm's when (#47: the store wins at run time)."""
     if when["kind"] == model.WHEN_CLOCK:
         return {A_TIME: f"{when['time'][:5]}:00"}
+    if when["kind"] == model.WHEN_COUNTDOWN:
+        return {A_MINUTES: when["minutes"]}
     return {A_TRIGGER: when["trigger"], A_OFFSET: when["offset"]}
 
 
@@ -567,11 +573,17 @@ async def ws_alarm_update(hass: HomeAssistant, connection: websocket_api.ActiveC
         new["name"] = _name(changes["name"])
     checked = await _checked_alarm(hass, hub, controller, new)
     store = hub.store.alarm(controller.subentry_id, alarm_id)
+    # The when first: switching a countdown on in the same update starts it with the new minutes (review 60a).
+    store.update({**_when_values(checked["when"]), A_REPEAT: checked["repeat"]})
     for key in ("enabled", "sound"):
         if key in changes:
             controller.async_set_alarm(alarm_id, key, changes[key])
-    store.update({**_when_values(checked["when"]), A_REPEAT: checked["repeat"]})
     controller.async_set_alarm(alarm_id, A_REPEAT, checked["repeat"])  # saves and plans again
+    if checked["when"]["kind"] != model.WHEN_COUNTDOWN:
+        # No longer a countdown: nothing runs. Last: until the reload the controller still sees
+        # the old kind, and enabled or a re-plan would start it again (review 60a, round 2).
+        store.update({A_ENDS: None, A_STARTED: None})
+        hub.store.async_save()
     # The subentry changes only when more than the entity-backed values did.
     same_kind = (old.get("when") or {}).get("kind") == checked["when"]["kind"]
     comparable = {**checked, "when": old.get("when"), "repeat": old.get("repeat")} if same_kind else checked
@@ -587,6 +599,26 @@ async def ws_alarm_update(hass: HomeAssistant, connection: websocket_api.ActiveC
         data[CONF_ALARMS] = [checked if a[ALARM_ID] == alarm_id else a for a in data.get(CONF_ALARMS) or []]
         hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
     connection.send_result(msg["id"], {})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "wakeup/countdown/extend",
+        vol.Required("person"): str,
+        vol.Required("alarm"): str,
+        vol.Required("minutes"): vol.All(int, vol.Range(min=model.EXTEND_MINUTES[0], max=model.EXTEND_MINUTES[1])),
+    }
+)
+@websocket_api.async_response
+@_refusals
+async def ws_countdown_extend(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Add minutes to a running countdown (the view's "+ 5 min"); ``not_allowed`` when it is not running."""
+    _, controller = await _person(hass, connection, msg)
+    alarm = _alarm(controller, msg["alarm"])
+    if not controller.async_extend_countdown(alarm[ALARM_ID], msg["minutes"]):
+        raise Refused(ERR_NOT_ALLOWED, f"{controller.alarm_name(alarm)} is not counting down")
+    ends = controller.countdown_ends(alarm[ALARM_ID])
+    connection.send_result(msg["id"], {"ends": ends.isoformat() if ends else None})
 
 
 @websocket_api.websocket_command(

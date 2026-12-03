@@ -129,6 +129,7 @@ export interface SoundFile {
 
 export interface Commands {
   "wakeup/alarm/delete": { person: string; alarm: string }; // own person -> { alarm: id } (for Undo)
+  "wakeup/countdown/extend": { person: string; alarm: string; minutes: number }; // own person, 1..120 -> { ends: ISO }; not_allowed when not running
   "wakeup/alarm/restore": { person: string; alarm?: string }; // own person -> { alarm: id } (alarm left out: newest)
   "wakeup/person/remove": { person: string }; // admin -> {}
   "wakeup/devices/set": { person: string; devices: DeviceConfig[] }; // own person -> {}
@@ -338,7 +339,11 @@ export interface ServiceDescription {
   response?: { optional: boolean } | null;
 }
 
-export type AlarmWhen = { kind: "clock"; time: string } | { kind: "trigger"; trigger: string; offset: number };
+export type AlarmWhen =
+  | { kind: "clock"; time: string }
+  | { kind: "trigger"; trigger: string; offset: number }
+  /** v0.6: switching it on starts it; it rings once after `minutes` (1..720), then switches off. */
+  | { kind: "countdown"; minutes: number };
 export type RingMinutes = 5 | 10 | 15 | 20 | 25 | 30 | 35 | 40 | 45 | 50 | 55 | 60 | "indefinite";
 
 export interface AlarmDevice {
@@ -467,6 +472,10 @@ export interface AlarmView {
   sound: string;
   trigger: string | null;
   offset: number;
+  /** A countdown's minutes (the number entity); null for other alarms. */
+  minutes: number | null;
+  /** When a running countdown rings (ISO); null when it is not running or not a countdown. */
+  ends: string | null;
   effective: AlarmEffective;
   /** When it rings next; null when off, held, unknown, or on an event trigger. */
   next: string | null;

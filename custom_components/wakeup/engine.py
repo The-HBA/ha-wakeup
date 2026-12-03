@@ -69,6 +69,12 @@ def next_clock_fire(
     return None
 
 
+def next_countdown_fire(ends: datetime | None, now: datetime) -> datetime | None:
+    """A running countdown's fire: its ``ends`` while that is still ahead, else None (a missed
+    end is the catch-up's, never planned again)."""
+    return ends if ends is not None and ends > now else None
+
+
 @dataclass(frozen=True)
 class PrayerFire:
     """A planned prayer alarm."""

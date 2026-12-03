@@ -277,6 +277,8 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
     sound: values.sound ?? old?.sound ?? "random",
     trigger: when.kind === "trigger" ? when.trigger : null,
     offset: when.kind === "trigger" ? when.offset : 0,
+    minutes: when.kind === "countdown" ? when.minutes : null,
+    ends: null,
     effective: {
       trigger: trigger?.config.id ?? null,
       trigger_name: trigger?.name ?? null,
@@ -520,7 +522,7 @@ function refreshNext(person: Person): void {
     ? {
         time: next.next!,
         name: next.config.name,
-        kind: next.config.when.kind,
+        kind: next.config.when.kind === "trigger" ? "trigger" : "clock",
         alarm_id: next.config.id,
         trigger: next.trigger,
         estimated: false,

@@ -149,11 +149,11 @@ class AlarmSoundSelect(_SoundSelect):
 class AlarmRepeatSelect(WakeupEntity, SelectEntity):
     """Which days an alarm rings."""
 
-    _attr_options = REPEAT_OPTIONS
-
     def __init__(self, controller: PersonController, alarm: dict[str, Any]) -> None:
-        """Create the select."""
+        """Create the select (a countdown's is fixed: once)."""
         self._alarm_id = alarm[ALARM_ID]
+        self._countdown = (alarm.get("when") or {}).get("kind") == model.WHEN_COUNTDOWN
+        self._attr_options = ["once"] if self._countdown else REPEAT_OPTIONS
         super().__init__(
             controller,
             f"alarm_{self._alarm_id}_repeat",
@@ -164,12 +164,15 @@ class AlarmRepeatSelect(WakeupEntity, SelectEntity):
     @property
     def current_option(self) -> str:
         """The repeat."""
+        if self._countdown:
+            return "once"
         value = self.controller.alarm_setting(self._alarm_id, A_REPEAT)
         return value if value in REPEAT_OPTIONS else "every_day"
 
     async def async_select_option(self, option: str) -> None:
-        """Change it."""
-        self.controller.async_set_alarm(self._alarm_id, A_REPEAT, option)
+        """Change it (a countdown's stays once)."""
+        if not self._countdown:
+            self.controller.async_set_alarm(self._alarm_id, A_REPEAT, option)
 
 
 def trigger_choices(triggers: list[dict[str, Any]], places: list[dict[str, Any]]) -> dict[str, str]:

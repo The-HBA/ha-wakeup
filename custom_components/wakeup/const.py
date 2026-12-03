@@ -143,6 +143,10 @@ A_REPEAT: Final = "repeat"
 A_SOUND: Final = "sound"
 A_TRIGGER: Final = "trigger"
 A_OFFSET: Final = "offset"
+# Countdown alarms (v0.6): the minutes, and while it runs its end and start (ISO or None).
+A_MINUTES: Final = "minutes"
+A_ENDS: Final = "ends"
+A_STARTED: Final = "started"
 
 SOUND_RANDOM: Final = "random"
 DURATION_INDEFINITE: Final = "indefinite"

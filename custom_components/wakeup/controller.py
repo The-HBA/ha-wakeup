@@ -29,9 +29,12 @@ from homeassistant.util import dt as dt_util, slugify
 from . import actions, conditions, engine, model, ringer, targets as target_lookup, ways
 from .const import (
     A_ENABLED,
+    A_ENDS,
+    A_MINUTES,
     A_OFFSET,
     A_REPEAT,
     A_SOUND,
+    A_STARTED,
     A_TIME,
     A_TRIGGER,
     ALARM_DAYS,
@@ -314,6 +317,7 @@ class PersonController:
         self._in_flight: set[tuple[str, str]] = set()
         self._listeners: set[Callable[[], None]] = set()
         self._stopped = False
+        self._caught_up = False  # the start-up catch-up ran: a countdown's past end is not kept for it any more
         # The action runs of each alarm's occurrence (actions.py) and the planned ones by run key.
         self.action_runner = actions.ActionRunner(self)
         self.action_runs: dict[str, actions.Run] = {}
@@ -479,6 +483,7 @@ class PersonController:
                 pending.pop(alarm_id, None)
                 details.pop(alarm_id, None)
                 self._after_ring(alarm_id)
+        self._caught_up = True
         if not missed:
             self.hub.store.async_save()
             self.async_reschedule()  # a once alarm may have switched off
@@ -549,10 +554,63 @@ class PersonController:
     def async_set_alarm(self, alarm_id: str, key: str, value: Any) -> None:
         """Change an alarm's dashboard value. Switching an alarm off cancels its action runs, also
         the after-alarm runs of a once alarm that switched itself off."""
-        self.hub.store.alarm(self.subentry_id, alarm_id)[key] = value
+        stored = self.hub.store.alarm(self.subentry_id, alarm_id)
+        stored[key] = value
         if key == A_ENABLED and not value and isinstance(occurrence := self.occurrence(alarm_id), dict):
             occurrence.pop("once_off", None)
+        if key == A_ENABLED and self.is_countdown(alarm_id):
+            if not value:
+                self._clear_countdown(alarm_id)  # off cancels it
+            elif (running := self.countdown_ends(alarm_id)) is None or running <= dt_util.now():
+                self._start_countdown(alarm_id, dt_util.now())  # on starts it; on while it runs keeps it
         self._changed()
+
+    # ----- countdowns (v0.6, #62) --------------------------------------------
+
+    def is_countdown(self, alarm_id: str | None) -> bool:
+        """True for an alarm whose when is a countdown."""
+        alarm = self.alarm(alarm_id)
+        return alarm is not None and (alarm.get("when") or {}).get("kind") == model.WHEN_COUNTDOWN
+
+    def countdown_ends(self, alarm_id: str) -> datetime | None:
+        """A running countdown's end (the store's ``ends``), else None."""
+        stored = self.hub.store.alarm_stored(self.subentry_id, alarm_id)
+        return dt_util.parse_datetime(str(stored.get(A_ENDS) or ""))
+
+    def countdown_started(self, alarm_id: str) -> datetime | None:
+        """When the running countdown was switched on (its before-runs run at that time at the earliest)."""
+        stored = self.hub.store.alarm_stored(self.subentry_id, alarm_id)
+        return dt_util.parse_datetime(str(stored.get(A_STARTED) or ""))
+
+    @callback
+    def _start_countdown(self, alarm_id: str, now: datetime) -> datetime:
+        alarm = self.alarm(alarm_id)
+        minutes = int(self.alarm_when(alarm).get("minutes") or 1) if alarm else 1
+        ends = now + timedelta(minutes=minutes)
+        stored = self.hub.store.alarm(self.subentry_id, alarm_id)
+        stored[A_ENDS] = ends.isoformat()
+        stored[A_STARTED] = now.isoformat()
+        return ends
+
+    @callback
+    def _clear_countdown(self, alarm_id: str) -> None:
+        stored = self.hub.store.alarm(self.subentry_id, alarm_id)
+        stored[A_ENDS] = None
+        stored[A_STARTED] = None
+
+    @callback
+    def async_extend_countdown(self, alarm_id: str, minutes: int) -> bool:
+        """Add minutes to a running countdown ("+ 5 min"); False when it is not running."""
+        ends = self.countdown_ends(alarm_id) if self.is_countdown(alarm_id) else None
+        if ends is None or not self._alarm_active(alarm_id) or ends <= dt_util.now():
+            return False
+        self.hub.store.alarm(self.subentry_id, alarm_id)[A_ENDS] = (ends + timedelta(minutes=minutes)).isoformat()
+        self._changed()
+        return True
+
+    def is_once(self, alarm_id: str) -> bool:
+        """A once alarm switches itself off at its fire: repeat once, or a countdown."""
+        return self.is_countdown(alarm_id) or self.alarm_setting(alarm_id, A_REPEAT) == "once"
 
     @callback
     def _changed(self) -> None:
@@ -567,6 +625,11 @@ class PersonController:
         stored = self.hub.store.alarm_stored(self.subentry_id, alarm[ALARM_ID])
         if when.get("kind") == model.WHEN_CLOCK:
             when["time"] = stored.get(A_TIME) or when.get("time") or "07:00"
+        elif when.get("kind") == model.WHEN_COUNTDOWN:
+            minutes = stored.get(A_MINUTES)
+            if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or minutes < 1:
+                minutes = when.get("minutes") or 1
+            when["minutes"] = int(minutes)
         else:
             when["trigger"] = stored.get(A_TRIGGER) or when.get("trigger")
             offset = stored.get(A_OFFSET, when.get("offset", 0))
@@ -672,7 +735,10 @@ class PersonController:
     def alarm_runs(self, alarm: dict[str, Any], fire: datetime) -> list[actions.Run]:
         """The action runs of the alarm's occurrence at ``fire``."""
         chosen = self.effective(alarm)["actions"]
-        return actions.runs_for(chosen, alarm[ALARM_ID], fire, event=self.is_event_alarm(alarm)) if chosen else []
+        if not chosen:
+            return []
+        start = self.countdown_started(alarm[ALARM_ID]) if self.is_countdown(alarm[ALARM_ID]) else None
+        return actions.runs_for(chosen, alarm[ALARM_ID], fire, event=self.is_event_alarm(alarm), start=start)
 
     # ----- occurrences ------------------------------------------------------
 
@@ -879,6 +945,23 @@ class PersonController:
                 fire = engine.next_clock_fire(now, at, self.alarm_setting(alarm_id, A_REPEAT), alarm.get(ALARM_DAYS) or [])
                 if fire is not None:
                     planned[key] = Planned(key, fire, self.alarm_name(alarm), KIND_CLOCK, alarm_id)
+                continue
+            if when.get("kind") == model.WHEN_COUNTDOWN:
+                ends = self.countdown_ends(alarm_id)
+                if ends is None:
+                    # On without an end (added on, restored, its kind changed): it starts now.
+                    ends = self._start_countdown(alarm_id, now)
+                fire = engine.next_countdown_fire(ends, now)
+                if fire is not None:
+                    planned[key] = Planned(key, fire, self.alarm_name(alarm), KIND_CLOCK, alarm_id)
+                elif not any(k == key for k, _f in self._in_flight) and not any(d.key == key for d in due) and (
+                    self._caught_up or ends < now - timedelta(minutes=CATCH_UP_MINUTES)
+                ):
+                    # Missed too long ago to ring (#10), or its end passed while it could not ring
+                    # (the master switch was off; review 60a): it switches off.
+                    self.hub.store.alarm(self.subentry_id, alarm_id)[A_ENABLED] = False
+                    self._clear_countdown(alarm_id)
+                    pending.pop(alarm_id, None)
                 continue
             trigger, held = self.alarm_resolution(alarm)
             if held is not None:
@@ -1095,6 +1178,8 @@ class PersonController:
         alarm = self.alarm(item.alarm_id)
         if alarm is None or not self._alarm_active(item.alarm_id):
             return  # deleted or switched off meanwhile
+        if self.is_countdown(item.alarm_id) and self.countdown_ends(item.alarm_id) != item.fire:
+            return  # switched off and on again (a new end) or extended meanwhile (review 60a)
         self.settings.setdefault(S_LAST_FIRED, {})[key] = item.fire.isoformat()
         self.settings.setdefault(S_PENDING, {}).pop(item.alarm_id, None)
         detail = self.settings.setdefault(S_PENDING_DETAIL, {}).pop(item.alarm_id, None)
@@ -1124,7 +1209,7 @@ class PersonController:
         occurrence["rang"] = False
         occurrence["fired"] = True
         # A once alarm switched itself off at this fire: its after-alarm actions still run.
-        occurrence["once_off"] = self.alarm_setting(alarm_id, A_REPEAT) == "once" and not self.alarm_setting(alarm_id, A_ENABLED)
+        occurrence["once_off"] = self.is_once(alarm_id) and not self.alarm_setting(alarm_id, A_ENABLED)
         self.hub.store.async_save()
         # Actions at T run first (each in its own task: none can delay or stop the ring), on the
         # same check; a run before T not made yet (missed while stopped) runs now within
@@ -1155,8 +1240,10 @@ class PersonController:
 
     @callback
     def _after_ring(self, alarm_id: str) -> None:
-        if self.alarm(alarm_id) is not None and self.alarm_setting(alarm_id, A_REPEAT) == "once":
+        if self.alarm(alarm_id) is not None and self.is_once(alarm_id):
             self.hub.store.alarm(self.subentry_id, alarm_id)[A_ENABLED] = False
+            if self.is_countdown(alarm_id):
+                self._clear_countdown(alarm_id)
 
     # ----- ringing ----------------------------------------------------------------
 

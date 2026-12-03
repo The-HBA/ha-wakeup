@@ -64,6 +64,7 @@ DEFAULTS = {"place", "ring_duration", "snooze_on", "snooze_minutes", "snooze_lim
 ALARM = {
     "config", "enabled", "time", "repeat", "days", "sound", "trigger", "offset", "effective", "next", "estimated",
     "asleep", "held", "error",  # held: v0.4 (P4.S3)
+    "minutes", "ends",  # countdowns: v0.6 (P6.S3)
 }  # fmt: skip
 EFFECTIVE = {
     "trigger", "trigger_name", "ring_minutes", "snooze", "devices_text", "ring_asleep", "conditions_text", "defaults", "actions",

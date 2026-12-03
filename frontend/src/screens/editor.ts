@@ -82,7 +82,7 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
   return {
     id: c.id,
     name: c.name,
-    whenKind: c.when.kind,
+    whenKind: c.when.kind === "countdown" ? "clock" : c.when.kind, // the Countdown segment comes in P6.S4
     hour: hour || 0,
     minute: minute || 0,
     trigger: c.when.kind === "trigger" ? c.when.trigger : null,

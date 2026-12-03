@@ -374,6 +374,9 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
         trigger = c.alarm_trigger(alarm)
         effective = c.effective(alarm)
         clock = when.get("kind") == model.WHEN_CLOCK
+        on_trigger = when.get("kind") == model.WHEN_TRIGGER
+        countdown = when.get("kind") == model.WHEN_COUNTDOWN
+        ends = c.countdown_ends(alarm_id) if countdown else None
         asleep = c.alarm_set(alarm_id).evaluate(c.hass, c.frozen_items(alarm_id)).value
         alarms.append(
             {
@@ -383,8 +386,10 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
                 "repeat": c.alarm_setting(alarm_id, A_REPEAT),
                 "days": day_names(alarm.get(ALARM_DAYS)),
                 "sound": c.alarm_setting(alarm_id, A_SOUND),
-                "trigger": None if clock else when.get("trigger"),
-                "offset": 0 if clock else int(when.get("offset") or 0),
+                "trigger": when.get("trigger") if on_trigger else None,
+                "offset": int(when.get("offset") or 0) if on_trigger else 0,
+                "minutes": int(when["minutes"]) if countdown else None,
+                "ends": _iso(ends) if ends is not None else None,
                 "effective": {
                     "trigger": trigger["id"] if trigger else None,
                     "trigger_name": c.hub.triggers.name(trigger) if trigger else None,

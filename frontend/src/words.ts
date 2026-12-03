@@ -112,6 +112,7 @@ export function actionTime(offset: number): string {
 export function whenLine(app: WakeupApp, alarm: AlarmView): string {
   const when = alarm.config.when;
   if (when.kind === "clock") return "Set time";
+  if (when.kind === "countdown") return `Countdown, ${when.minutes} min`; // P6.S4 draws countdown rows
   if (alarm.held) return offsetText(alarm.offset ?? when.offset, triggerById(app, when.trigger)?.config.label ?? "its trigger");
   const name = alarm.effective.trigger_name ?? triggerById(app, when.trigger)?.name ?? "a deleted trigger";
   const place = alarm.effective.trigger && alarm.effective.trigger !== when.trigger ? " (your place)" : "";

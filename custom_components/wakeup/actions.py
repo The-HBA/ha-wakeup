@@ -110,7 +110,8 @@ class Run:
     offset: int  # the alarm entry's offset
     when: str  # asleep or always (the entry's, else by the offset)
     fire: datetime  # T, the alarm's fire time of this occurrence
-    at: datetime  # T + offset (an event alarm's runs before T: at T)
+    at: datetime  # T + offset (an event alarm's runs before T: at T; a countdown's: at its start at the earliest)
+    nominal: datetime | None = None  # ``at`` before a countdown's start moved it (a fade's end keeps to it)
 
     @property
     def key(self) -> str:
@@ -141,13 +142,17 @@ def split_key(key: str) -> tuple[str, str] | None:
     return parts[1], parts[2]
 
 
-def runs_for(effective_actions: list[dict[str, Any]], alarm_id: str, fire: datetime, *, event: bool) -> list[Run]:
-    """The runs of one occurrence, in the alarm's order (``model.effective_actions``)."""
+def runs_for(
+    effective_actions: list[dict[str, Any]], alarm_id: str, fire: datetime, *, event: bool, start: datetime | None = None
+) -> list[Run]:
+    """The runs of one occurrence, in the alarm's order (``model.effective_actions``). ``start``:
+    a countdown's start; a run before it runs at the start (``max(T + offset, start)``)."""
     runs = []
     for item in effective_actions:
         offset = int(item["offset"])
-        at = fire + timedelta(minutes=max(offset, 0) if event else offset)
-        runs.append(Run(alarm_id, item["action"], offset, item["when"], fire, at))
+        nominal = fire + timedelta(minutes=max(offset, 0) if event else offset)
+        at = max(nominal, start) if start is not None and start < fire else nominal
+        runs.append(Run(alarm_id, item["action"], offset, item["when"], fire, at, nominal))
     return runs
 
 
@@ -543,7 +548,8 @@ class ActionRunner:
     async def _async_start_fade(self, action: dict[str, Any], run: Run) -> None:
         self._newer_wins(run)
         start = run.at
-        end = start + timedelta(minutes=model.fade_minutes(action["fade"], run.offset))
+        # A run a countdown's start moved keeps its end: the fade lasts the time left.
+        end = max(start, (run.nominal or start) + timedelta(minutes=model.fade_minutes(action["fade"], run.offset)))
         record = {"start": start.isoformat(), "end": end.isoformat(), "fire": run.fire.isoformat(), "lights": self.lights(action), "left": []}
         self._records(S_FADE)[run.key] = record
         self.c.hub.store.async_save()
@@ -559,7 +565,7 @@ class ActionRunner:
                 position = 100 if state is not None and state.state == "open" else 0
             origin[cover] = position
         start = run.at
-        end = start + timedelta(minutes=int(action.get("ramp_minutes") or 0))
+        end = max(start, (run.nominal or start) + timedelta(minutes=int(action.get("ramp_minutes") or 0)))
         record = {
             "kind": "cover",
             "entities": covers,

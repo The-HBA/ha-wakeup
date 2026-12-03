@@ -247,6 +247,9 @@
       },
       "alarm_offset": {
         "name": "{alarm} offset"
+      },
+      "alarm_minutes": {
+        "name": "{alarm} minutes"
       }
     },
     "select": {

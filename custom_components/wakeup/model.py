@@ -55,6 +55,9 @@ PLATFORM_TIMER_LIST = "timer_list.timer_finished"
 
 WHEN_CLOCK = "clock"
 WHEN_TRIGGER = "trigger"
+WHEN_COUNTDOWN = "countdown"  # v0.6 (#62): switching it on starts it, it rings once after its minutes
+COUNTDOWN_MINUTES = (1, 720)
+EXTEND_MINUTES = (1, 120)  # countdown/extend ("+ 5 min")
 
 ACTION_ASLEEP = "asleep"
 ACTION_ALWAYS = "always"
@@ -987,6 +990,8 @@ def _when(value: Any, where: str, triggers: list[dict[str, Any]] | None) -> tupl
             if trigger.get("kind") == KIND_EVENT and offset < 0:
                 raise _fail(where, "an event trigger cannot ring before it fires")
         return {"kind": WHEN_TRIGGER, "trigger": trigger_id, "offset": offset}, trigger
+    if data.get("kind") == WHEN_COUNTDOWN:
+        return {"kind": WHEN_COUNTDOWN, "minutes": _int(data.get("minutes"), f"{where} minutes", *COUNTDOWN_MINUTES)}, None
     raise _fail(where, f"unknown when {data.get('kind')!r}")
 
 
@@ -999,9 +1004,9 @@ def _alarm_body(alarm: Any, triggers: list[dict[str, Any]] | None) -> tuple[dict
         raise _fail(where, "name is missing")
     name = _text(data["name"], f"{where} name", empty=True)
     when, trigger = _when(data.get("when"), where, triggers)
-    if when["kind"] == WHEN_TRIGGER and not name.strip():
+    if when["kind"] in (WHEN_TRIGGER, WHEN_COUNTDOWN) and not name.strip():
         # A clock alarm may have no name (the view names it by its time, as v0.2).
-        raise _fail(where, "an alarm on a trigger needs a name")
+        raise _fail(where, "an alarm on a trigger or a countdown needs a name")
     repeat = data.get("repeat", "every_day")
     if repeat not in REPEATS:
         raise _fail(where, f"unknown repeat {repeat!r}")
@@ -1009,11 +1014,13 @@ def _alarm_body(alarm: Any, triggers: list[dict[str, Any]] | None) -> tuple[dict
     if not isinstance(days, list):
         raise _fail(where, "days must be a list")
     days = sorted({_int(d, f"{where} days", 0, 6) for d in days})
+    if when["kind"] == WHEN_COUNTDOWN:
+        repeat, days = "once", []  # a countdown rings once; repeat and days are ignored
     window = data.get("window")
     if window is not None:
         window_data = _mapping(window, f"{where} window")
         window = {"after": _hhmm(window_data.get("after"), f"{where} window"), "before": _hhmm(window_data.get("before"), f"{where} window")}
-        if when["kind"] == WHEN_CLOCK or (trigger is not None and trigger.get("kind") != KIND_EVENT):
+        if when["kind"] in (WHEN_CLOCK, WHEN_COUNTDOWN) or (trigger is not None and trigger.get("kind") != KIND_EVENT):
             raise _fail(where, "a time window belongs to an alarm on an event trigger")
     devices = data.get("devices")
     if devices is not None:
