@@ -43,6 +43,7 @@ LAMP = {
     "entities": ["light.bedside_alex"],
     "areas": [],
     "fade": {"minutes": 15, "start_pct": 1, "end_pct": 100, "start_kelvin": 2200, "end_kelvin": 5000},
+    "places": None,  # v0.5: every place
 }
 COFFEE = {
     "id": "a9a9a9a9",
@@ -50,6 +51,7 @@ COFFEE = {
     "kind": "press",
     "entities": ["button.coffee_maker"],
     "areas": [],
+    "places": None,
 }
 
 
@@ -195,6 +197,7 @@ def test_a_new_alarm_uses_every_default():
         "repeat": "every_day",
         "days": [],
         "window": None,
+        "ring_asleep": True,
         "conditions": None,
         "devices": None,
         "ring_minutes": None,
@@ -277,7 +280,7 @@ PERSON = {
     "snooze_minutes": 5,
     "snooze_limit": 3,
     "condition_sets": [ASLEEP, HOME],
-    "default_set": "asleep",
+    "default_conditions": ["asleep"],  # v0.5: replaces default_set
     "devices": ["dev1", "dev2"],
     "actions": [LAMP, COFFEE],
 }
@@ -291,7 +294,8 @@ def test_effective_fills_the_persons_defaults():
     eff = model.effective(alarm(actions=[entry(LAMP["id"], -15)]), PERSON)
     assert eff["ring_minutes"] == 30
     assert eff["snooze"] == {"enabled": True, "minutes": 5, "count": 3}
-    assert eff["conditions"] == {"condition": "and", "conditions": [BED_ON]}  # the default set
+    assert eff["ring_asleep"] is True
+    assert eff["extra"] == [{"condition": "and", "conditions": [BED_ON]}]  # the default conditions
     assert eff["devices"] == [
         {"device": "dev1", "sound": None, "volume": None},
         {"device": "dev2", "sound": None, "volume": None},
@@ -299,8 +303,10 @@ def test_effective_fills_the_persons_defaults():
     assert eff["actions"] == [{"action": LAMP["id"], "offset": -15, "when": "asleep", "conditions": None}]
     assert eff["defaults"] == ["ring_minutes", "snooze", "conditions", "devices"]
     eff = model.effective(alarm(conditions={"set": "h0m0h0m0"}), PERSON)
-    assert eff["conditions"] == {"condition": "and", "conditions": [AT_HOME]}
+    assert eff["extra"] == [{"condition": "and", "conditions": [AT_HOME]}]
     assert "conditions" not in eff["defaults"]
+    eff = model.effective(alarm(conditions={"none": True}, ring_asleep=False), PERSON)
+    assert (eff["extra"], eff["ring_asleep"]) == ([], False)
 
 
 def test_effective_keeps_the_alarms_own_values():
@@ -314,7 +320,7 @@ def test_effective_keeps_the_alarms_own_values():
     eff = model.effective(own, {**PERSON, "ring_duration": "indefinite"})
     assert eff["ring_minutes"] == "indefinite"
     assert eff["snooze"] == {"enabled": False, "minutes": 7, "count": 6}
-    assert eff["conditions"] == {"condition": "and", "conditions": []}
+    assert eff["extra"] == [{"condition": "and", "conditions": []}]
     assert eff["devices"] == [{"device": "dev2", "sound": "Rooster.mp3", "volume": None}]
     # The coffee maker before the alarm: its default "when" follows (asleep); a removed action is left out.
     assert eff["actions"] == [{"action": COFFEE["id"], "offset": -5, "when": "asleep", "conditions": None}]
@@ -323,11 +329,11 @@ def test_effective_keeps_the_alarms_own_values():
 
 def test_effective_person_values_out_of_range_fall_back():
     eff = model.effective(
-        alarm(), {**PERSON, "ring_duration": "abc", "snooze_on": False, "condition_sets": [], "default_set": None, "devices": []}
+        alarm(), {**PERSON, "ring_duration": "abc", "snooze_on": False, "condition_sets": [], "default_conditions": None, "devices": []}
     )
     assert eff["ring_minutes"] == 30
     assert eff["snooze"]["enabled"] is False
-    assert eff["conditions"] == {"condition": "and", "conditions": []}
+    assert eff["extra"] == []
     assert eff["devices"] == []
 
 
@@ -416,20 +422,26 @@ def test_worked_example_4_held_in_city_b_planned_again_in_city_a():
 # ----- condition sets -----
 
 
-def test_condition_sets_and_the_default_set():
-    sets, default = model.validate_condition_sets([ASLEEP, HOME], "asleep")
-    assert (sets, default) == ([ASLEEP, HOME], "asleep")
+def test_condition_sets_and_the_default_conditions():
+    sets, default = model.validate_condition_sets([ASLEEP, HOME], ["asleep"])
+    assert (sets, default) == ([ASLEEP, HOME], ["asleep"])
     assert sets[0] is not ASLEEP and sets[0]["conditions"] is not ASLEEP["conditions"]
+    # v0.5: no default set any more; the default conditions may be none, one or several sets.
+    assert model.validate_condition_sets([], []) == ([], [])
+    assert model.validate_condition_sets([ASLEEP, HOME], ["h0m0h0m0", "asleep"])[1] == ["h0m0h0m0", "asleep"]
     for bad_sets, bad_default in (
-        ([], "asleep"),  # the default set must exist
-        ([ASLEEP], "h0m0h0m0"),
-        ([ASLEEP, {**HOME, "id": "asleep"}], "asleep"),
-        ([ASLEEP, {**HOME, "name": " asleep"}], "asleep"),  # names unique ignoring case
-        ([{**ASLEEP, "name": ""}], "asleep"),
-        ([{**ASLEEP, "condition": "xor"}], "asleep"),
-        ([{k: v for k, v in ASLEEP.items() if k != "conditions"}], "asleep"),
-        ([ASLEEP, *({**HOME, "id": f"s{i:07d}", "name": f"Set {i}"} for i in range(model.CONDITION_SETS_MAX))], "asleep"),
-        ("asleep", "asleep"),
+        ([], ["asleep"]),  # a default condition must exist
+        ([ASLEEP], ["h0m0h0m0"]),
+        ([ASLEEP], ["asleep", "asleep"]),
+        ([ASLEEP], "asleep"),  # a list of ids
+        ([ASLEEP], [{"set": "asleep"}]),
+        ([ASLEEP, {**HOME, "id": "asleep"}], []),
+        ([ASLEEP, {**HOME, "name": " asleep"}], []),  # names unique ignoring case
+        ([{**ASLEEP, "name": ""}], []),
+        ([{**ASLEEP, "condition": "xor"}], []),
+        ([{k: v for k, v in ASLEEP.items() if k != "conditions"}], []),
+        ([ASLEEP, *({**HOME, "id": f"s{i:07d}", "name": f"Set {i}"} for i in range(model.CONDITION_SETS_MAX))], []),
+        ("asleep", []),
     ):
         with pytest.raises(ModelError):
             model.validate_condition_sets(bad_sets, bad_default)
@@ -445,29 +457,38 @@ def test_the_three_conditions_forms():
     for bad in ({"set": "h0m0h0m0", "condition": "and"}, {"set": 3}, {"condition": "and"}, "asleep"):
         with pytest.raises(ModelError):
             model.validate_conditions(bad, "alarm x")
+    # v0.5: an alarm may say {none: true}; an action entry may not.
+    assert model.validate_conditions({"none": True}, "alarm x", alarm=True) == {"none": True}
+    for bad in ({"none": False}, {"none": True, "set": "asleep"}):
+        with pytest.raises(ModelError):
+            model.validate_conditions(bad, "alarm x", alarm=True)
+    with pytest.raises(ModelError):
+        model.validate_conditions({"none": True}, "alarm x action y")
 
 
 def test_resolve_conditions_for_alarms_and_entries():
     plain = {"condition": "and", "conditions": [BED_ON]}
     home = {"condition": "and", "conditions": [AT_HOME]}
-    # An alarm: null is the person's default set; an entry: null is none.
-    assert model.resolve_conditions(alarm(), PERSON) == plain
+    # An alarm's extra conditions (v0.5): null is the person's default conditions; an entry: null is none.
+    assert model.extra_conditions(alarm(), PERSON) == [plain]
     assert model.resolve_conditions(entry(LAMP["id"]), PERSON) is None
     # A library set by reference is live.
-    assert model.resolve_conditions(alarm(conditions={"set": "h0m0h0m0"}), PERSON) == home
+    assert model.extra_conditions(alarm(conditions={"set": "h0m0h0m0"}), PERSON) == [home]
     assert model.resolve_conditions(entry(LAMP["id"], conditions={"set": "h0m0h0m0"}), PERSON) == home
     changed = {**PERSON, "condition_sets": [ASLEEP, {**HOME, "condition": "or"}]}
-    assert model.resolve_conditions(alarm(conditions={"set": "h0m0h0m0"}), changed)["condition"] == "or"
-    # Its own copy.
+    assert model.extra_conditions(alarm(conditions={"set": "h0m0h0m0"}), changed)[0]["condition"] == "or"
+    # Its own copy; or none at all.
     own = {"condition": "or", "conditions": [AT_HOME, BED_ON]}
-    assert model.resolve_conditions(alarm(conditions=own), PERSON) == own
-    # A set that is gone (never stored, but safe): an alarm falls back to the default set (it rings), an entry to none.
-    assert model.resolve_conditions(alarm(conditions={"set": "gone0000"}), PERSON) == plain
+    assert model.extra_conditions(alarm(conditions=own), PERSON) == [own]
+    assert model.extra_conditions(alarm(conditions={"none": True}), PERSON) == []
+    # A set that is gone (never stored, but safe): no extra conditions (the alarm can ring), an entry none.
+    assert model.extra_conditions(alarm(conditions={"set": "gone0000"}), PERSON) == []
     assert model.resolve_conditions(entry(LAMP["id"], conditions={"set": "gone0000"}), PERSON) is None
-    # No sets at all: the empty set, which means asleep.
-    assert model.resolve_conditions(alarm(), {"condition_sets": [], "default_set": None}) == {"condition": "and", "conditions": []}
+    # No default conditions, or one that is gone: none.
+    assert model.extra_conditions(alarm(), {"condition_sets": [], "default_conditions": []}) == []
+    assert model.extra_conditions(alarm(), {**PERSON, "default_conditions": ["gone0000", "h0m0h0m0"]}) == [home]
     # Results are copies.
-    assert model.resolve_conditions(alarm(), PERSON)["conditions"] is not ASLEEP["conditions"]
+    assert model.extra_conditions(alarm(), PERSON)[0]["conditions"] is not ASLEEP["conditions"]
 
 
 # ----- actions and alarm action entries -----

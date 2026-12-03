@@ -1,7 +1,7 @@
 """Actions of an alarm's occurrence (ARCHITECTURE.md "Actions", "One occurrence of an alarm").
 
-Per action kind the service calls, the gate (the alarm and the action switched on, ``when``
-asleep or always, the alarm entry's own conditions evaluated strictly (#48), once per occurrence),
+Per action kind the service calls, the gate (the alarm and the action switched on, the action
+for the person's place (v0.5), ``when`` asleep or always, the alarm entry's own conditions evaluated strictly (#48), once per occurrence),
 the frozen condition items (an entity this alarm's action changes is checked once, just before
 the action runs), the ramps (light fade and cover ramp, ``fade.py``) with their store records,
 resume after a reload or restart, the ``wakeup_action`` event, and running an action now (the
@@ -38,6 +38,7 @@ CALL_TIMEOUT = 30  # seconds per service call of an action
 DONE = "done"
 SKIPPED = "skipped"
 FAILED = "failed"
+NOT_HERE = "not in this place"  # v0.5: the action is only for other places
 # Kinds whose calls change their named entities (frozen in the asleep set); a script or a scene
 # changes what it likes, which is not known. "Any action" (service): the entities its call names.
 CHANGES_ENTITIES = frozenset({"light", "on", "off", "climate", "cover", "press", model.ACTION_SERVICE})
@@ -359,6 +360,8 @@ class ActionRunner:
             return "alarm off"
         if self.c.map_value(S_ACTION_ON, run.action_id, True) is False:
             return "action off"
+        if not model.action_here(action, self.c.current_place):
+            return NOT_HERE
         if run.when == model.ACTION_ASLEEP:
             if asleep is None:
                 asleep = self.c.alarm_asleep(run.alarm_id)[0]

@@ -36,7 +36,7 @@ async def test_user_flow_creates_the_hub(hass: HomeAssistant) -> None:
     assert result["options"]["tts_engine"] is None
     assert "ring_script" not in result["options"]
     entry = hass.config_entries.async_entries(DOMAIN)[0]
-    assert (entry.version, entry.minor_version) == (4, 1)
+    assert (entry.version, entry.minor_version) == (5, 1)  # v0.5 (P5.S5)
 
 
 async def test_only_one_hub(hass: HomeAssistant, make_entry) -> None:
@@ -82,9 +82,10 @@ async def test_add_person(hass: HomeAssistant, make_entry) -> None:
     sam = next(s for s in entry.subentries.values() if s.unique_id == "person.sam")
     assert sam.title == "Sam"
     assert sam.data["ring_devices"] == []
-    # Version 4: the library holds the empty default set "Asleep" (asleep, #47), no actions, no alarms.
-    assert sam.data["condition_sets"] == [{"id": "asleep", "name": "Asleep", "condition": "and", "conditions": []}]
-    assert sam.data["default_set"] == "asleep" and "conditions" not in sam.data
+    # Version 5: asleep has no conditions (asleep, #47) anywhere, the library is empty, no actions, no alarms.
+    assert sam.data["asleep"] == {"condition": "and", "conditions": [], "places": {}}
+    assert sam.data["condition_sets"] == [] and sam.data["default_conditions"] == []
+    assert "default_set" not in sam.data and "conditions" not in sam.data
     assert sam.data["alarms"] == [] and sam.data["actions"] == []
     assert "asleep_sensors" not in sam.data and "wake_groups" not in sam.data
     # The entry reloaded with Sam's device.
@@ -126,7 +127,7 @@ async def test_reconfigure_person_keeps_device_settings(hass: HomeAssistant, mak
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     data = next(iter(entry.subentries.values())).data
-    assert data["condition_sets"][0]["conditions"][0]["entity_id"] == FOCUS  # kept (set in the view)
+    assert data["asleep"]["conditions"][0]["entity_id"] == FOCUS  # kept (set in the view)
     # The migrated device keeps the old ringing script (#32); a new device gets its default way.
     assert strip_ids(data["ring_devices"]) == [
         {"entity": PERSON, "sounds": ["a2.wav"], "volume": 0.5, "way": "script", "script": "script.wake_up"},

@@ -148,6 +148,7 @@ def validate_alarm(
 ) -> dict[str, Any]:
     """Check one v0.3 alarm; with the hub's triggers and the person's actions, its references too."""
     checked, data, where = _alarm_body(alarm, triggers)
+    checked.pop("ring_asleep", None)  # the live _alarm_body adds v0.5's field (P5.S5); v0.3 had none
     chosen = data.get("actions") or []
     if not isinstance(chosen, list):
         raise _fail(where, "actions must be a list")

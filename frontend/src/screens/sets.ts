@@ -44,10 +44,10 @@ export async function saveSets(
   app: WakeupApp,
   person: Person,
   sets: WithoutId<ConditionSetEntry>[],
-  defaultSet: string,
+  defaults: string[],
   done: string,
 ): Promise<boolean> {
-  const answer = await app.call("wakeup/condition_sets/set", { person: person.id, sets, default_set: defaultSet });
+  const answer = await app.call("wakeup/condition_sets/set", { person: person.id, sets, default_conditions: defaults });
   if (!answer) return false;
   keepDrafts(app, person, sets);
   const copied = Array.isArray(answer.copied) ? (answer.copied as string[]) : [];
@@ -91,7 +91,7 @@ export async function addNamedSet(app: WakeupApp, person: Person, name: string, 
   }
   const id = newSetId();
   const sets = [...configs(person), { id, name: clean, condition: set.condition, conditions: structuredClone(set.conditions) }];
-  return (await saveSets(app, person, sets, person.default_set, `Saved ${clean}`)) ? id : null;
+  return (await saveSets(app, person, sets, person.default_conditions, `Saved ${clean}`)) ? id : null;
 }
 
 // ----- Settings: the library -----
@@ -208,9 +208,10 @@ async function saveSet(app: WakeupApp, remove = false): Promise<void> {
   if (remove) sets = list.filter((c) => c.id !== d.id);
   else if (d.id) sets = list.map((c) => (c.id === d.id ? entry : c));
   else sets = [...list, entry];
-  const defaultSet = !remove && d.makeDefault ? id : person.default_set;
+  const others = person.default_conditions.filter((i) => i !== id);
+  const defaults = !remove && d.makeDefault ? [...others, id] : remove ? others : person.default_conditions;
   const done = remove ? `Deleted ${name || "the set"}` : d.id ? `Saved ${name}` : `Added ${name}`;
-  if (await saveSets(app, person, sets, defaultSet, done)) app.closeSheet();
+  if (await saveSets(app, person, sets, defaults, done)) app.closeSheet();
 }
 
 export function renderSetForm(app: WakeupApp): TemplateResult {

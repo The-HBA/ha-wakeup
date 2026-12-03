@@ -185,4 +185,4 @@ async def test_renames_are_followed_in_triggers_actions_and_conditions(hass, fre
     assert entry.options["triggers"][0]["entity"] == "sensor.city_a_fajr_time"
     data = next(iter(entry.subentries.values())).data
     assert data["actions"][0]["entities"] == ["light.night_lamp"]
-    assert data["condition_sets"][0]["conditions"][0]["entity_id"] == "binary_sensor.alex_wrist"  # the default set (version 4)
+    assert data["asleep"]["conditions"][0]["entity_id"] == "binary_sensor.alex_wrist"  # the default set (version 4), Asleep since version 5

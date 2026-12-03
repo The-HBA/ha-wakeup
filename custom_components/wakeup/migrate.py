@@ -1,4 +1,4 @@
-"""Config entry migrations: version 1 to 2 (#32), 2 to 3 and 3 to 4 (ARCHITECTURE.md "Migration").
+"""Config entry migrations: version 1 to 2 (#32), 2 to 3, 3 to 4 and 4 to 5 (ARCHITECTURE.md "Migration").
 
 ``plan_v3`` is pure: it takes a snapshot of the entry (options, every person's subentry data
 and store values, the Islamic Prayer Times entries) and returns the version 3 shapes, so the
@@ -6,7 +6,9 @@ migration is tested without Home Assistant. ``async_migrate_v3`` reads that snap
 applies the plan; ``async_finish_v3`` runs at every setup and redoes what a power cut can leave
 undone. ``plan_v4`` and ``async_migrate_v4`` do the same for version 3 to 4 (places as objects,
 action entries with their time and gate, the condition library), and ``async_finish_v4`` drops a
-leftover ``v3_backup``. RULES.md 8: the migration must never lose an alarm.
+leftover ``v3_backup``. ``plan_v5`` and ``async_migrate_v5`` do version 4 to 5 (v0.5: asleep
+per place, default conditions, ``ring_asleep``, action places). RULES.md 8: the migration must
+never lose an alarm.
 """
 
 from __future__ import annotations
@@ -52,12 +54,12 @@ from .store import SettingsStore
 _LOGGER = logging.getLogger(__name__)
 
 
-CURRENT_VERSION = 4
+CURRENT_VERSION = 5
 CURRENT_MINOR = 1
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Bring an entry up to version 4 (v0.4), one version at a time."""
+    """Bring an entry up to version 5 (v0.5), one version at a time."""
     if entry.version > CURRENT_VERSION:
         return False  # a newer Wake-up wrote this entry
     if entry.version == 1:
@@ -66,7 +68,17 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await async_migrate_v3(hass, entry)
     if entry.version == 3:
         await async_migrate_v4(hass, entry)
+    if entry.version == 4:
+        await async_migrate_v5(hass, entry)
     return True
+
+
+def _new_v3_alarm(name: str, when: dict[str, Any], alarm_id: str) -> dict[str, Any]:
+    """A new alarm in the version 3 shape (``model.new_alarm`` without v0.5's ``ring_asleep``), so
+    the later migrations read it as the old data it is."""
+    new = model.new_alarm(name, when, alarm_id=alarm_id)
+    new.pop("ring_asleep", None)
+    return new
 
 
 # ----- version 1 to 2 (#32), moved here from __init__.py unchanged -----
@@ -327,7 +339,7 @@ def _clock_alarm(
     """A v0.2 clock alarm and its store values as version 3; True when only its master kept it off."""
     values = {**V2_ALARM_DEFAULTS, **values}
     time = _hhmm(values.get("time")) or "07:00"
-    new = model.new_alarm(str(alarm.get("name") or ""), {"kind": model.WHEN_CLOCK, "time": time}, alarm_id=str(alarm["id"]))
+    new = _new_v3_alarm(str(alarm.get("name") or ""), {"kind": model.WHEN_CLOCK, "time": time}, alarm_id=str(alarm["id"]))
     new["repeat"] = values.get("repeat") or "every_day"
     new["days"] = _days(alarm.get("days"))
     new["actions"] = copy.deepcopy(chosen)
@@ -401,7 +413,7 @@ def _plan_v2_person(
         for alarm_id, name, label, offset_key, switch_key, repeat, days in PRAYER_ALARMS:
             trigger_id = triggers[label]["id"]
             offset = -_minutes(values[offset_key])
-            new = model.new_alarm(name, {"kind": model.WHEN_TRIGGER, "trigger": trigger_id, "offset": offset}, alarm_id=alarm_id)
+            new = _new_v3_alarm(name, {"kind": model.WHEN_TRIGGER, "trigger": trigger_id, "offset": offset}, alarm_id=alarm_id)
             new["repeat"], new["days"], new["actions"] = repeat, list(days), copy.deepcopy(chosen)
             alarms.append(new)
             switched_on = bool(values[switch_key])
@@ -883,9 +895,7 @@ async def async_migrate_v4(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.config_entries.async_update_subentry(entry, subentry, data=person["data"])
 
     # 4. The entry, then the backup is no longer needed.
-    hass.config_entries.async_update_entry(
-        entry, options=plan["options"], version=CURRENT_VERSION, minor_version=CURRENT_MINOR
-    )
+    hass.config_entries.async_update_entry(entry, options=plan["options"], version=4, minor_version=1)
     if V3_BACKUP in store.data:
         store.data.pop(V3_BACKUP)
         await store.async_flush()
@@ -941,3 +951,164 @@ async def async_finish_v4(hass: HomeAssistant, entry: ConfigEntry, store: Settin
     if V3_BACKUP in store.data:
         store.data.pop(V3_BACKUP)
         await store.async_flush()
+
+
+# ----- version 4 to 5 (v0.5: asleep per place, default conditions, action places; P5.S5) -----
+
+
+def is_v4_person(data: dict[str, Any]) -> bool:
+    """True while a person subentry still has the version 4 shape (no asleep entries yet)."""
+    return "asleep" not in data
+
+
+def split_default_set(conditions: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """v0.4's default set as ``(asleep Everywhere, the rest or None)``, so alarms ring as before.
+
+    Entity states (``model.is_asleep_item``) become asleep with the set's and/or. Under ``and``
+    the other items stay as the rest (and): asleep and the rest, each by the unknown rule, equal
+    the one set (conditions.Check). Under ``or`` with other items the set cannot be split without
+    changing when alarms ring, so asleep is empty and the whole set is the rest.
+    """
+    mode = "or" if conditions.get("condition") == "or" else "and"
+    items = copy.deepcopy(conditions.get("conditions") or [])
+    asleep = [item for item in items if model.is_asleep_item(item)]
+    other = [item for item in items if not model.is_asleep_item(item)]
+    if not other:
+        return {"condition": mode, "conditions": asleep}, None
+    if mode == "and":
+        return {"condition": "and", "conditions": asleep}, {"condition": "and", "conditions": other}
+    return {"condition": "or", "conditions": []}, {"condition": "or", "conditions": items}
+
+
+def _alarm_v5(
+    alarm: dict[str, Any], default_id: Any, full: dict[str, Any], library: set[str], *, trash: bool = False
+) -> dict[str, Any]:
+    """A v0.4 alarm as v0.5: on the default set (null, a reference to it, or to a set that is gone,
+    which v0.4 read as the default set) it rings while asleep with the default conditions; on
+    another set or its own copy it rings while that holds (``ring_asleep`` off). An action entry
+    on the default set gets a copy of the whole set, as v0.4 ran it.
+
+    A trash alarm that has ``ring_asleep`` was moved already (the store is written before the
+    person, so a run resumed after a stop meets it); a person's own alarms are always moved while
+    the person is version 4 (v0.4 never wrote ``ring_asleep``)."""
+    if trash and "ring_asleep" in alarm:
+        return copy.deepcopy(alarm)
+    new = copy.deepcopy(alarm)
+    value = alarm.get("conditions")
+    reference = value.get("set") if isinstance(value, dict) and set(value) == {"set"} else None
+    on_default = value is None or reference == default_id or (reference is not None and reference not in library)
+    new["ring_asleep"] = on_default
+    new["conditions"] = None if on_default else copy.deepcopy(value)
+    entries = []
+    for item in alarm.get("actions") or []:
+        changed = copy.deepcopy(item)
+        if item.get("conditions") == {"set": default_id}:
+            changed["conditions"] = copy.deepcopy(full)
+        entries.append(changed)
+    new["actions"] = entries
+    return new
+
+
+def _plan_v4_person(sid: str, data: dict[str, Any], store: dict[str, Any], log: list[str]) -> tuple[dict[str, Any], dict[str, Any]]:
+    sets = [s for s in data.get("condition_sets") or [] if isinstance(s, dict)]
+    default_id = data.get("default_set")
+    default = next((s for s in sets if s.get("id") == default_id), None)
+    full = {
+        "condition": (default or {}).get("condition", "and"),
+        "conditions": copy.deepcopy((default or {}).get("conditions") or []),
+    }
+    library = {str(s.get("id")) for s in sets}
+    if default is None:
+        # Only a broken store: v0.4 read the empty set (asleep); the library stays as it is.
+        asleep, rest = {"condition": "and", "conditions": []}, None
+    else:
+        asleep, rest = split_default_set(full)
+    new_sets = []
+    for item in sets:
+        if item.get("id") != default_id:
+            new_sets.append(copy.deepcopy(item))
+        elif rest is not None:
+            new_sets.append({"id": item["id"], "name": item.get("name"), **rest})
+    if default is not None and rest is not None and not asleep["conditions"]:
+        log.append(
+            f"{sid}: the asleep set {default.get('name')} stays whole as a default condition and Asleep is empty "
+            "(it has no entity states, or mixes them with other conditions under any); every alarm rings as before"
+        )
+    elif default is not None and rest is not None:
+        log.append(
+            f"{sid}: the asleep set {default.get('name')} is split: its entity states are Asleep, the rest stays a "
+            "default condition; every alarm rings as before, and the asleep sensor now follows Asleep only"
+        )
+    new_data = {k: copy.deepcopy(v) for k, v in data.items() if k != "default_set"}
+    new_data["asleep"] = {**asleep, "places": {}}
+    new_data["condition_sets"] = new_sets
+    new_data["default_conditions"] = [default_id] if default is not None and rest is not None else []
+    new_data["actions"] = [{**copy.deepcopy(a), "places": copy.deepcopy(a.get("places"))} for a in data.get("actions") or []]
+    new_data["alarms"] = [_alarm_v5(a, default_id, full, library) for a in data.get("alarms") or []]
+    new_store = copy.deepcopy(store)
+    if isinstance(store.get("deleted_alarms"), list):
+        new_store["deleted_alarms"] = [
+            {**copy.deepcopy(item), "alarm": _alarm_v5(item["alarm"], default_id, full, library, trash=True)}
+            if isinstance(item, dict) and isinstance(item.get("alarm"), dict)
+            else copy.deepcopy(item)
+            for item in store["deleted_alarms"]
+        ]
+    return new_data, new_store
+
+
+def plan_v5(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """The version 5 entry from a version 4 snapshot; running it on its own result changes nothing.
+
+    ``snapshot``: ``{options, people: {subentry id: {data, store}}}``. Returns ``{options, people,
+    log}``; the options do not change. People already in the version 5 shape (a run stopped
+    between two people) are kept; a trash alarm already moved is kept.
+    """
+    snapshot = copy.deepcopy(snapshot)
+    options: dict[str, Any] = snapshot.get("options") or {}
+    log: list[str] = []
+    people: dict[str, dict[str, Any]] = {}
+    for sid, person in (snapshot.get("people") or {}).items():
+        data, store = person.get("data") or {}, person.get("store") or {}
+        if not is_v4_person(data):
+            people[sid] = {"data": data, "store": store}
+            continue
+        new_data, new_store = _plan_v4_person(sid, data, store, log)
+        people[sid] = {"data": new_data, "store": new_store}
+    return {"options": options, "people": people, "log": log}
+
+
+async def async_migrate_v5(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Apply ``plan_v5``: the store (the trash; before the subentries, L8), the subentries, the version.
+
+    Safe to run again after a stop at any point (#47's pattern): the plan reads each person's
+    version 4 data, which stays until that person's subentry is written; the trash alarms it
+    moved first are recognised (``ring_asleep``) and kept.
+    """
+    store = SettingsStore(hass, entry.entry_id)
+    await store.async_load()
+    people: dict[str, dict[str, Any]] = {}
+    for sid, subentry in entry.subentries.items():
+        if subentry.subentry_type != SUBENTRY_PERSON:
+            continue
+        data = copy.deepcopy(dict(subentry.data))  # L4: never edit the live subentry
+        people[sid] = {"data": data, "store": copy.deepcopy(store.data["people"].get(sid) or {})}
+    plan = plan_v5({"options": copy.deepcopy(dict(entry.options)), "people": people})
+    for line in _named_lines(entry, plan["log"]):
+        _LOGGER.warning("Wake-up upgrade: %s", line)
+
+    # 1. The store: only the trash's alarms change.
+    for sid, person in plan["people"].items():
+        if person["store"] != people[sid]["store"]:
+            store.data["people"][sid] = person["store"]
+    await store.async_flush()
+
+    # 2. The people.
+    for sid, person in plan["people"].items():
+        subentry = entry.subentries[sid]
+        if dict(subentry.data) != person["data"]:
+            hass.config_entries.async_update_subentry(entry, subentry, data=person["data"])
+
+    # 3. The entry.
+    hass.config_entries.async_update_entry(entry, version=CURRENT_VERSION, minor_version=CURRENT_MINOR)
+    _LOGGER.info("Wake-up settings moved to version 5: asleep per place, default conditions and action places")
+    return True

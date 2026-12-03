@@ -22,7 +22,7 @@ from custom_components.wakeup import engine, migrate, model
 from custom_components.wakeup.const import DOMAIN, SUBENTRY_PERSON
 from custom_components.wakeup.store import SettingsStore
 
-from . import v03_reference as v03
+from . import v03_reference as v03, v04_reference as v04
 from .conftest import setup_entry
 
 BED = {"condition": "state", "entity_id": "binary_sensor.alex_bed", "state": "on"}
@@ -195,7 +195,8 @@ def test_library_actions_lose_their_timing_and_each_alarm_entry_gets_it():
     alex = plan["people"]["subalex"]["data"]
     assert alex["actions"] == [{k: v for k, v in a.items() if k not in ("offset", "when", "conditions")}
                                for a in (LAMP_ACTION, HEATER_ACTION, UNUSED_ACTION)]
-    assert model.validate_actions(alex["actions"]) == alex["actions"]
+    # The v0.5 model adds each action's places (every place, P5.S5).
+    assert model.validate_actions(alex["actions"]) == [{**a, "places": None} for a in alex["actions"]]
     alarms = by_id(alex["alarms"])
     home_set = {"condition": "and", "conditions": [AT_HOME]}
     # One action used by two alarms, one with an override; an action with conditions and when always.
@@ -219,7 +220,8 @@ def test_every_alarm_is_kept_and_valid():
         for before, after in zip(old["alarms"], data["alarms"], strict=True):
             assert {k: v for k, v in after.items() if k != "actions"} == {k: v for k, v in before.items() if k != "actions"}
             assert [e["action"] for e in after["actions"]] == [e["action"] for e in before["actions"]]
-            assert model.validate_alarm(after, options["triggers"], data["actions"], data["condition_sets"]) == after
+            # The v0.5 model adds ring_asleep (P5.S5).
+            assert model.validate_alarm(after, options["triggers"], data["actions"], data["condition_sets"]) == {**after, "ring_asleep": True}
         # The rest of the subentry stays.
         assert {k: v for k, v in data.items() if k not in ("actions", "alarms", "condition_sets", "default_set")} == {
             k: v for k, v in old.items() if k not in ("actions", "alarms", "conditions")
@@ -232,7 +234,8 @@ def test_the_persons_conditions_become_the_asleep_set():
     assert "conditions" not in alex
     assert alex["condition_sets"] == [{"id": "asleep", "name": "Asleep", "condition": "and", "conditions": [BED]}]
     assert alex["default_set"] == "asleep"
-    assert model.validate_condition_sets(alex["condition_sets"], alex["default_set"]) == (alex["condition_sets"], "asleep")
+    # The v0.5 model takes default conditions (a list) where v0.4 had the default set (P5.S5).
+    assert model.validate_condition_sets(alex["condition_sets"], [alex["default_set"]]) == (alex["condition_sets"], ["asleep"])
     alarms = by_id(alex["alarms"])
     assert alarms[WORK]["conditions"] is None  # the default set, as before
     assert alarms[FAJR]["conditions"] == OWN_SET  # its own set stays inline
@@ -434,7 +437,7 @@ def _v04(person: dict[str, Any], options: dict[str, Any]) -> tuple[dict[str, Any
             if reason:
                 held.add(alarm["id"])
                 continue
-        eff = model.effective(alarm, {**data, "actions": data["actions"]})
+        eff = v04.effective(alarm, {**data, "actions": data["actions"]})  # v0.4's own (P5.S5 changed model.effective)
         runs = [(a["action"], a["offset"], a["when"], a["conditions"]) for a in eff["actions"]]
         out[alarm["id"]] = (_entity(trigger), eff["conditions"], _occurrences(_fires(alarm, values, trigger), runs))
     return out, held
@@ -583,13 +586,13 @@ async def test_wrapper_resumes_after_a_stop_between_store_and_subentry(hass: Hom
 
 
 async def test_async_migrate_entry_runs_3_to_4(hass: HomeAssistant) -> None:
-    """P4.S3: setup moves a version 3 entry to 4.1."""
+    """P4.S3: setup moves a version 3 entry to 4.1, and on to 5.1 since P5.S5."""
     from custom_components.wakeup import async_migrate_entry
 
     entry = _v3_entry(hass)
     await _write_store(hass, entry)
     assert await async_migrate_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (4, 1) and "places" in entry.options
+    assert (entry.version, entry.minor_version) == (5, 1) and "places" in entry.options
 
 
 # ----- the upgrade end to end in Home Assistant (RULES.md 8) -----
@@ -651,7 +654,7 @@ async def test_upgrade_in_home_assistant_keeps_every_fire_time_and_action_run(
     entry = _v3_entry(hass)
     await _write_store(hass, entry)
     await setup_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (4, 1)
+    assert (entry.version, entry.minor_version) == (5, 1)  # on to version 5 (P5.S5)
 
     live = _live(hass, entry)
     snapshot = home()
@@ -792,7 +795,7 @@ async def test_upgrade_resumes_a_stored_ring_and_a_running_cover_ramp(hass: Home
     hass.set_state(CoreState.not_running)
     await setup(hass, entry)
     await started(hass)
-    assert entry.version == 4
+    assert entry.version == 5  # on to version 5 (P5.S5)
     c = next(iter(entry.runtime_data.controllers.values()))
     assert c.ring is not None and c.ring.alarm == "early"
     assert [call.data["entity_id"] for call in scripts] == ["script.wake_up"]  # rings again
@@ -816,7 +819,7 @@ async def test_a_second_setup_changes_nothing(hass: HomeAssistant, freezer) -> N
     store = copy.deepcopy(entry.runtime_data.store.data["people"])
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert (entry.version, entry.minor_version) == (4, 1)
+    assert (entry.version, entry.minor_version) == (5, 1)  # on to version 5 (P5.S5)
     assert dict(entry.options) == options
     assert {sid: dict(s.data) for sid, s in entry.subentries.items()} == data
     assert _live(hass, entry) == planned

@@ -1,4 +1,4 @@
-"""The data shapes (ARCHITECTURE.md "Data shapes", "Defaults", "Triggers"), version 4 (v0.4).
+"""The data shapes (ARCHITECTURE.md "Data shapes", "Defaults", "Triggers"), version 5 (v0.5).
 
 Pure: no Home Assistant imports, so the shapes are tested on their own. The ``validate_*``
 functions check the shape only (HA's own trigger and condition validation runs later, in
@@ -8,6 +8,11 @@ triggers.py and conditions.py) and return a normalised deep copy; they raise Mod
 v0.4 (P4.S2, P4.S3): places are objects, actions only say what, each alarm's action entries hold
 their offset, when and conditions, and each person has a condition library. The v0.3 functions
 are gone; migrate.py keeps what it needs to read version 3 data.
+
+v0.5 (P5.S5): "Asleep" is its own thing per person, Everywhere and per place (``asleep``); the
+condition library has default conditions (``default_conditions``) instead of a default set; an
+alarm rings when (asleep, or ``ring_asleep`` off) and its extra conditions hold; an action may be
+for some places only (``places``).
 """
 
 from __future__ import annotations
@@ -33,8 +38,9 @@ REPEATS = (*engine.REPEAT_DAYS, "custom")
 NAME_MAX = 40  # a place's or a condition set's name
 PLACES_MAX = 20
 CONDITION_SETS_MAX = 30
-DEFAULT_SET_ID = "asleep"  # the set the migration makes from v0.3's person conditions
+DEFAULT_SET_ID = "asleep"  # the set the 3 to 4 migration makes from v0.3's person conditions
 DEFAULT_SET_NAME = "Asleep"
+NO_CONDITIONS = {"none": True}  # an alarm's conditions: no extra conditions, not even the defaults (v0.5)
 TIMING_FIELDS = ("offset", "when", "conditions")  # v0.3 action fields that v0.4 moves to each alarm's entry
 
 KIND_ENTITY_TIME = "entity_time"
@@ -169,9 +175,30 @@ class SetRef(TypedDict):
     set: str
 
 
-# An alarm's or an action entry's conditions: None (alarm: the person's default set; entry:
-# none), a library set by reference, or its own copy.
-Conditions = ConditionSet | SetRef | None
+class NoConditions(TypedDict):
+    """An alarm's ``{none: true}`` (v0.5): no extra conditions, not even the default ones."""
+
+    none: Literal[True]
+
+
+# An alarm's or an action entry's conditions: None (alarm: the person's default conditions;
+# entry: none), a library set by reference, its own copy, or (alarms only) none.
+Conditions = ConditionSet | SetRef | NoConditions | None
+
+
+class AsleepEntry(TypedDict):
+    """Asleep conditions (entity states only) combined with and or or."""
+
+    condition: Literal["and", "or"]
+    conditions: list[dict[str, Any]]
+
+
+class Asleep(TypedDict):
+    """A person's asleep (v0.5): Everywhere, and the places that have their own entry."""
+
+    condition: Literal["and", "or"]
+    conditions: list[dict[str, Any]]
+    places: dict[str, AsleepEntry]
 
 
 class Action(TypedDict):
@@ -192,6 +219,7 @@ class Action(TypedDict):
     position: NotRequired[int]
     ramp_minutes: NotRequired[int]
     variables: NotRequired[dict[str, Any]]
+    places: list[str] | None  # v0.5: None is every place
 
 
 class AlarmActionEntry(TypedDict):
@@ -212,6 +240,7 @@ class Alarm(TypedDict):
     repeat: str
     days: list[int]
     window: dict[str, str] | None
+    ring_asleep: bool  # v0.5: ring only while asleep (default true)
     conditions: Conditions
     devices: list[AlarmDevice] | None
     ring_minutes: int | str | None
@@ -495,11 +524,11 @@ def empty_set() -> dict[str, Any]:
     return {"condition": "and", "conditions": []}
 
 
-def validate_condition_sets(sets: Any, default_set: Any) -> tuple[list[dict[str, Any]], str]:
-    """Check a person's condition library (v0.4) and its default set; returns copies.
+def validate_condition_sets(sets: Any, default_conditions: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    """Check a person's condition library and its default conditions (v0.5); returns copies.
 
-    Ids and names (ignoring case) are unique, at most CONDITION_SETS_MAX sets, and the
-    default set is one of them (so it can never be deleted).
+    Ids and names (ignoring case) are unique, at most CONDITION_SETS_MAX sets; the default
+    conditions are ids of some of them, each once (an alarm saying null uses them, with and).
     """
     if not isinstance(sets, list):
         raise _fail("condition_sets", "must be a list")
@@ -514,19 +543,31 @@ def validate_condition_sets(sets: Any, default_set: Any) -> tuple[list[dict[str,
         checked.append({"id": set_id, "name": _name(data.get("name"), f"{where} name"), **body})
     _unique([s["id"] for s in checked], "condition set ids")
     _unique([label_key(s["name"]) for s in checked], "condition set names")
-    if not any(s["id"] == default_set for s in checked):
-        raise _fail("default_set", f"no condition set {default_set!r}")
-    return checked, default_set
+    if not isinstance(default_conditions, list):
+        raise _fail("default_conditions", "must be a list")
+    known = {s["id"] for s in checked}
+    for set_id in default_conditions:
+        if not isinstance(set_id, str) or set_id not in known:
+            raise _fail("default_conditions", f"no condition set {set_id!r}")
+    _unique(list(default_conditions), "default_conditions")
+    return checked, list(default_conditions)
 
 
-def validate_conditions(value: Any, where: str, sets: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
-    """Check one of the three conditions forms (v0.4): None, ``{set: id}`` or a ConditionSet.
+def validate_conditions(
+    value: Any, where: str, sets: list[dict[str, Any]] | None = None, *, alarm: bool = False
+) -> dict[str, Any] | None:
+    """Check a conditions form: None, ``{set: id}`` or a ConditionSet; an alarm's may also be
+    ``{none: true}`` (v0.5: no extra conditions, not even the person's default ones).
 
     With the person's ``sets``, a reference must name one of them.
     """
     if value is None:
         return None
     data = _mapping(value, f"{where} conditions")
+    if alarm and "none" in data:
+        if data != NO_CONDITIONS:
+            raise _fail(f"{where} conditions", "no conditions is {none: true}")
+        return dict(NO_CONDITIONS)
     if "set" in data:
         if set(data) != {"set"}:
             raise _fail(f"{where} conditions", "a set reference has only the key set")
@@ -537,9 +578,10 @@ def validate_conditions(value: Any, where: str, sets: list[dict[str, Any]] | Non
     return validate_condition_set(data, f"{where} conditions")
 
 
-def default_conditions(person: dict[str, Any]) -> dict[str, Any]:
-    """The person's default set as a ConditionSet (the empty set when it is missing)."""
-    return _library_set(person, person.get("default_set")) or empty_set()
+def default_conditions(person: dict[str, Any]) -> list[dict[str, Any]]:
+    """The person's default conditions as ConditionSets (sets that are gone are left out)."""
+    found = [_library_set(person, set_id) for set_id in person.get("default_conditions") or []]
+    return [item for item in found if item is not None]
 
 
 def _library_set(person: dict[str, Any], set_id: Any) -> dict[str, Any] | None:
@@ -550,24 +592,102 @@ def _library_set(person: dict[str, Any], set_id: Any) -> dict[str, Any] | None:
 
 
 def resolve_conditions(item: dict[str, Any], person: dict[str, Any]) -> dict[str, Any] | None:
-    """The ConditionSet an alarm or an alarm action entry (it has ``action``) uses now (v0.4).
+    """The ConditionSet an alarm action entry uses now, or None for none.
 
-    ``person``: {condition_sets, default_set}. ``None``: an alarm uses the person's default
-    set, an entry has no extra conditions (returns None). ``{set: id}``: that library set as
-    it is now. A ConditionSet: a copy of it. A set reference that is gone (deleting a set
-    leaves inline copies, so only a broken store has it) falls back to the safe side: the
-    default set for an alarm (it can ring, RULES.md 8), none for an entry.
+    ``person``: {condition_sets}. ``None``: no extra conditions. ``{set: id}``: that library
+    set as it is now (gone, which only a broken store has: none). A ConditionSet: a copy.
     """
-    is_entry = "action" in item
     value = item.get("conditions")
     if isinstance(value, dict) and "set" in value:
-        found = _library_set(person, value["set"])
-        if found is not None:
-            return found
-        value = None
+        return _library_set(person, value["set"])
     if value is None:
-        return None if is_entry else default_conditions(person)
+        return None
     return copy.deepcopy(value)
+
+
+def extra_conditions(alarm: dict[str, Any], person: dict[str, Any]) -> list[dict[str, Any]]:
+    """An alarm's extra conditions (v0.5) as ConditionSets, combined with and.
+
+    ``person``: {condition_sets, default_conditions}. ``None``: the person's default
+    conditions. ``{none: true}``: none. ``{set: id}``: that library set as it is now (gone,
+    which only a broken store has: none, the side that rings, RULES.md 8). A ConditionSet: it.
+    """
+    value = alarm.get("conditions")
+    if value is None:
+        return default_conditions(person)
+    if isinstance(value, dict) and "none" in value:
+        return []
+    if isinstance(value, dict) and "set" in value:
+        found = _library_set(person, value["set"])
+        return [found] if found is not None else []
+    return [copy.deepcopy(value)]
+
+
+# ----- asleep (v0.5: Everywhere and per place, the owner's path B, #63) -----
+
+
+def is_asleep_item(item: Any) -> bool:
+    """True for a condition that "Asleep" takes: an entity's state (``state``, ``numeric_state``),
+    or "is not" one state (``not`` around one ``state`` item, as the view writes it)."""
+    if not isinstance(item, dict):
+        return False
+    kind = item.get("condition")
+    if kind in ("state", "numeric_state"):
+        entity = item.get("entity_id")
+        if isinstance(entity, str):
+            return bool(entity)
+        return isinstance(entity, list) and bool(entity) and all(isinstance(e, str) and e for e in entity)
+    if kind == "not":
+        inner = item.get("conditions")
+        return (
+            isinstance(inner, list)
+            and len(inner) == 1
+            and isinstance(inner[0], dict)
+            and inner[0].get("condition") == "state"
+            and is_asleep_item(inner[0])
+        )
+    return False
+
+
+def empty_asleep() -> dict[str, Any]:
+    """No asleep conditions anywhere: always asleep (as v0.2 with no sensors)."""
+    return {"condition": "and", "conditions": [], "places": {}}
+
+
+def _asleep_set(value: Any, where: str) -> dict[str, Any]:
+    body = validate_condition_set({k: v for k, v in _mapping(value, where).items() if k != "places"}, where)
+    for item in body["conditions"]:
+        if not is_asleep_item(item):
+            raise _fail(where, f"asleep takes entity states only, not {item.get('condition')!r}")
+    return body
+
+
+def validate_asleep(value: Any, places: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Check a person's asleep entries: ``{condition, conditions, places: {place id: {condition,
+    conditions}}}``; items are entity states (``is_asleep_item``); with the hub's places, each
+    key is a known place. Returns a copy."""
+    data = _mapping(value, "asleep")
+    checked = _asleep_set(data, "asleep")
+    entries = data.get("places")
+    entries = {} if entries is None else entries
+    if not isinstance(entries, dict):
+        raise _fail("asleep", "places must be a mapping")
+    known = None if places is None else {p.get("id") for p in places}
+    checked["places"] = {}
+    for place, entry in entries.items():
+        place = _item_id(place, "asleep place")
+        if known is not None and place not in known:
+            raise _fail("asleep", f"no place {place}")
+        checked["places"][place] = _asleep_set(entry, f"asleep in {place}")
+    return checked
+
+
+def asleep_for(asleep: dict[str, Any] | None, place: str | None) -> dict[str, Any]:
+    """The asleep ConditionSet that holds in ``place``: the place's own entry, else Everywhere."""
+    asleep = asleep or empty_asleep()
+    entry = (asleep.get("places") or {}).get(place) if place else None
+    chosen = entry if isinstance(entry, dict) else asleep
+    return {"condition": chosen.get("condition", "and"), "conditions": copy.deepcopy(chosen.get("conditions") or [])}
 
 
 # ----- actions -----
@@ -729,21 +849,46 @@ def _check_when(when: Any, where: str) -> str | None:
     return when
 
 
-def validate_action(action: Any) -> dict[str, Any]:
-    """Check one v0.4 action: only what it does; its time and gate belong to each alarm's entry."""
+def _action_places(value: Any, where: str, places: list[dict[str, Any]] | None) -> list[str] | None:
+    """An action's places (v0.5): None (every place) or some place ids, each once."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or not value:
+        raise _fail(where, "places must be null (every place) or a list of place ids")
+    ids = [_item_id(p, f"{where} place") for p in value]
+    _unique(ids, f"{where} places")
+    if places is not None:
+        known = {p.get("id") for p in places}
+        for place in ids:
+            if place not in known:
+                raise _fail(where, f"no place {place}")
+    return ids
+
+
+def validate_action(action: Any, places: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Check one action: only what it does, and its places (v0.5; with the hub's places: known
+    ones); its time and gate belong to each alarm's entry."""
     data = _mapping(action, "action")
     checked = _action_body(data)
     moved = [field for field in TIMING_FIELDS if field in data]
     if moved:
         raise _fail(f"action {checked['id']}", f"{', '.join(moved)} belong to each alarm's action entry")
+    checked["places"] = _action_places(data.get("places"), f"action {checked['id']}", places)
     return checked
 
 
-def validate_actions(actions: Any) -> list[dict[str, Any]]:
-    """Check a person's v0.4 action library: each action and unique IDs."""
+def action_here(action: dict[str, Any], place: str | None) -> bool:
+    """True when the action runs where the person is: it is for every place, or the person has
+    no place (as triggers: no place uses everything), or the person's place is one of its places."""
+    chosen = action.get("places")
+    return not chosen or not place or place in chosen
+
+
+def validate_actions(actions: Any, places: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Check a person's action library: each action and unique IDs."""
     if not isinstance(actions, list):
         raise _fail("actions", "must be a list")
-    checked = [validate_action(a) for a in actions]
+    checked = [validate_action(a, places) for a in actions]
     _unique([a["id"] for a in checked], "action ids")
     return checked
 
@@ -780,6 +925,7 @@ def new_alarm(name: str, when: dict[str, Any], alarm_id: str | None = None) -> d
         "repeat": "every_day",
         "days": [],
         "window": None,
+        "ring_asleep": True,
         "conditions": None,
         "devices": None,
         "ring_minutes": None,
@@ -862,6 +1008,9 @@ def _alarm_body(alarm: Any, triggers: list[dict[str, Any]] | None) -> tuple[dict
             "minutes": _int(snooze_data.get("minutes"), f"{where} snooze minutes", *SNOOZE_MINUTES_RANGE),
             "count": _int(snooze_data.get("count"), f"{where} snooze count", *SNOOZE_COUNT_RANGE),
         }
+    ring_asleep = data.get("ring_asleep", True)
+    if not isinstance(ring_asleep, bool):
+        raise _fail(where, "ring_asleep must be true or false")
     checked = {
         "id": alarm_id,
         "name": name,
@@ -869,6 +1018,7 @@ def _alarm_body(alarm: Any, triggers: list[dict[str, Any]] | None) -> tuple[dict
         "repeat": repeat,
         "days": days,
         "window": window,
+        "ring_asleep": ring_asleep,
         "devices": devices,
         "ring_minutes": ring_minutes,
         "snooze": snooze,
@@ -882,15 +1032,15 @@ def validate_alarm(
     actions: list[dict[str, Any]] | None = None,
     sets: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Check one v0.4 alarm: its conditions form and action entries; with the hub's triggers,
-    the person's actions and condition sets, its references too."""
+    """Check one alarm: its conditions form (v0.5: also ``{none: true}``) and action entries; with
+    the hub's triggers, the person's actions and condition sets, its references too."""
     checked, data, where = _alarm_body(alarm, triggers)
     chosen = data.get("actions") or []
     if not isinstance(chosen, list):
         raise _fail(where, "actions must be a list")
     entries = [validate_action_entry(item, where, actions, sets) for item in chosen]
     _unique([e["action"] for e in entries], f"{where} actions")
-    checked["conditions"] = validate_conditions(data.get("conditions"), where, sets)
+    checked["conditions"] = validate_conditions(data.get("conditions"), where, sets, alarm=True)
     checked["actions"] = entries
     return checked
 
@@ -910,9 +1060,10 @@ def effective(alarm: dict[str, Any], person: dict[str, Any]) -> dict[str, Any]:
     """An alarm's settings with the person's defaults filled in where it says None.
 
     ``person``: {ring_duration, snooze_on, snooze_minutes, snooze_limit (store values),
-    condition_sets and default_set (the library), devices (enabled ring device IDs), actions
-    (the library)}. ``conditions`` is the ConditionSet in use (``resolve_conditions``);
-    ``actions`` are the entries as they run (``effective_actions``).
+    condition_sets and default_conditions (the library), devices (enabled ring device IDs),
+    actions (the library)}. ``ring_asleep``: the alarm asks for asleep; ``extra``: its extra
+    conditions as ConditionSets (``extra_conditions``); ``actions``: the entries as they run
+    (``effective_actions``).
     """
     defaults = [field for field in DEFAULT_FIELDS if alarm.get(field) is None]
     snooze = alarm.get("snooze")
@@ -929,7 +1080,8 @@ def effective(alarm: dict[str, Any], person: dict[str, Any]) -> dict[str, Any]:
     return {
         "ring_minutes": person_ring_minutes(person.get("ring_duration")) if ring_minutes is None else ring_minutes,
         "snooze": copy.deepcopy(snooze),
-        "conditions": resolve_conditions(alarm, person),
+        "ring_asleep": alarm.get("ring_asleep", True) is not False,
+        "extra": extra_conditions(alarm, person),
         "devices": copy.deepcopy(devices),
         "actions": effective_actions(alarm, person),
         "defaults": defaults,
@@ -937,9 +1089,9 @@ def effective(alarm: dict[str, Any], person: dict[str, Any]) -> dict[str, Any]:
 
 
 def effective_actions(alarm: dict[str, Any], person: dict[str, Any]) -> list[dict[str, Any]]:
-    """An alarm's v0.4 action entries as they run: ``[{action, offset, when, conditions}]``.
+    """An alarm's action entries as they run: ``[{action, offset, when, conditions}]``.
 
-    ``person``: {actions (the library), condition_sets, default_set}. Entries whose action the
+    ``person``: {actions (the library), condition_sets}. Entries whose action the
     library no longer has are left out; ``when`` is the entry's, else asleep up to the alarm and
     always after it; ``conditions`` is the resolved ConditionSet, or None for none.
     """
@@ -964,18 +1116,23 @@ def effective_actions(alarm: dict[str, Any], person: dict[str, Any]) -> list[dic
 
 
 def replace_condition_sets(
-    data: dict[str, Any], sets: Any, default_set: Any
+    data: dict[str, Any], sets: Any, default_conditions: Any
 ) -> tuple[dict[str, Any], list[str]]:
-    """The person's subentry data with a new condition library (ARCHITECTURE.md "A named condition library").
+    """The person's subentry data with a new condition library and default conditions (v0.5).
 
-    Checks the library (``validate_condition_sets``: the default set is one of them). Each alarm
+    Checks the library (``validate_condition_sets``). A set left out leaves the default
+    conditions; each alarm
     and alarm action entry (the trash too is the caller's: it keeps references, which resolve
     safely) that referenced a set no longer in the library gets an inline copy of that set as it
     was, so nothing rings or runs differently (RULES.md 8). Returns ``(data, names)``: the copies'
     names ("Alarm" or "Alarm: Action") in order.
     """
-    checked, default = validate_condition_sets(sets, default_set)
     old = {item.get("id"): item for item in data.get("condition_sets") or []}
+    if isinstance(default_conditions, list) and isinstance(sets, list):
+        # A set left out leaves the default conditions; an id never known is still refused.
+        new_ids = {item.get("id") for item in sets if isinstance(item, dict)}
+        default_conditions = [i for i in default_conditions if not (i in old and i not in new_ids)]
+    checked, default = validate_condition_sets(sets, default_conditions)
     kept = {item["id"] for item in checked}
     actions = {a.get("id"): a.get("name") or a.get("id") for a in data.get("actions") or []}
     copied: list[str] = []
@@ -997,7 +1154,8 @@ def replace_condition_sets(
 
     new = copy.deepcopy(data)
     new["condition_sets"] = checked
-    new["default_set"] = default
+    new["default_conditions"] = default
+    new.pop("default_set", None)
     alarms = []
     for alarm in data.get("alarms") or []:
         alarm_name = str(alarm.get("name") or alarm.get("id"))

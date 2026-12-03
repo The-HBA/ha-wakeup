@@ -693,10 +693,10 @@ async def test_async_migrate_entry_runs_v2_to_3_and_refuses_newer(hass: HomeAssi
     add_city(hass, "City A", "2026-11-26T01:40:00+00:00", "2026-11-26T08:55:00+00:00")
     entry = _v2_entry(hass, copy.deepcopy(ALEX_DATA))
     assert await async_migrate_entry(hass, entry)
-    # On through version 3 to 4 (P4.S3); a version 5 entry is a newer Wake-up's.
-    assert (entry.version, entry.minor_version) == (4, 1) and "prayer_entry" not in entry.options
+    # On through versions 3 and 4 to 5 (P4.S3, P5.S5); a version 6 entry is a newer Wake-up's.
+    assert (entry.version, entry.minor_version) == (5, 1) and "prayer_entry" not in entry.options
     assert not migrate.is_v2_person(dict(next(iter(entry.subentries.values())).data))
-    entry5 = MockConfigEntry(domain=DOMAIN, data={}, version=5)
+    entry5 = MockConfigEntry(domain=DOMAIN, data={}, version=6)
     entry5.add_to_hass(hass)
     assert not await async_migrate_entry(hass, entry5)
 
@@ -753,7 +753,7 @@ async def test_every_migrated_alarm_fires_14_times_as_v02_did(hass: HomeAssistan
     }
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.version == 4  # through version 3 (P4.S3)
+    assert entry.version == 5  # through versions 3 and 4 (P4.S3, P5.S5)
     hub = entry.runtime_data
 
     seen: dict[str, dict[str, list[datetime]]] = {sid: {} for sid in expected}
@@ -815,7 +815,7 @@ async def test_a_stored_ring_resumes_and_the_fajr_switch_keeps_its_entity_id(has
     )
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.version == 4  # through version 3 (P4.S3)
+    assert entry.version == 5  # through versions 3 and 4 (P4.S3, P5.S5)
     assert registry.async_get(fajr.entity_id).unique_id == f"{sid}-alarm_fajr"
     assert hass.states.get(fajr.entity_id).state == "on"  # prayer_fajr and the prayer master were on
     ringing = registry.async_get_entity_id("binary_sensor", DOMAIN, f"{sid}-ringing")

@@ -43,9 +43,9 @@ export function stateLabel(app: WakeupApp, entity: string, value: string): strin
   }
 }
 
-/** The person's default set (the library set marked default). */
+/** The person's first default condition (v0.5: the library sets marked default; P5.S6 shows them all). */
 export function defaultSet(person: Person): ConditionSetView | undefined {
-  return person.condition_sets.find((s) => s.default) ?? person.condition_sets.find((s) => s.config.id === person.default_set);
+  return person.condition_sets.find((s) => s.default);
 }
 
 /** A library set's items only (no id or name). */

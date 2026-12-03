@@ -42,8 +42,9 @@ from .const import (
     CATCH_UP_MINUTES,
     CONF_ACTIONS,
     CONF_ALARMS,
+    CONF_ASLEEP,
     CONF_CONDITION_SETS,
-    CONF_DEFAULT_SET,
+    CONF_DEFAULT_CONDITIONS,
     CONF_PERSON,
     CONF_RING_DEVICES,
     CONF_RINGING_FLAG,
@@ -267,18 +268,22 @@ class PersonController:
             if not device.get(DEV_WAY):
                 device[DEV_WAY] = target_lookup.default_way_for(hass, device)
         self.ring_devices: list[dict[str, Any]] = devices
-        # The person's condition library and its default set (the asleep sensor, alarms saying null).
+        # Asleep (v0.5): Everywhere and per place; the person's place chooses the entry.
+        self.asleep_config: dict[str, Any] = dict(data.get(CONF_ASLEEP) or model.empty_asleep())
+        # The person's condition library and its default conditions (alarms saying null).
         self.condition_sets: list[dict[str, Any]] = [dict(s) for s in data.get(CONF_CONDITION_SETS) or []]
-        self.default_set_id: str | None = data.get(CONF_DEFAULT_SET)
+        self.default_condition_ids: list[str] = list(data.get(CONF_DEFAULT_CONDITIONS) or [])
         self.actions: list[dict[str, Any]] = [dict(a) for a in data.get(CONF_ACTIONS) or []]
         self.alarms: list[dict[str, Any]] = [dict(a) for a in data.get(CONF_ALARMS) or [] if isinstance(a.get("when"), dict)]
         self.ringing_flag: str | None = data.get(CONF_RINGING_FLAG) or None
         self.snooze_timer: str | None = data.get(CONF_SNOOZE_TIMER) or None
         self.settings = hub.store.person(self.subentry_id)
 
-        # The person's default set (the asleep sensor) and each alarm's own set, compiled in async_prepare.
-        self.default_set: conditions.CompiledSet = conditions.CompiledSet("and", [])
-        self.alarm_sets: dict[str, conditions.CompiledSet] = {}
+        # Compiled in async_prepare: the asleep entries (None: Everywhere, else a place id), the
+        # library sets by id, and each alarm's extra conditions.
+        self.asleep_sets: dict[str | None, conditions.CompiledSet] = {None: conditions.CompiledSet("and", [])}
+        self.library_sets: dict[str, conditions.CompiledSet] = {}
+        self.extra_sets: dict[str, list[conditions.CompiledSet]] = {}
         # Why Home Assistant refuses a library set now {set id: error} (the snapshot's ConditionSetView).
         self.set_errors: dict[str, str] = {}
         self.asleep = True
@@ -310,38 +315,69 @@ class PersonController:
 
     @property
     def library(self) -> dict[str, Any]:
-        """The person's condition library as ``model.resolve_conditions`` reads it."""
-        return {"condition_sets": self.condition_sets, "default_set": self.default_set_id}
-
-    @property
-    def conditions(self) -> dict[str, Any]:
-        """The person's default set as a ConditionSet (the asleep sensor's)."""
-        return model.default_conditions(self.library)
+        """The person's condition library as ``model.extra_conditions`` reads it."""
+        return {"condition_sets": self.condition_sets, "default_conditions": self.default_condition_ids}
 
     async def async_prepare(self) -> None:
-        """Compile the condition sets with Home Assistant's helpers (once per reload: a change to
-        the library or an alarm reloads the entry, so every alarm using a set plans again)."""
-        self.default_set = await conditions.async_compile(self.hass, self.conditions, where=f"{self.subentry.title}'s default asleep set")
-        for item in self.condition_sets:
-            compiled = (
-                self.default_set
-                if item.get("id") == self.default_set_id
-                else await conditions.async_compile(
-                    self.hass,
-                    {"condition": item.get("condition", "and"), "conditions": item.get("conditions") or []},
-                    where=f"the condition set {item.get('name')}",
-                )
+        """Compile the asleep entries and the condition sets with Home Assistant's helpers (once
+        per reload: a change to asleep, the library or an alarm reloads the entry)."""
+        title = self.subentry.title
+        self.asleep_sets = {None: await conditions.async_compile(self.hass, model.asleep_for(self.asleep_config, None), where=f"{title}'s asleep")}
+        for place in self.asleep_config.get("places") or {}:
+            self.asleep_sets[place] = await conditions.async_compile(
+                self.hass, model.asleep_for(self.asleep_config, place), where=f"{title}'s asleep in {place}"
             )
+        for item in self.condition_sets:
+            compiled = await conditions.async_compile(
+                self.hass,
+                {"condition": item.get("condition", "and"), "conditions": item.get("conditions") or []},
+                where=f"the condition set {item.get('name')}",
+            )
+            self.library_sets[str(item.get("id"))] = compiled
             if compiled.error is not None:
                 self.set_errors[str(item.get("id"))] = compiled.error
         for alarm in self.alarms:
-            if alarm.get("conditions") is not None:
-                self.alarm_sets[alarm[ALARM_ID]] = await conditions.async_compile(
-                    self.hass,
-                    model.resolve_conditions(alarm, self.library),
-                    where=f"the asleep conditions of {alarm.get(ALARM_NAME) or alarm[ALARM_ID]}",
-                )
+            self.extra_sets[alarm[ALARM_ID]] = await self._compile_extra(alarm)
         await self.action_runner.async_prepare()
+
+    async def _compile_extra(self, alarm: dict[str, Any]) -> list[conditions.CompiledSet]:
+        """An alarm's extra conditions: the library's compiled sets where it names them (so a set
+        is compiled once), its own copy compiled here."""
+        value = alarm.get("conditions")
+        if value is None:
+            return [self.library_sets[i] for i in self.default_condition_ids if i in self.library_sets]
+        if isinstance(value, dict) and "none" in value:
+            return []
+        if isinstance(value, dict) and "set" in value:
+            found = self.library_sets.get(str(value["set"]))
+            return [found] if found is not None else []
+        return [
+            await conditions.async_compile(
+                self.hass, value, where=f"the conditions of {alarm.get(ALARM_NAME) or alarm[ALARM_ID]}"
+            )
+        ]
+
+    @property
+    def current_place(self) -> str | None:
+        """The person's place id, or None (no place, or one the home no longer has)."""
+        place = self.setting(S_PLACE)
+        return place if place and any(p.get("id") == place for p in self.hub.triggers.places) else None
+
+    @property
+    def asleep_place(self) -> str | None:
+        """The place whose own asleep entry holds now, or None for Everywhere."""
+        place = self.current_place
+        return place if place in self.asleep_sets else None
+
+    @property
+    def asleep_set(self) -> conditions.CompiledSet:
+        """The asleep entry of the person's place, else Everywhere's."""
+        return self.asleep_sets[self.asleep_place]
+
+    @property
+    def asleep_entities(self) -> set[str]:
+        """The entities of every asleep entry (followed whatever the place)."""
+        return {e for compiled in self.asleep_sets.values() for e in compiled.entities}
 
     # ----- identity -------------------------------------------------------
 
@@ -388,11 +424,11 @@ class PersonController:
 
     @callback
     def async_start(self) -> None:
-        """Restore a ring that was going on, follow the default set, plan the alarms."""
+        """Restore a ring that was going on, follow the asleep entries, plan the alarms."""
         self._restore_ring()
-        if entities := self.default_set.entities:
+        if entities := self.asleep_entities:
             self._unsubs.append(async_track_state_change_event(self.hass, sorted(entities), self._default_changed))
-        if self.default_set.needs_polling:
+        if any(compiled.needs_polling for compiled in self.asleep_sets.values()):
             self._unsubs.append(
                 async_track_time_interval(self.hass, self._default_changed, timedelta(seconds=AWAKE_CHECK_SECONDS))
             )
@@ -480,6 +516,9 @@ class PersonController:
             ):
                 self._end_ring(END_AWAKE)  # the person chose: unknown is not asleep
             self._update_asleep()
+        if key == S_PLACE:
+            self._update_asleep()  # the new place's asleep entry
+            self._watch_ring()  # a ring follows the new place's entities
         self._changed()
 
     @callback
@@ -571,9 +610,16 @@ class PersonController:
             return {}
         return {"trigger": trigger["id"], "chosen": when.get("trigger")}
 
-    def alarm_set(self, alarm_id: str | None) -> conditions.CompiledSet:
-        """The alarm's own asleep set, else the person's."""
-        return self.alarm_sets.get(alarm_id or "", self.default_set)
+    def alarm_set(self, alarm_id: str | None) -> conditions.Check:
+        """The alarm's ring check now (v0.5): the asleep entry of the person's place when the
+        alarm asks for asleep, and its extra conditions. No such alarm (a test ring): the asleep
+        entry and the default conditions."""
+        alarm = self.alarm(alarm_id)
+        if alarm is None:
+            extra = [self.library_sets[i] for i in self.default_condition_ids if i in self.library_sets]
+            return conditions.Check([self.asleep_set, *extra])
+        parts = [self.asleep_set] if alarm.get("ring_asleep", True) is not False else []
+        return conditions.Check([*parts, *self.extra_sets.get(alarm[ALARM_ID], [])])
 
     def person_defaults(self) -> dict[str, Any]:
         """What ``model.effective`` fills in where an alarm says None."""
@@ -583,7 +629,7 @@ class PersonController:
             "snooze_minutes": self.setting(S_SNOOZE_MINUTES),
             "snooze_limit": self.setting(S_SNOOZE_LIMIT),
             "condition_sets": self.condition_sets,
-            "default_set": self.default_set_id,
+            "default_conditions": self.default_condition_ids,
             "devices": [d[DEV_ID] for d in self._ring_devices_enabled()],
             "actions": self.actions,
         }
@@ -697,7 +743,7 @@ class PersonController:
 
     @callback
     def _update_asleep(self) -> None:
-        """The person's asleep sensor: the default set, except during a real ring.
+        """The person's asleep sensor: the asleep entry of their place, except during a real ring.
 
         During a ring the ringing alarm's own set decides (the ring ends when it says awake), so
         the sensor stays on until then: a home's ringing script reads it (v0.1 contract) and
@@ -707,7 +753,7 @@ class PersonController:
         if ring is not None and ring.kind != KIND_TEST:
             asleep, assumed = True, ring.assumed
         else:
-            result = self.default_set.evaluate(self.hass)
+            result = self.asleep_set.evaluate(self.hass)
             if result.unknown:
                 asleep, assumed = bool(self.setting(S_RING_UNKNOWN)), True
             else:

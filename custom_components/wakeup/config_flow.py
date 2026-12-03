@@ -23,8 +23,9 @@ from . import model
 from .const import (
     CONF_ACTIONS,
     CONF_ALARMS,
+    CONF_ASLEEP,
     CONF_CONDITION_SETS,
-    CONF_DEFAULT_SET,
+    CONF_DEFAULT_CONDITIONS,
     CONF_HOME_ZONE,
     CONF_PANEL,
     CONF_PERSON,
@@ -90,7 +91,7 @@ def _clean_hub(user_input: dict[str, Any]) -> dict[str, Any]:
 class WakeupConfigFlow(ConfigFlow, domain=DOMAIN):
     """The home's Wake-up entry."""
 
-    VERSION = 4
+    VERSION = 5
     MINOR_VERSION = 1
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -258,10 +259,9 @@ def new_person(hass: Any, person: str, user_input: dict[str, Any]) -> tuple[str,
     title = state.name if state and state.name else person.split(".", 1)[-1]
     data = _clean_person_data(hass, user_input, {})
     data[CONF_PERSON] = person
-    data[CONF_CONDITION_SETS] = [
-        {"id": model.DEFAULT_SET_ID, "name": model.DEFAULT_SET_NAME, **model.empty_set()}
-    ]
-    data[CONF_DEFAULT_SET] = model.DEFAULT_SET_ID
+    data[CONF_ASLEEP] = model.empty_asleep()
+    data[CONF_CONDITION_SETS] = []
+    data[CONF_DEFAULT_CONDITIONS] = []
     data[CONF_ACTIONS] = []
     data[CONF_ALARMS] = []
     return title, data

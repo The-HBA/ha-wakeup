@@ -61,6 +61,7 @@ from .const import (
     ALARM_NAME,
     CONF_ACTIONS,
     CONF_ALARMS,
+    CONF_ASLEEP,
     CONF_CONDITION_SETS,
     CONF_HOME_ZONE,
     CONF_PANEL,
@@ -145,6 +146,7 @@ def async_register(hass: HomeAssistant) -> None:
         ws_appearance_set,
         ws_hub_update,
         ws_condition_sets_set,
+        ws_asleep_set,
         ws_conditions_check,
         ws_places_set,
         ws_places_add,
@@ -447,7 +449,9 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 
 # Entity-backed values of an alarm (the store, no reload); the rest is the subentry's Alarm.
 ALARM_VALUES = {vol.Optional("enabled"): bool, vol.Optional("sound"): str}
-ALARM_KEYS = ("name", "when", "repeat", "days", "window", "conditions", "devices", "ring_minutes", "snooze", "actions")
+ALARM_KEYS = (
+    "name", "when", "repeat", "days", "window", "ring_asleep", "conditions", "devices", "ring_minutes", "snooze", "actions",
+)
 ALARM_SCHEMA = vol.Schema({**{vol.Optional(k): object for k in ALARM_KEYS}, **ALARM_VALUES})
 
 
@@ -469,8 +473,9 @@ async def _check_conditions(hass: HomeAssistant, value: Any, where: str) -> dict
 
 
 async def _check_conditions_form(hass: HomeAssistant, value: Any, where: str) -> Any:
-    """One of the three conditions forms: a set reference or None as it is, a ConditionSet by Home Assistant too."""
-    if value is None or (isinstance(value, dict) and "set" in value):
+    """A conditions form: None, a set reference or an alarm's ``{none: true}`` as it is (the model
+    checked them), a ConditionSet by Home Assistant too."""
+    if value is None or (isinstance(value, dict) and ("set" in value or "none" in value)):
         return value
     return await _check_conditions(hass, value, where)
 
@@ -910,20 +915,22 @@ def _with_ids(items: list[Any]) -> list[Any]:
         vol.Required("type"): "wakeup/condition_sets/set",
         vol.Required("person"): str,
         vol.Required("sets"): list,
-        vol.Required("default_set"): str,
+        vol.Required("default_conditions"): list,
     }
 )
 @websocket_api.async_response
 @_refusals
 async def ws_condition_sets_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The person's whole condition library and its default set; the entry reloads.
+    """The person's whole condition library and its default conditions (v0.5: set ids, used by
+    alarms saying null); the entry reloads.
 
     A set left out that an alarm or an action entry referenced becomes an inline copy there, so
-    nothing rings differently (RULES.md 8); the answer names them (``copied``)."""
+    nothing rings differently (RULES.md 8); the answer names them (``copied``). A set left out
+    leaves the default conditions."""
     hub, controller = await _person(hass, connection, msg)
     subentry, data = _subentry(hub, controller)
     try:
-        new, copied = model.replace_condition_sets(data, _with_ids(msg["sets"]), msg["default_set"])
+        new, copied = model.replace_condition_sets(data, _with_ids(msg["sets"]), msg["default_conditions"])
     except model.ModelError as err:
         raise _model_error(err) from err
     for item in new[CONF_CONDITION_SETS]:
@@ -931,6 +938,29 @@ async def ws_condition_sets_set(hass: HomeAssistant, connection: websocket_api.A
             raise _invalid(f"The condition set {item['name']}: {problem}")
     hass.config_entries.async_update_subentry(hub.entry, subentry, data=new)
     connection.send_result(msg["id"], {"copied": copied})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "wakeup/asleep/set", vol.Required("person"): str, vol.Required("asleep"): dict}
+)
+@websocket_api.async_response
+@_refusals
+async def ws_asleep_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The person's asleep entries (v0.5): Everywhere and per place; entity states only, each
+    place known, each item accepted by Home Assistant. The entry reloads."""
+    hub, controller = await _person(hass, connection, msg)
+    try:
+        asleep = model.validate_asleep(msg["asleep"], hub.triggers.places)
+    except model.ModelError as err:
+        raise _model_error(err) from err
+    for place in [None, *asleep["places"]]:
+        where = "Asleep" if place is None else f"Asleep in {hub.triggers.place_name(place) or place}"
+        if (problem := await condition_sets.async_validate(hass, model.asleep_for(asleep, place))) is not None:
+            raise _invalid(f"{where}: {problem}")
+    subentry, data = _subentry(hub, controller)
+    data[CONF_ASLEEP] = asleep
+    hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
+    connection.send_result(msg["id"], {})
 
 
 def _entry(alarm: dict[str, Any], action_id: str) -> dict[str, Any]:
@@ -957,7 +987,9 @@ async def ws_conditions_check(hass: HomeAssistant, connection: websocket_api.Act
     alarm, the items its occurrence keeps (frozen).
 
     The set: ``conditions`` (unsaved), else the library set ``set``, else what ``alarm`` (or its
-    entry for ``action``) uses now; an entry without conditions has no items."""
+    entry for ``action``) uses now: an alarm's whole ring check (v0.5: the asleep entry of the
+    person's place when it asks for asleep, then its extra conditions); an entry without
+    conditions has no items."""
     _, controller = await _person(hass, connection, msg, see=True)
     if "set" in msg and "conditions" in msg:
         raise _invalid("Send set or conditions, not both")
@@ -972,12 +1004,16 @@ async def ws_conditions_check(hass: HomeAssistant, connection: websocket_api.Act
         if found is None:
             raise Refused(websocket_api.ERR_NOT_FOUND, f"Unknown condition set {msg['set']}")
         checked = {"condition": found.get("condition", "and"), "conditions": found.get("conditions") or []}
+    elif alarm is not None and "action" not in msg:
+        checked = None
     elif alarm is not None:
-        item = _entry(alarm, msg["action"]) if "action" in msg else alarm
-        checked = model.resolve_conditions(item, controller.library) or model.empty_set()
+        checked = model.resolve_conditions(_entry(alarm, msg["action"]), controller.library) or model.empty_set()
     else:
         raise _invalid("Send set, conditions or alarm")
-    compiled = await condition_sets.async_compile(hass, checked)
+    compiled: condition_sets.CompiledSet | condition_sets.Check = (
+        controller.alarm_set(alarm[ALARM_ID]) if checked is None and alarm is not None
+        else await condition_sets.async_compile(hass, checked)
+    )
     result = compiled.evaluate(hass, frozen)
     unknown_rule = bool(controller.setting(S_RING_UNKNOWN))
     items = [
@@ -998,8 +1034,9 @@ def _save_hub_options(hass: HomeAssistant, hub: WakeupHub, **changes: Any) -> No
 @websocket_api.async_response
 @_refusals
 async def ws_places_set(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
-    """The home's whole place list (admins): rename keeps the id; a place with triggers cannot
-    go (the answer lists them); a person whose place goes has none. The entry reloads."""
+    """The home's whole place list (admins): rename keeps the id; a place with triggers or used by
+    an action cannot go (the answer lists them); a person whose place goes has none, and its
+    asleep entries go (v0.5). The entry reloads."""
     _require_admin(connection, "change or delete places")
     hub = await _loaded_hub(hass)
     try:
@@ -1010,10 +1047,24 @@ async def ws_places_set(hass: HomeAssistant, connection: websocket_api.ActiveCon
     used = [hub.triggers.name(t) for t in hub.triggers.triggers if t.get("place") and t["place"] not in kept]
     if used:
         raise Refused(ERR_NOT_ALLOWED, "A place left out still has triggers: " + ", ".join(used))
+    acting = [
+        f"{action.get('name') or action.get('id')} ({c.name})"
+        for c in hub.controllers.values()
+        for action in c.actions
+        if any(place not in kept for place in action.get("places") or [])
+    ]
+    if acting:
+        raise Refused(ERR_NOT_ALLOWED, "A place left out is still used by the actions: " + ", ".join(acting))
     for c in hub.controllers.values():
         if c.setting(S_PLACE) is not None and c.setting(S_PLACE) not in kept:
-            c.settings[S_PLACE] = None  # the store first: the options write reloads (L8)
+            c.settings[S_PLACE] = None  # the store first: the subentry and options writes reload (L8)
     hub.store.async_save()
+    for c in list(hub.controllers.values()):
+        entries = c.asleep_config.get("places") or {}
+        if any(place not in kept for place in entries):
+            subentry, data = _subentry(hub, c)
+            data[CONF_ASLEEP] = {**data.get(CONF_ASLEEP, {}), "places": {k: v for k, v in entries.items() if k in kept}}
+            hass.config_entries.async_update_subentry(hub.entry, subentry, data=data)
     _save_hub_options(hass, hub, **{CONF_PLACES: places})
     connection.send_result(msg["id"], {})
 
@@ -1123,7 +1174,7 @@ async def ws_actions_set(hass: HomeAssistant, connection: websocket_api.ActiveCo
     alarm's entry); an action left out leaves the alarms that chose it. The entry reloads."""
     hub, controller = await _person(hass, connection, msg)
     try:
-        actions = model.validate_actions(_with_ids(msg["actions"]))
+        actions = model.validate_actions(_with_ids(msg["actions"]), hub.triggers.places)
     except model.ModelError as err:
         raise _model_error(err) from err
     # "Any action": HA checks each new or changed call (a stored one whose action has gone stays,

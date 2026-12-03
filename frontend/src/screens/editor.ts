@@ -83,7 +83,8 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
     repeat: alarm.repeat,
     days: alarm.repeat === "custom" ? dayNames(c.days) : [],
     window: c.window,
-    conditions: c.conditions,
+    // v0.5 {none: true} is edited as an own empty set, which rings the same (P5.S6 shows it).
+    conditions: c.conditions && "none" in c.conditions ? { condition: "and", conditions: [] } : c.conditions,
     devices: c.devices,
     ring_minutes: c.ring_minutes,
     snooze: c.snooze,

@@ -704,8 +704,10 @@ function pageSettings(app: WakeupApp): TemplateResult {
   if (!person) return frame(app, "Settings", "", html`<div class="hint">Loading…</div>`, "Finish");
   const places = app.snapshot?.hub.places ?? [];
   const place = app.val("place", person.defaults.place) ?? "";
-  const asleep = person.condition_sets.find((s) => s.config.id === person.default_set);
-  const asleepText = !asleep || !asleep.config.conditions.length ? "Always (no conditions yet)" : asleep.text;
+  const asleep = person.asleep_config; // v0.5; P5.S6 gives this page the new Asleep entry
+  const asleepText = !asleep.config.conditions.length
+    ? "Always (no conditions yet)"
+    : asleep.text.join(asleep.config.condition === "or" ? " or " : " and ");
   const snoozeOn = app.val("snooze_on", person.defaults.snooze_on);
   const body = html`<div class="card form">
       <div class="f row0">

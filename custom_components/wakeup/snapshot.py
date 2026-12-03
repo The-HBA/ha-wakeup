@@ -248,6 +248,17 @@ def _names(hass: HomeAssistant, entities: list[str]) -> str:
     return ", ".join(_name(hass, e) for e in entities)
 
 
+def extra_conditions_text(hass: HomeAssistant, extra: list[dict[str, Any]]) -> str:
+    """An alarm's extra conditions in words (v0.5): "No extra conditions", one set's words, or
+    several sets' words in brackets joined by "and"."""
+    used = [item for item in extra if item.get("conditions")]
+    if not used:
+        return "No extra conditions"
+    if len(used) == 1:
+        return conditions_text(hass, used[0])
+    return " and ".join(f"({conditions_text(hass, item)})" for item in used)
+
+
 def entry_conditions_text(hass: HomeAssistant, conditions: dict[str, Any] | None) -> str:
     """An alarm action entry's resolved conditions in words (None: it has none)."""
     if conditions is None or not conditions.get("conditions"):
@@ -374,7 +385,8 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
                     "ring_minutes": effective["ring_minutes"],
                     "snooze": effective["snooze"],
                     "devices_text": devices_text(c, effective["devices"]),
-                    "conditions_text": conditions_text(c.hass, effective["conditions"]),
+                    "ring_asleep": effective["ring_asleep"],
+                    "conditions_text": extra_conditions_text(c.hass, effective["extra"]),
                     "defaults": effective["defaults"],
                     "actions": _effective_actions(c, effective["actions"]),
                 },
@@ -382,7 +394,7 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
                 "estimated": bool(planned and planned.estimated),
                 "asleep": asleep,
                 "held": c.held.get(alarm_id),
-                "error": c.errors.get(alarm_id) or (c.alarm_sets[alarm_id].error if alarm_id in c.alarm_sets else None),
+                "error": c.errors.get(alarm_id) or c.alarm_set(alarm_id).error,
             }
         )
     return alarms
@@ -399,6 +411,7 @@ def _effective_actions(c: PersonController, runs: list[dict[str, Any]]) -> list[
             "when": run["when"],
             "conditions_text": entry_conditions_text(c.hass, run["conditions"]),
             "summary": action_summary(c.hass, library[run["action"]], run["offset"]),
+            "places": copy.deepcopy(library[run["action"]].get("places")),
         }
         for run in runs
         if run["action"] in library
@@ -407,11 +420,11 @@ def _effective_actions(c: PersonController, runs: list[dict[str, Any]]) -> list[
 
 def _condition_sets(c: PersonController) -> list[dict[str, Any]]:
     """ConditionSetView per library set, with the alarms and entries that use it (an alarm
-    saying null uses the default set)."""
+    saying null uses the default conditions)."""
     views = []
     for item in c.condition_sets:
         set_id = item.get("id")
-        is_default = set_id == c.default_set_id
+        is_default = set_id in c.default_condition_ids
         used_by: list[dict[str, Any]] = []
         for alarm in c.alarms:
             name = c.alarm_name(alarm)
@@ -431,6 +444,20 @@ def _condition_sets(c: PersonController) -> list[dict[str, Any]]:
             }
         )
     return views
+
+
+def _asleep(c: PersonController) -> dict[str, Any]:
+    """AsleepView (v0.5): the entries as stored, each in words with its error, and the place whose
+    own entry holds now (None: Everywhere's)."""
+    def words(compiled: Any) -> dict[str, Any]:
+        return {"text": compiled.describe(c.hass), "error": compiled.error}
+
+    return {
+        "config": copy.deepcopy(c.asleep_config),
+        "place": c.asleep_place,
+        **words(c.asleep_sets[None]),
+        "places": {place: words(compiled) for place, compiled in c.asleep_sets.items() if place is not None},
+    }
 
 
 def _actions(c: PersonController) -> list[dict[str, Any]]:
@@ -565,8 +592,9 @@ def build_person(c: PersonController, now: datetime) -> dict[str, Any]:
         "next": _next(c),
         "place": c.setting(S_PLACE),
         "defaults": _defaults(c),
+        "asleep_config": _asleep(c),
         "condition_sets": _condition_sets(c),
-        "default_set": c.default_set_id,
+        "default_conditions": list(c.default_condition_ids),
         "alarms": _alarms(c),
         "trash": _trash(c),
         "devices": _devices(c),
@@ -634,15 +662,17 @@ def build_snapshot(hass: HomeAssistant, hub: WakeupHub | None, user: User | None
 
 
 def watched_entities(hass: HomeAssistant, hub: WakeupHub | None) -> set[str]:
-    """Entities whose state the snapshot shows: persons, the asleep sets' entities, trigger entities."""
+    """Entities whose state the snapshot shows: persons, the asleep entries' and condition sets'
+    entities, trigger entities."""
     if hub is None:
         return set()
     watched: set[str] = set()
     for c in hub.controllers.values():
         watched.add(c.person)
-        watched.update(c.default_set.entities)
-        for alarm_set in c.alarm_sets.values():  # each alarm's own asleep result
-            watched.update(alarm_set.entities)
+        watched.update(c.asleep_entities)
+        for extra in c.extra_sets.values():  # each alarm's own result
+            for compiled in extra:
+                watched.update(compiled.entities)
         watched.update(c.trigger_entities())
     return watched
 

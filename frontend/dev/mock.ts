@@ -22,6 +22,9 @@
 import "../src/index";
 import type { WakeupApp, Tab } from "../src/app";
 import type {
+  AlarmConditionsForm,
+  AsleepConfig,
+  AsleepView,
   ActionConfig,
   ActionView,
   AlarmConfig,
@@ -220,7 +223,7 @@ const alexActions: ActionView[] = [
 const NAMES: Weekday[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
 function alarmConfig(c: Partial<AlarmConfig> & Pick<AlarmConfig, "id" | "name" | "when">): AlarmConfig {
-  return { repeat: "every_day", days: [], window: null, conditions: null, devices: null, ring_minutes: null, snooze: null, actions: [], ...c };
+  return { repeat: "every_day", days: [], window: null, ring_asleep: true, conditions: null, devices: null, ring_minutes: null, snooze: null, actions: [], ...c };
 }
 
 // Alex is in City B (as in the v0.4 mockups): Night (Midnight) is held there; `whereis=p_a` moves Alex.
@@ -274,7 +277,8 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
       ring_minutes: config.ring_minutes ?? (d.ring_duration === "indefinite" ? "indefinite" : (Number(d.ring_duration) as 30)),
       snooze: config.snooze ?? { enabled: d.snooze_on, minutes: d.snooze_minutes, count: d.snooze_limit },
       devices_text: devicesText(person, config),
-      conditions_text: setText(resolveConditions(person, config.conditions)),
+      ring_asleep: config.ring_asleep,
+      conditions_text: setText(resolveConditions(person, oldForm(config.conditions))),
       defaults: [],
       actions: config.actions.map((e) => {
         const a = person.actions.find((x) => x.config.id === e.action);
@@ -285,6 +289,7 @@ function view(person: Person, config: AlarmConfig, values: { enabled?: boolean; 
           when: e.when ?? (e.offset > 0 ? "always" : "asleep"),
           conditions_text: e.conditions ? setText(resolveConditions(person, e.conditions)) : "No extra conditions",
           summary: a?.summary ?? "",
+          places: a?.config.places ?? null,
         };
       }),
     },
@@ -302,6 +307,15 @@ function setText(set: ConditionSet): string {
 
 function setViews(sets: ConditionSetEntry[], defaultId: string): ConditionSetView[] {
   return sets.map((config) => ({ config, text: setText(config), error: null, default: config.id === defaultId, used_by: [] }));
+}
+
+// v0.5 (P5.S5): the mock keeps the v0.4 screens; P5.S6 shows Asleep and the default conditions.
+function oldForm(form: AlarmConditionsForm): ConditionsForm {
+  return form && "none" in form ? { condition: "and", conditions: [] } : form;
+}
+
+function asleepView(config: AsleepConfig = { condition: "and", conditions: [], places: {} }): AsleepView {
+  return { config, place: null, text: config.conditions.map((c) => condText(c)), error: null, places: {} };
 }
 
 const alex: Person = {
@@ -333,7 +347,8 @@ const alex: Person = {
     ],
     "cs_asleep",
   ),
-  default_set: "cs_asleep",
+  asleep_config: asleepView(),
+  default_conditions: ["cs_asleep"],
   alarms: [],
   trash: [],
   devices: alexDevices,
@@ -428,7 +443,8 @@ const sam: Person = {
   place: null,
   defaults: { ...alexDefaults, place: null },
   condition_sets: setViews([{ id: "cs_sam", name: "Asleep", condition: "or", conditions: [] }], "cs_sam"),
-  default_set: "cs_sam",
+  asleep_config: asleepView(),
+  default_conditions: ["cs_sam"],
   devices: [],
   actions: [],
   trash: [],
@@ -460,7 +476,8 @@ function refreshNext(person: Person): void {
       x.config.actions.filter((y) => y.action === a.config.id).map((y) => ({ alarm: x.config.id, name: x.config.name, offset: y.offset })),
     );
   }
-  const uses = (form: ConditionsForm, id: string): boolean => (form === null ? id === person.default_set : "set" in form && form.set === id);
+  const uses = (form: AlarmConditionsForm, id: string): boolean =>
+    form === null ? person.default_conditions.includes(id) : "set" in form && form.set === id;
   for (const v of person.condition_sets) {
     v.used_by = person.alarms.flatMap((x) => [
       ...(uses(x.config.conditions, v.config.id) ? [{ alarm: x.config.id, name: x.config.name }] : []),
@@ -717,13 +734,13 @@ function answer(msg: Message): unknown {
     case "wakeup/condition_sets/set": {
       const person = find(msg.person);
       const sets = (msg.sets as (Omit<ConditionSetEntry, "id"> & { id?: string })[]).map((c) => ({ ...c, id: c.id ?? newId() }));
-      const defaultSet = String(msg.default_set);
-      if (!sets.some((c) => c.id === defaultSet)) throw { code: "invalid_format", message: "The default set is missing" };
+      const defaults = (msg.default_conditions as string[]).filter((i) => sets.some((c) => c.id === i) || !person.condition_sets.some((v) => v.config.id === i));
+      if (!defaults.every((i) => sets.some((c) => c.id === i))) throw { code: "invalid_format", message: "A default condition is missing" };
       const names = sets.map((c) => c.name.trim().toLowerCase());
       if (new Set(names).size !== names.length) throw { code: "invalid_format", message: "Condition set names must be unique" };
       // As model.replace_condition_sets: a removed set an alarm or entry used becomes its own copy.
       const copied: string[] = [];
-      const keep = (form: ConditionsForm, where: string): ConditionsForm => {
+      const keep = <T extends AlarmConditionsForm>(form: T, where: string): T | ConditionSet => {
         if (!form || !("set" in form) || sets.some((c) => c.id === form.set)) return form;
         const old = person.condition_sets.find((v) => v.config.id === form.set)?.config;
         copied.push(where);
@@ -733,11 +750,11 @@ function answer(msg: Message): unknown {
         a.config.conditions = keep(a.config.conditions, a.config.name);
         for (const e of a.config.actions) {
           const name = person.actions.find((x) => x.config.id === e.action)?.config.name ?? e.action;
-          e.conditions = keep(e.conditions, `${a.config.name}: ${name}`);
+          e.conditions = keep(e.conditions, `${a.config.name}: ${name}`) as ConditionsForm;
         }
       }
-      person.condition_sets = setViews(sets, defaultSet);
-      person.default_set = defaultSet;
+      person.condition_sets = setViews(sets, defaults[0] ?? "");
+      person.default_conditions = defaults;
       return { copied };
     }
     case "wakeup/conditions/check": {
@@ -752,7 +769,7 @@ function answer(msg: Message): unknown {
             ? entry.conditions
               ? resolveConditions(person, entry.conditions)
               : { condition: "and" as const, conditions: [] }
-            : resolveConditions(person, alarm?.config.conditions ?? null));
+            : resolveConditions(person, oldForm(alarm?.config.conditions ?? null)));
       const items = set.conditions.map((c) => ({ text: condText(c), result: condResult(c), frozen: false }));
       return { result: items.every((i) => i.result), assumed: false, items };
     }
@@ -938,7 +955,8 @@ function answer(msg: Message): unknown {
         place: null,
         defaults: { ...alexDefaults, place: null },
         condition_sets: setViews([{ id: "cs_new", name: "Asleep", condition: "and", conditions: [] }], "cs_new"),
-        default_set: "cs_new",
+        asleep_config: asleepView(),
+        default_conditions: ["cs_new"],
         alarms: [],
         devices: [],
         actions: [],

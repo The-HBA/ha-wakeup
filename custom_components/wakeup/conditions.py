@@ -14,6 +14,12 @@ evaluated on its own and the results are combined by the set's and/or, so that:
 An action's own conditions use ``strict`` evaluation instead (#48): plain Home Assistant
 results, an item that raises counts as false, no unknown rule, so a missing sensor never
 turns lights on in an empty house.
+
+v0.5: an alarm's ring check is a ``Check`` of parts: the asleep entry of the person's place
+(when the alarm asks for asleep) and each extra condition set. Empty parts are left out; each
+part follows the unknown rule and an unknown part is left out of the and; every part unknown
+(or any part unreadable) is unknown. For one set split into an asleep part and a rest under
+``and`` this equals v0.4's single set (the 4 to 5 migration relies on it, RULES.md 8).
 """
 
 from __future__ import annotations
@@ -146,6 +152,76 @@ class CompiledSet:
     def describe(self, hass: HomeAssistant) -> list[str]:
         """Each item in words, for the view."""
         return [describe(hass, item.config) for item in self.items]
+
+
+@dataclass
+class Check:
+    """An alarm's ring check (v0.5): its parts combined with and, by the unknown rule per part.
+
+    It answers as a CompiledSet does (``evaluate``, ``freeze``, ``entities``, ``items``), so the
+    occurrence's frozen items, the awake check during a ring and the view work as before.
+    """
+
+    parts: list[CompiledSet]
+
+    @property
+    def _used(self) -> list[CompiledSet]:
+        return [part for part in self.parts if part.items]
+
+    @property
+    def items(self) -> list[Item]:
+        """Every item of every part, in order (the view's rows)."""
+        return [item for part in self.parts for item in part.items]
+
+    @property
+    def error(self) -> str | None:
+        """The first error of a part Home Assistant refused."""
+        return next((part.error for part in self.parts if part.error is not None), None)
+
+    @property
+    def entities(self) -> set[str]:
+        """Every entity the parts reference."""
+        return {e for part in self.parts for e in part.entities}
+
+    @property
+    def needs_polling(self) -> bool:
+        """True when a part depends on the clock."""
+        return any(part.needs_polling for part in self.parts)
+
+    @property
+    def config(self) -> dict[str, Any]:
+        """One ConditionSet saying the same (one used part: that part as it is)."""
+        used = self._used
+        if len(used) == 1:
+            return used[0].config
+        if not used:
+            return self.parts[0].config if self.parts else dict(EMPTY_SET)
+        return {"condition": "and", "conditions": [{"condition": p.mode, "conditions": p.config["conditions"]} for p in used]}
+
+    def evaluate(self, hass: HomeAssistant, frozen: dict[str, bool] | None = None) -> Result:
+        """The check now; ``items`` are every part's item results in order."""
+        results = [part.evaluate(hass, frozen) for part in self.parts]
+        items = [value for result in results for value in result.items]
+        if self.error is not None:
+            return Result(None, items)
+        known = [r.value for part, r in zip(self.parts, results, strict=True) if part.items and r.value is not None]
+        if not self._used:
+            return Result(True, items)  # nothing to check: asleep (as an empty set)
+        if not known:
+            return Result(None, items)
+        return Result(all(known), items)
+
+    def freeze(self, hass: HomeAssistant, controlled: Iterable[str]) -> dict[str, bool]:
+        """Results to keep for the items whose entities are all in ``controlled``."""
+        kept: dict[str, bool] = {}
+        for part in self.parts:
+            for key, value in part.freeze(hass, controlled).items():
+                kept.setdefault(key, value)
+        return kept
+
+    def describe(self, hass: HomeAssistant) -> list[str]:
+        """Each item in words, for the view."""
+        return [text for part in self.parts for text in part.describe(hass)]
 
 
 def _no_value(hass: HomeAssistant, entity_id: str) -> bool:

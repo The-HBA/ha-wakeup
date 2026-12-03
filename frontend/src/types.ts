@@ -218,8 +218,31 @@ export interface SetRef {
   set: string;
 }
 
-/** An alarm's conditions: null is the person's default set; an action entry's: null is none. */
+/** An alarm's `{none: true}` (v0.5): no extra conditions, not even the person's default conditions. */
+export interface NoConditions {
+  none: true;
+}
+
+/** An action entry's conditions: null is none, a library set, or its own copy. */
 export type ConditionsForm = ConditionSet | SetRef | null;
+
+/** An alarm's extra conditions (v0.5): null is the person's default conditions, a library set,
+ * its own copy, or none at all. They join the asleep check (`ring_asleep`) with and. */
+export type AlarmConditionsForm = ConditionsForm | NoConditions;
+
+/** One asleep entry (v0.5): entity states only (state, numeric_state, or "is not": not around one
+ * state item); `wakeup/asleep/set` refuses zone, time and nested items. */
+export interface AsleepEntry {
+  condition: "and" | "or";
+  conditions: ConditionItem[];
+}
+
+/** A person's asleep (v0.5, path B): Everywhere, and the places that have their own entry. The
+ * person's place chooses its own entry, else Everywhere; an entry without items means asleep. */
+export interface AsleepConfig extends AsleepEntry {
+  /** Place id -> its own entry; a place left out uses Everywhere. */
+  places: Record<string, AsleepEntry>;
+}
 
 /** A named set of the person's condition library. */
 export interface ConditionSetEntry extends ConditionSet {
@@ -266,6 +289,9 @@ export interface ActionConfig {
   variables?: Record<string, unknown>;
   // service ("Any action"): entities and areas stay empty; its targets are in the call
   call?: ServiceCallConfig;
+  /** v0.5: the places it runs in (place ids), or null for every place. In another place its run
+   * is skipped ("not in this place") and the alarm still rings; a person without a place runs it. */
+  places?: string[] | null;
 }
 
 /** One Home Assistant action call in HA's own shape (kind service, P4.S8): no templates. */
@@ -341,7 +367,10 @@ export interface AlarmConfig {
   days: number[];
   /** Event triggers only: when a firing counts ("HH:MM", crosses midnight when after > before). */
   window: { after: string; before: string } | null;
-  conditions: ConditionsForm;
+  /** v0.5: ring only while asleep (the asleep entry of the person's place); default true. */
+  ring_asleep: boolean;
+  /** v0.5: extra conditions, with the unknown rule (an unknown set is left out). */
+  conditions: AlarmConditionsForm;
   devices: AlarmDevice[] | null;
   ring_minutes: RingMinutes | null;
   snooze: SnoozeConfig | null;
@@ -390,6 +419,8 @@ export interface EffectiveAction {
   conditions_text: string;
   /** What it does, with this entry's fade minutes. */
   summary: string;
+  /** v0.5: the action's places (null: every place), for grouping the editor's entries by place. */
+  places: string[] | null;
 }
 
 export interface AlarmEffective {
@@ -399,6 +430,10 @@ export interface AlarmEffective {
   ring_minutes: RingMinutes;
   snooze: SnoozeConfig;
   devices_text: string;
+  /** v0.5: the alarm asks for asleep. */
+  ring_asleep: boolean;
+  /** v0.5: the extra conditions in words ("No extra conditions", one set's words, or several
+   * sets' words in brackets joined by "and"); asleep is not in it. */
   conditions_text: string;
   defaults: DefaultField[];
   actions: EffectiveAction[];
@@ -420,7 +455,7 @@ export interface AlarmView {
   /** When it rings next; null when off, held, unknown, or on an event trigger. */
   next: string | null;
   estimated: boolean;
-  /** The alarm's own asleep result now (null: unknown). */
+  /** The alarm's whole check now (asleep where it asks for it, and its extra conditions; null: unknown). */
   asleep: boolean | null;
   /** Why the alarm is held ("No Fajr trigger in City B": no counterpart in the person's place), or null. */
   held: string | null;
@@ -450,10 +485,22 @@ export interface ConditionSetView {
   /** Each item in words. */
   text: string;
   error: string | null;
-  /** True for the person's default set (it cannot be deleted). */
+  /** v0.5: true when it is one of the person's default conditions (any set can be deleted). */
   default: boolean;
-  /** Alarms (an alarm saying null uses the default set) and action entries using it. */
+  /** Alarms (an alarm saying null uses the default conditions) and action entries using it. */
   used_by: ConditionSetUse[];
+}
+
+/** The person's asleep entries (v0.5) as the view shows them. */
+export interface AsleepView {
+  config: AsleepConfig;
+  /** The place whose own entry holds now, or null for Everywhere's. */
+  place: string | null;
+  /** Everywhere's items in words, and its error (an item Home Assistant refuses). */
+  text: string[];
+  error: string | null;
+  /** Per place with its own entry: its items in words and its error. */
+  places: Record<string, { text: string[]; error: string | null }>;
 }
 
 /** The person's entity-backed defaults and switches (`wakeup/person/update` changes them). */
@@ -511,7 +558,7 @@ export interface Person {
   person: string;
   picture: string | null;
   state: AlarmState;
-  /** The default set's result now (null: unknown); `asleep_assumed` when every item was unknown. */
+  /** The asleep entry of the person's place now (v0.5; null: unknown); `asleep_assumed` when every item was unknown. */
   asleep: boolean | null;
   asleep_assumed: boolean;
   ring: Ring | null;
@@ -519,9 +566,11 @@ export interface Person {
   /** A place id, or null. */
   place: string | null;
   defaults: PersonSettings;
+  /** v0.5: Asleep, Everywhere and per place. */
+  asleep_config: AsleepView;
   condition_sets: ConditionSetView[];
-  /** The id of the default set. */
-  default_set: string;
+  /** v0.5: the ids of the default conditions (alarms saying null use them, with and); replaces default_set. */
+  default_conditions: string[];
   alarms: AlarmView[];
   trash: TrashedAlarm[];
   devices: Device[];
@@ -598,7 +647,7 @@ export type WithoutId<T> = T extends unknown ? Omit<T, "id"> & { id?: string } :
  * "Own person" means the person's own user or an admin (RULES.md 18). Removed: groups/set and
  * sensors/set (v0.3), conditions/set (v0.4: condition_sets/set). */
 export interface CommandsV4 {
-  /** enabled defaults to true and sound to "random"; an empty name (allowed for clock alarms only) becomes "Alarm N". */
+  /** enabled defaults to true and sound to "random", ring_asleep to true; an empty name (allowed for clock alarms only) becomes "Alarm N". */
   "wakeup/alarm/add": {
     person: string;
     alarm: Partial<Omit<AlarmConfig, "id">> & { name: string; when: AlarmWhen } & Partial<{ enabled: boolean; sound: string }>;
@@ -622,16 +671,20 @@ export interface CommandsV4 {
   }; // own person -> {} (place: a place id)
   /** A user who is not an admin adds only the person linked to them (entity may be left out). */
   "wakeup/person/add": { entity?: string }; // -> { person: id } (not_found: no person linked, an admin has to make one)
-  "wakeup/condition_sets/set": { person: string; sets: WithoutId<ConditionSetEntry>[]; default_set: string }; // own person -> { copied: names } (invalid_format with HA's text)
-  /** The set to check: conditions, else the library set `set`, else what `alarm` (or its entry for `action`) uses now. */
+  /** v0.5: default_conditions replaces default_set; a set left out leaves them. */
+  "wakeup/condition_sets/set": { person: string; sets: WithoutId<ConditionSetEntry>[]; default_conditions: string[] }; // own person -> { copied: names } (invalid_format with HA's text)
+  /** v0.5: the whole asleep (Everywhere and per place); places must exist. */
+  "wakeup/asleep/set": { person: string; asleep: AsleepConfig }; // own person -> {} (invalid_format: an unknown place, an item that is not an entity state, HA's text)
+  /** The set to check: conditions, else the library set `set`, else what `alarm` (or its entry for
+   * `action`) uses now; for an alarm its whole check (v0.5: the asleep entry first when it asks for asleep). */
   "wakeup/conditions/check": { person: string; set?: string; conditions?: ConditionSet; alarm?: string; action?: string }; // who sees the person -> ConditionCheck
-  "wakeup/places/set": { places: WithoutId<Place>[] }; // admin -> {} (not_allowed lists the triggers of a deleted place)
+  "wakeup/places/set": { places: WithoutId<Place>[] }; // admin -> {} (not_allowed lists the triggers, or v0.5 the actions, of a deleted place; its asleep entries go)
   "wakeup/places/add": { name: string }; // any user -> { place: id } (not_allowed when the name exists)
   /** A new trigger or action may leave out its id: the integration gives one. */
   "wakeup/triggers/add": { trigger: WithoutId<TriggerConfig> }; // any user -> { trigger: id } (not_allowed when the label is in that place)
   "wakeup/triggers/set": { triggers: WithoutId<TriggerConfig>[] }; // admin -> {} (place ids only; invalid_format names the trigger; not_allowed lists alarms still using a deleted one, or ringing before a new event trigger)
   "wakeup/trigger/preview": { trigger: WithoutId<TriggerConfig> }; // any user -> TriggerPreview
-  "wakeup/actions/set": { person: string; actions: WithoutId<ActionConfig>[] }; // own person -> {} (a removed action leaves the alarms that chose it)
+  "wakeup/actions/set": { person: string; actions: WithoutId<ActionConfig>[] }; // own person -> {} (a removed action leaves the alarms that chose it; v0.5: places must exist)
   "wakeup/action/test": { person: string; action: string }; // own person -> { result }
   "wakeup/sounds/iphone_copy": { name: string }; // admin -> { name } (not_allowed, not_found, unavailable without ffmpeg, unknown_error with ffmpeg's text)
   "wakeup/hub/update": {

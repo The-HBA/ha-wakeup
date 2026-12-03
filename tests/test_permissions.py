@@ -24,6 +24,9 @@ NEW = "person.robin"
 LAMP = "light.bedside_lamp"
 LAMP_ACTION = {"id": "lamp0001", "name": "Lamp", "kind": "on", "entities": [LAMP], "areas": []}
 FOCUS_SET = {"id": "asleep", "name": "Asleep", "condition": "or", "conditions": [{"condition": "state", "entity_id": FOCUS, "state": "on"}]}
+# v0.5 (P5.S5): the v0.4 default set became Asleep at setup, so checks send the set itself.
+FOCUS_ONLY = {"condition": "or", "conditions": [{"condition": "state", "entity_id": FOCUS, "state": "on"}]}
+ASLEEP = {**FOCUS_ONLY, "places": {}}
 CITY_A = {"id": "citya001", "name": "City A"}
 FAJR = {"id": "fajra001", "label": "Fajr", "place": "citya001", "kind": "entity_time", "entity": "sensor.city_a_fajr", "attribute": None}
 ROLES = ("admin", "own", "other", "viewer")
@@ -169,8 +172,9 @@ MATRIX: dict[str, tuple[Make, dict[str, bool]]] = {
     "devices/set": (on_alex(type="wakeup/devices/set", devices=[dict(SCRIPT_DEVICE)]), CHANGE),
     "ring/stop": (on_alex(type="wakeup/ring/stop"), SEE),
     "ring/snooze": (on_alex(type="wakeup/ring/snooze"), SEE),
-    "condition_sets/set": (on_alex(type="wakeup/condition_sets/set", sets=[dict(FOCUS_SET)], default_set="asleep"), CHANGE),
-    "conditions/check": (on_alex(type="wakeup/conditions/check", set="asleep"), SEE),
+    "condition_sets/set": (on_alex(type="wakeup/condition_sets/set", sets=[dict(FOCUS_SET)], default_conditions=["asleep"]), CHANGE),
+    "asleep/set": (on_alex(type="wakeup/asleep/set", asleep=ASLEEP), CHANGE),  # v0.5 (P5.S5)
+    "conditions/check": (on_alex(type="wakeup/conditions/check", conditions=FOCUS_ONLY), SEE),
     "actions/set": (on_alex(type="wakeup/actions/set", actions=[dict(LAMP_ACTION)]), CHANGE),
     "action/test": (on_alex(type="wakeup/action/test", action="lamp0001"), CHANGE),
     "person/remove": (on_alex(type="wakeup/person/remove"), ADMIN),  # Sam: see the test
@@ -221,10 +225,11 @@ async def test_the_own_user_cannot_change_another_person(hass: HomeAssistant, ho
         {"type": "wakeup/alarm/add", "alarm": {"name": "Sneaky", "when": {"kind": "clock", "time": "06:00"}}},
         {"type": "wakeup/person/update", "changes": {"snooze_minutes": 9}},
         {"type": "wakeup/actions/set", "actions": []},
-        {"type": "wakeup/condition_sets/set", "sets": [dict(FOCUS_SET)], "default_set": "asleep"},
+        {"type": "wakeup/condition_sets/set", "sets": [dict(FOCUS_SET)], "default_conditions": ["asleep"]},
+        {"type": "wakeup/asleep/set", "asleep": ASLEEP},
         {"type": "wakeup/ring/stop"},
         {"type": "wakeup/ring/snooze"},
-        {"type": "wakeup/conditions/check", "set": "asleep"},
+        {"type": "wakeup/conditions/check", "conditions": FOCUS_ONLY},
     ):
         answer = await ws(own, **msg, person=home.sam)
         assert answer["error"]["code"] == "unauthorized", msg

@@ -43,7 +43,7 @@ from .test_ringer import add_phone, messages
 
 pytestmark = pytest.mark.usefixtures("base_states")
 
-# The contract: source-code/frontend/src/types.ts (Snapshot and Commands, v0.4 since P4.S4).
+# The contract: source-code/frontend/src/types.ts (Snapshot and Commands, v0.4 since P4.S4, v0.5 since P5.S5).
 SNAPSHOT = {"loaded", "version", "admin", "me", "hub", "appearance", "people", "failed"}
 HUB = {"sounds", "typed", "panel", "tts_engine", "media_ok", "home_zone", "triggers", "places", "time_zone", "see_everyone"}
 ME = {"person", "setup", "see_everyone"}
@@ -51,8 +51,10 @@ PLACE_VIEW = {"id", "name", "triggers", "people", "missing"}
 TRIGGER_VIEW = {"config", "name", "next", "estimated", "value", "error", "used_by"}
 PERSON_KEYS = {
     "id", "name", "person", "picture", "state", "asleep", "asleep_assumed", "ring", "next", "place",
-    "defaults", "condition_sets", "default_set", "alarms", "trash", "devices", "actions", "sound_on",
+    "defaults", "asleep_config", "condition_sets", "default_conditions", "alarms", "trash", "devices", "actions",
+    "sound_on",
 }  # fmt: skip
+ASLEEP_VIEW = {"config", "place", "text", "error", "places"}  # v0.5 (P5.S5)
 RING = {
     "ring_id", "name", "alarm", "kind", "started", "deadline", "snooze_on", "snoozes", "snooze_limit",
     "snoozes_left", "snoozed_until", "snooze_minutes", "devices",
@@ -63,8 +65,10 @@ ALARM = {
     "config", "enabled", "time", "repeat", "days", "sound", "trigger", "offset", "effective", "next", "estimated",
     "asleep", "held", "error",  # held: v0.4 (P4.S3)
 }  # fmt: skip
-EFFECTIVE = {"trigger", "trigger_name", "ring_minutes", "snooze", "devices_text", "conditions_text", "defaults", "actions"}
-EFFECTIVE_ACTION = {"action", "name", "offset", "when", "conditions_text", "summary"}
+EFFECTIVE = {
+    "trigger", "trigger_name", "ring_minutes", "snooze", "devices_text", "ring_asleep", "conditions_text", "defaults", "actions",
+}  # fmt: skip
+EFFECTIVE_ACTION = {"action", "name", "offset", "when", "conditions_text", "summary", "places"}
 ACTION_VIEW = {"config", "on", "summary", "used_by", "last"}
 CONDITION_SET_VIEW = {"config", "text", "error", "default", "used_by"}
 TRASHED = {"config", "time", "repeat"}
@@ -243,12 +247,13 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
         "ring_when_unknown": True, "alarms_on": True,
     }  # fmt: skip
     assert person["place"] is None and person["sound_on"] == {}
-    # The asleep sensors and the wake group, migrated (versions 3 and 4): the default set "Asleep".
-    (asleep,) = person["condition_sets"]
-    assert set(asleep) == CONDITION_SET_VIEW and person["default_set"] == asleep["config"]["id"]
-    assert asleep["text"] == "Alex Focus is on or Alex bed is on" and asleep["error"] is None
-    assert asleep["config"]["condition"] == "or" and asleep["config"]["name"] == "Asleep" and asleep["default"] is True
-    assert asleep["used_by"] == [{"alarm": alarm, "name": "Work"}]  # an alarm saying null uses the default set
+    # The asleep sensors and the wake group, migrated (versions 3 and 4): the default set "Asleep", then
+    # (version 5) Asleep Everywhere; the library is empty and there are no default conditions.
+    asleep = person["asleep_config"]
+    assert set(asleep) == ASLEEP_VIEW and asleep["place"] is None and asleep["places"] == {}
+    assert asleep["text"] == ["Alex Focus is on", "Alex bed is on"] and asleep["error"] is None
+    assert asleep["config"]["condition"] == "or" and len(asleep["config"]["conditions"]) == 2 and asleep["config"]["places"] == {}
+    assert person["condition_sets"] == [] and person["default_conditions"] == []
     (action,) = person["actions"]
     assert set(action) == ACTION_VIEW
     assert action["config"]["id"] == "g1" and action["config"]["kind"] == "light" and action["on"] is False
@@ -266,7 +271,8 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
         "ring_minutes": 30,
         "snooze": {"enabled": True, "minutes": 5, "count": 3},
         "devices_text": "Rings on all of Alex's devices",
-        "conditions_text": "Alex Focus is on or Alex bed is on",
+        "ring_asleep": True,
+        "conditions_text": "No extra conditions",
         "defaults": ["ring_minutes", "snooze", "conditions", "devices"],
         "actions": [row["effective"]["actions"][0]],
     }
@@ -274,6 +280,7 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
     assert set(run) == EFFECTIVE_ACTION and row["held"] is None
     assert (run["action"], run["name"], run["offset"], run["when"]) == ("g1", action["config"]["name"], -20, "asleep")
     assert run["conditions_text"] == "No extra conditions" and run["summary"].endswith("over 20 min")
+    assert run["places"] is None
     (trashed,) = person["trash"]
     assert set(trashed) == TRASHED and trashed["config"]["name"] == "Gone"
     assert (trashed["time"], trashed["repeat"]) == ("08:00", "every_day")
@@ -395,6 +402,9 @@ async def test_alarm_entries_take_the_three_conditions_forms(hass, hass_ws_clien
     entry = await v3_hub(hass)
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
+    # Version 5 moved the default set to Asleep: make a library set "asleep" to reference.
+    await ok(client, type="wakeup/condition_sets/set", person=sid, sets=[{"id": "asleep", "name": "Asleep", **FOCUS_SET}], default_conditions=[])
+    await hass.async_block_till_done()
     for conditions in (None, {"set": "asleep"}, FOCUS_SET):
         await add(client, sid, name="Work", when=clock("06:00"), actions=[{"action": "lamp0001", "offset": -10, "when": None, "conditions": conditions}])
         await hass.async_block_till_done()
@@ -431,7 +441,7 @@ async def test_alarm_add_with_every_field(hass, hass_ws_client) -> None:
     (stored,) = subentry_data(entry)["alarms"]
     assert stored == {
         "id": alarm_id, "name": "Work", "when": clock("05:40"), "repeat": "custom", "days": [0, 6], "window": None,
-        "conditions": FOCUS_SET, "devices": [{"device": "ringscript", "sound": "a1.wav", "volume": 0.5}],
+        "ring_asleep": True, "conditions": FOCUS_SET, "devices": [{"device": "ringscript", "sound": "a1.wav", "volume": 0.5}],
         "ring_minutes": 45, "snooze": {"enabled": True, "minutes": 7, "count": 6},
         "actions": [{"action": "lamp0001", "offset": -20, "when": None, "conditions": None}],  # a version 4 entry
     }  # fmt: skip
@@ -617,7 +627,8 @@ async def test_unknown_person_is_not_found(hass, make_hub, hass_ws_client) -> No
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     commands = [
         {"type": "wakeup/alarm/add", "alarm": {"name": "x", "when": {"kind": "clock", "time": "06:00"}}},
-        {"type": "wakeup/condition_sets/set", "sets": [], "default_set": "x"},
+        {"type": "wakeup/condition_sets/set", "sets": [], "default_conditions": []},
+        {"type": "wakeup/asleep/set", "asleep": {"condition": "and", "conditions": [], "places": {}}},
         {"type": "wakeup/conditions/check", "conditions": {"condition": "and", "conditions": []}},
         {"type": "wakeup/actions/set", "actions": []},
         {"type": "wakeup/action/test", "action": "a"},
@@ -1084,24 +1095,18 @@ async def test_trigger_preview(hass, hass_ws_client, hass_read_only_access_token
     assert (await ok(reader, type="wakeup/trigger/preview", trigger=unsaved))["ok"] is True  # v0.4: any user (the setup flow)
 
 
-def default_set(entry) -> dict[str, Any]:
-    """The person's default condition set as a ConditionSet (version 4)."""
-    data = subentry_data(entry)
-    found = next(s for s in data["condition_sets"] if s["id"] == data["default_set"])
-    return {"condition": found["condition"], "conditions": found["conditions"]}
-
-
 async def test_condition_sets_set_copies_what_a_removed_set_held(hass, hass_ws_client, hass_read_only_access_token, hass_read_only_user) -> None:
     entry = await v3_hub(hass)
     client, reader = await loaded(hass, entry, hass_read_only_access_token, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
-    data = subentry_data(entry)
-    asleep = next(s for s in data["condition_sets"] if s["id"] == data["default_set"])
+    # Version 5: the v0.4 default set became Asleep, so the library starts empty; "Night" stands in for it.
+    assert subentry_data(entry)["condition_sets"] == []
+    asleep = {"id": "night001", "name": "Night", **FOCUS_SET}
     bed = {"id": "bedset01", "name": "In bed", "condition": "or", "conditions": [{"condition": "state", "entity_id": BED, "state": "on"}]}
     sets = [asleep, bed]
-    assert await error(reader, type="wakeup/condition_sets/set", person=sid, sets=sets, default_set=asleep["id"]) == "unauthorized"
+    assert await error(reader, type="wakeup/condition_sets/set", person=sid, sets=sets, default_conditions=[asleep["id"]]) == "unauthorized"
     hass.states.async_set(PERSON, "home", {"friendly_name": "Alex", "user_id": hass_read_only_user.id})  # now the reader's own
-    assert await ok(reader, type="wakeup/condition_sets/set", person=sid, sets=sets, default_set=asleep["id"]) == {"copied": []}
+    assert await ok(reader, type="wakeup/condition_sets/set", person=sid, sets=sets, default_conditions=[asleep["id"]]) == {"copied": []}
     await hass.async_block_till_done()
     assert subentry_data(entry)["condition_sets"] == sets
     # Alarms and entries use the set by reference; the snapshot says who.
@@ -1111,6 +1116,7 @@ async def test_condition_sets_set_copies_what_a_removed_set_held(hass, hass_ws_c
     snap = await subscribe(client)
     views = {v["config"]["id"]: v for v in snap["people"][0]["condition_sets"]}
     assert views["bedset01"]["used_by"] == [{"alarm": work, "name": "Work"}, {"alarm": work, "name": "Work", "action": "lamp0001"}]
+    assert set(views["bedset01"]) == CONDITION_SET_VIEW
     assert views["bedset01"]["default"] is False and views[asleep["id"]]["default"] is True
     assert views["bedset01"]["text"] == "Alex bed is on"
     (row,) = snap["people"][0]["alarms"]
@@ -1118,29 +1124,29 @@ async def test_condition_sets_set_copies_what_a_removed_set_held(hass, hass_ws_c
     assert row["effective"]["actions"][0]["conditions_text"] == "Alex bed is on"
     # A new set without an id gets one; the default can move to it. Removing "In bed" copies it in.
     focus = {"name": "Focus", "condition": "and", "conditions": [{"condition": "state", "entity_id": FOCUS, "state": "on"}]}
-    answer = await ok(client, type="wakeup/condition_sets/set", person=sid, sets=[asleep, {**focus, "id": "focus001"}], default_set="focus001")
+    answer = await ok(client, type="wakeup/condition_sets/set", person=sid, sets=[asleep, {**focus, "id": "focus001"}], default_conditions=["focus001"])
     assert answer == {"copied": ["Work", "Work: Bedside lamp"]}
     await hass.async_block_till_done()
     data = subentry_data(entry)
-    assert data["default_set"] == "focus001" and [s["name"] for s in data["condition_sets"]] == ["Asleep", "Focus"]
+    assert data["default_conditions"] == ["focus001"] and [s["name"] for s in data["condition_sets"]] == ["Night", "Focus"]
     (stored,) = data["alarms"]
     inline = {"condition": "or", "conditions": bed["conditions"]}
     assert stored["conditions"] == inline and stored["actions"][0]["conditions"] == inline  # nothing rings differently
-    answer = await ok(client, type="wakeup/condition_sets/set", person=sid, sets=[*data["condition_sets"], {**focus, "name": "Late"}], default_set="focus001")
+    answer = await ok(client, type="wakeup/condition_sets/set", person=sid, sets=[*data["condition_sets"], {**focus, "name": "Late"}], default_conditions=["focus001"])
     await hass.async_block_till_done()
     assert len(subentry_data(entry)["condition_sets"][2]["id"]) == 8  # a new id
     refused = {"id": "lux00001", "name": "Dark", "condition": "and", "conditions": [{"condition": "numeric_state", "entity_id": "sensor.bedroom_lux"}]}
     bad = [
-        ([asleep, refused], asleep["id"]),  # Home Assistant refuses an item: its text names the set
-        ([asleep], "gone0001"),  # the default set must be one of them
-        ([asleep, {**bed, "name": "asleep "}], asleep["id"]),  # names unique ignoring case
-        ([{**asleep, "condition": "xor"}], asleep["id"]),
+        ([asleep, refused], [asleep["id"]]),  # Home Assistant refuses an item: its text names the set
+        ([asleep], ["gone0001"]),  # a default condition must be one of them
+        ([asleep, {**bed, "name": "night "}], [asleep["id"]]),  # names unique ignoring case
+        ([{**asleep, "condition": "xor"}], [asleep["id"]]),
     ]
     before = subentry_data(entry)["condition_sets"]
     for sets, default in bad:
-        answer = await ws(client, type="wakeup/condition_sets/set", person=sid, sets=sets, default_set=default)
+        answer = await ws(client, type="wakeup/condition_sets/set", person=sid, sets=sets, default_conditions=default)
         assert answer["error"]["code"] == "invalid_format", sets
-    answer = await ws(client, type="wakeup/condition_sets/set", person=sid, sets=[asleep, refused], default_set=asleep["id"])
+    answer = await ws(client, type="wakeup/condition_sets/set", person=sid, sets=[asleep, refused], default_conditions=[asleep["id"]])
     assert "Dark" in answer["error"]["message"] and "above" in answer["error"]["message"]
     assert subentry_data(entry)["condition_sets"] == before
 
@@ -1229,6 +1235,9 @@ async def test_conditions_check_right_now(hass, hass_ws_client) -> None:
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     sid = sub_id(entry)
     both = {"condition": "and", "conditions": [{"condition": "state", "entity_id": FOCUS, "state": "on"}, {"condition": "state", "entity_id": BED, "state": "on"}]}
+    # Version 5: a library set "Night" as the default condition (the v0.4 default set became Asleep).
+    await ok(client, type="wakeup/condition_sets/set", person=sid, sets=[{"id": "night001", "name": "Night", **both}], default_conditions=["night001"])
+    await hass.async_block_till_done()
     check = await ok(client, type="wakeup/conditions/check", person=sid, conditions=both)
     assert check == {
         "result": True,
@@ -1253,10 +1262,13 @@ async def test_conditions_check_right_now(hass, hass_ws_client) -> None:
     refused = {"condition": "and", "conditions": [{"condition": "numeric_state", "entity_id": "sensor.bedroom_lux"}]}
     assert await error(client, type="wakeup/conditions/check", person=sid, conditions=refused) == "invalid_format"
     # v0.4: a library set by id, or what an alarm or one of its action entries uses now.
-    default = subentry_data(entry)["default_set"]
+    default = "night001"
     check = await ok(client, type="wakeup/conditions/check", person=sid, set=default, alarm=alarm_id)
-    assert check["items"][0]["frozen"] is True and len(check["items"]) == len(default_set(entry)["conditions"])
-    assert (await ok(client, type="wakeup/conditions/check", person=sid, alarm=alarm_id))["items"] == check["items"]
+    assert check["items"][0]["frozen"] is True and len(check["items"]) == len(both["conditions"])
+    # v0.5: an alarm's whole check, Asleep's item (the focus) first, then its default conditions.
+    whole = await ok(client, type="wakeup/conditions/check", person=sid, alarm=alarm_id)
+    assert [i["text"] for i in whole["items"]] == ["Alex Focus is on", "Alex Focus is on", "Alex bed is on"]
+    assert whole["items"][0]["frozen"] is True and whole["items"][1:] == check["items"]
     assert await error(client, type="wakeup/conditions/check", person=sid, set="gone0001") == "not_found"
     assert await error(client, type="wakeup/conditions/check", person=sid) == "invalid_format"  # nothing to check
     both_ways = {"set": default, "conditions": only_bed}
@@ -1329,5 +1341,6 @@ async def test_a_library_set_home_assistant_refuses_shows_its_error(hass, hass_w
     client, _ = await loaded(hass, entry, hass_ws_client=hass_ws_client)
     snap = await subscribe(client)
     views = {v["config"]["id"]: v for v in snap["people"][0]["condition_sets"]}
-    assert views["asleep"]["error"] is None and views["asleep"]["default"] is True
+    assert "asleep" not in views  # version 5: the default set became Asleep
+    assert snap["people"][0]["asleep_config"]["error"] is None
     assert views["dark0001"]["error"] and "above" in views["dark0001"]["error"] and views["dark0001"]["used_by"] == []

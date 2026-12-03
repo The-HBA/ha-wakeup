@@ -487,7 +487,7 @@ async def test_migration_keeps_the_old_scripts(hass, make_entry, script_calls, f
     )
     assert entry.version == 1
     await setup_entry(hass, entry)
-    assert (entry.version, entry.minor_version) == (4, 1)  # through versions 2 and 3 to 4
+    assert (entry.version, entry.minor_version) == (5, 1)  # through versions 2, 3 and 4 to 5
     assert "ring_script" not in entry.options and "wake_script" not in entry.options
     assert entry.options["panel"] is True
     data = next(iter(entry.subentries.values())).data
@@ -526,7 +526,7 @@ async def test_migration_without_scripts_gives_the_default_ways(hass, make_entry
 
 async def test_newer_entry_version_is_not_loaded(hass, make_v2) -> None:
     entry = make_v2([])
-    hass.config_entries.async_update_entry(entry, version=5)  # version 4 is v0.4's own (P4.S3)
+    hass.config_entries.async_update_entry(entry, version=6)  # version 5 is v0.5's own (P5.S5)
     assert not await hass.config_entries.async_setup(entry.entry_id)
 
 

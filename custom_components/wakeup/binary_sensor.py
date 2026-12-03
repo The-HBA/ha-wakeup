@@ -27,7 +27,7 @@ async def async_setup_entry(
 
 
 class AsleepSensor(WakeupEntity, BinarySensorEntity):
-    """On while the person counts as asleep by their default conditions."""
+    """On while the person counts as asleep by the asleep entry of their place (v0.5), else Everywhere's."""
 
     @property
     def is_on(self) -> bool:
@@ -36,9 +36,9 @@ class AsleepSensor(WakeupEntity, BinarySensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Whether it is assumed (the set could not be read), and the entities the set uses."""
+        """Whether it is assumed (the entry could not be read), and the entities the entry uses."""
         c = self.controller
-        return {"assumed": c.asleep_assumed, "entities": sorted(c.default_set.entities)}
+        return {"assumed": c.asleep_assumed, "entities": sorted(c.asleep_set.entities)}
 
 
 class RingingSensor(WakeupEntity, BinarySensorEntity):

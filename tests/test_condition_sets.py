@@ -91,13 +91,14 @@ async def test_the_three_conditions_forms_of_an_alarm(hass: HomeAssistant, freez
     assert (asleep(e, "plain"), asleep(e, "byref"), asleep(e, "inline")) == (False, True, False)
 
 
-async def test_the_asleep_sensor_follows_the_default_set(hass: HomeAssistant, freezer) -> None:
+async def test_the_asleep_sensor_follows_asleep(hass: HomeAssistant, freezer) -> None:
+    """v0.5 (P5.S5): the default set became Asleep Everywhere; the sensor and alarms asking for asleep follow it."""
     freezer.move_to(local(2026, 11, 26, 5, 0))
     e = await library_home(hass)
     assert asleep_sensor(hass, e) == "on"  # the focus is on
-    await update_person(hass, e, default_set="inbed001")
+    await update_person(hass, e, asleep={"condition": "and", "conditions": BED_SET["conditions"], "places": {}})
     assert asleep_sensor(hass, e) == "off"  # in bed is off
-    assert asleep(e, "plain") is False  # an alarm on the default set follows it too
+    assert asleep(e, "plain") is False  # an alarm asking for asleep follows it too
     hass.states.async_set(IN_BED, "on")
     await hass.async_block_till_done()
     assert asleep_sensor(hass, e) == "on"
@@ -136,7 +137,7 @@ async def test_deleting_a_set_leaves_inline_copies_and_nothing_rings_differently
     hass.states.async_set(IN_BED, "on")
     before.append(asleep(e, "byref"))
     sub = next(iter(e.subentries.values()))
-    data, copied = model.replace_condition_sets(dict(sub.data), [dict(FOCUS_SET)], "asleep")
+    data, copied = model.replace_condition_sets(dict(sub.data), [], [])  # v0.5: no default set to keep
     assert copied == ["Byref", "Byref: Bedside lamp"]
     alarm_data = data["alarms"][0]
     assert alarm_data["conditions"] == {"condition": "and", "conditions": BED_SET["conditions"]}
@@ -150,17 +151,20 @@ async def test_deleting_a_set_leaves_inline_copies_and_nothing_rings_differently
     assert sorted(controller(e).action_runner.sets) == ["byref:lamp0001"]
 
 
-def test_replace_condition_sets_refuses_to_drop_the_default_set() -> None:
+def test_replace_condition_sets_keeps_the_default_conditions_known() -> None:
+    """v0.5 (P5.S5): no default set any more; a set left out leaves the default conditions, an unknown id is refused."""
     data = {
         "condition_sets": [dict(FOCUS_SET), dict(BED_SET)],
-        "default_set": "asleep",
+        "default_conditions": ["asleep", "inbed001"],
         "actions": [],
         "alarms": [],
     }
+    moved, copied = model.replace_condition_sets(data, [dict(BED_SET)], ["asleep", "inbed001"])
+    assert moved["default_conditions"] == ["inbed001"] and copied == []
     with pytest.raises(model.ModelError):
-        model.replace_condition_sets(data, [dict(BED_SET)], "asleep")
-    moved, copied = model.replace_condition_sets(data, [dict(BED_SET)], "inbed001")
-    assert moved["default_set"] == "inbed001" and copied == []
+        model.replace_condition_sets(data, [dict(BED_SET)], ["other001"])
+    with pytest.raises(model.ModelError):
+        model.replace_condition_sets(data, [dict(BED_SET)], "inbed001")
 
 
 async def test_entry_conditions_and_when_gate_each_alarm_on_its_own(hass: HomeAssistant, freezer) -> None:
