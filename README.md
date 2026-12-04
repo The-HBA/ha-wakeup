@@ -626,13 +626,14 @@ The integration's diagnostics download (on the Wake-up entry) contains the optio
 
 ## Changelog
 
-**0.6.0** (2026-12-03)
+**0.6.0** (2026-12-04)
 - Countdown alarms: a named alarm with minutes (1 to 720) that rings once after you switch it on (view, dashboard, automation or voice) and then switches off; + 5 min and Cancel on the next-alarm card with a live count; new countdowns "Always ring"; the entity `{alarm} minutes`; kept across a restart.
 - Timer triggers: "A timer finishes" on timer helpers, and on timer lists (voice timers; Home Assistant 2026.12 or newer). Every finish rings; the phone's message, the ringing screen, the Ringing attribute `detail` and the event `wakeup_alarm` say which timer.
 - Skip next: skips one ring of an alarm (with its actions before it) and shows it with Undo; a once alarm or a countdown switches off instead.
 - Dashboard cards: Wake-up: Next alarm, Wake-up: Alarms and Wake-up: Ringing, each with a visual editor (Person); the full Wake-up card has a visual editor too (Person, Show).
 - The stand-alone blueprint `wake_up.yaml` for a phone alarm without the integration (see [Without the integration](#without-the-integration-stand-alone-blueprint)).
 - The sensor **Ring devices that rang** lists each phone of a person's "All of ... devices" on its own row.
+- A countdown's ring now says `kind: clock` in the `wakeup_alarm` event and the ring, as its Next alarm does (it said `trigger`).
 - No migration: upgrading from 0.5 changes nothing that exists (see [Upgrading from 0.5](#upgrading-from-05)).
 
 **0.5.0** (2026-12-03)

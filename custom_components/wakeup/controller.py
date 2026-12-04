@@ -1304,7 +1304,9 @@ class PersonController:
         if not asleep:
             _LOGGER.info("%s: %s alarm not rung, the alarm's conditions say awake", self.name, name)
             return
-        kind = KIND_CLOCK if (alarm.get("when") or {}).get("kind") == model.WHEN_CLOCK else KIND_TRIGGER
+        # As the planner says (Planned.kind): only a trigger alarm is "trigger"; a clock alarm and a
+        # countdown are "clock" (v0.6.0, the owner's "fix kind").
+        kind = KIND_TRIGGER if (alarm.get("when") or {}).get("kind") == model.WHEN_TRIGGER else KIND_CLOCK
         rang = await self.async_ring(
             name, kind, self.alarm_setting(alarm_id, A_SOUND), alarm_id=alarm_id, assumed=assumed, detail=detail
         )

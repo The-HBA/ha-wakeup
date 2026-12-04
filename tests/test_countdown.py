@@ -451,3 +451,22 @@ async def test_a_countdown_made_a_clock_alarm_while_on_leaves_no_end(hass, freez
     assert ends(entry) is None
     stored = entry.runtime_data.store.alarm_stored(controller(entry).subentry_id, "nap")
     assert stored.get("started") is None
+
+
+async def test_its_ring_says_the_same_kind_as_its_next_alarm(hass, freezer, script_calls) -> None:
+    """A countdown is planned as a clock alarm (Next alarm "kind": "clock"); its ring says so too:
+    the wakeup_alarm event and the snapshot's ring (v0.6.0, the owner's "fix kind")."""
+    from pytest_homeassistant_custom_component.common import async_capture_events
+
+    freezer.move_to(local(2026, 11, 26, 14, 0))
+    events = async_capture_events(hass, "wakeup_alarm")
+    entry = await home(hass)
+    await turn(hass, entry, True)
+    next_state = hass.states.get(entity_id(hass, entry, "next_alarm"))
+    assert next_state.attributes["kind"] == "clock"
+    await move(hass, freezer, local(2026, 11, 26, 14, 20))
+    assert len(ring_calls(script_calls)) == 1
+    assert [e.data["kind"] for e in events] == ["clock"]
+    c = controller(entry)
+    assert c.ring is not None and c.ring.kind == "clock"
+    assert snapshot.build_person(c, dt_util.now())["ring"]["kind"] == "clock"
