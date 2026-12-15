@@ -105,6 +105,8 @@ export interface SoundsList {
   folder_id: string | null;
   files: SoundFile[];
   typed: string[];
+  /** v0.6.1: lengths set for sounds only on the devices (seconds). */
+  typed_seconds?: Record<string, number>;
   sounds: string[];
   /** Extension (".mp3") to content type, for uploads. */
   types: Record<string, string>;
@@ -373,7 +375,10 @@ export interface AlarmActionEntry {
   conditions: ConditionsForm;
 }
 
-export type DefaultField = "ring_minutes" | "snooze" | "conditions" | "devices";
+/** Notify again (v0.6.1): "sound" (when the sound ends) or seconds between notifications. */
+export type NotifyEvery = "sound" | number;
+
+export type DefaultField = "ring_minutes" | "snooze" | "conditions" | "devices" | "notify_every";
 
 /** One alarm as stored in the person subentry (model.py validate_alarm). */
 export interface AlarmConfig {
@@ -392,6 +397,8 @@ export interface AlarmConfig {
   devices: AlarmDevice[] | null;
   ring_minutes: RingMinutes | null;
   snooze: SnoozeConfig | null;
+  /** v0.6.1: null (or missing): the person's Notify again. */
+  notify_every?: NotifyEvery | null;
   actions: AlarmActionEntry[];
 }
 
@@ -451,6 +458,8 @@ export interface AlarmEffective {
   trigger_name: string | null;
   ring_minutes: RingMinutes;
   snooze: SnoozeConfig;
+  /** v0.6.1 */
+  notify_every?: NotifyEvery;
   devices_text: string;
   /** v0.5: the alarm asks for asleep. */
   ring_asleep: boolean;
@@ -540,6 +549,8 @@ export interface PersonSettings {
   snooze_on: boolean;
   snooze_minutes: number;
   snooze_limit: number;
+  /** v0.6.1: Notify again: "sound" or seconds as text ("60"). */
+  notify_every?: string;
   ring_when_unknown: boolean;
   /** The master switch of all the person's alarms. */
   alarms_on: boolean;
@@ -613,6 +624,8 @@ export interface Person {
 export interface Hub {
   sounds: string[];
   typed: string[];
+  /** v0.6.1: lengths set for sounds only on the devices (seconds). */
+  typed_seconds?: Record<string, number>;
   panel: boolean;
   tts_engine: string | null;
   media_ok: boolean;
@@ -719,7 +732,7 @@ export interface CommandsV4 {
   "wakeup/action/test": { person: string; action: string }; // own person -> { result }
   "wakeup/sounds/iphone_copy": { name: string }; // admin -> { name } (not_allowed, not_found, unavailable without ffmpeg, unknown_error with ffmpeg's text)
   "wakeup/hub/update": {
-    changes: Partial<{ typed: string[]; panel: boolean; tts_engine: string | null; home_zone: string; see_everyone: string[] }>;
+    changes: Partial<{ typed: string[]; typed_seconds: Record<string, number | null>; panel: boolean; tts_engine: string | null; home_zone: string; see_everyone: string[] }>;
   }; // admin -> {}
   "wakeup/setup/set": { state: SetupState | null }; // any user -> {} (null: run the setup again)
   "wakeup/entity/states": { entity_id: string }; // any user -> EntityStates (not_found)

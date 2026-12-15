@@ -76,6 +76,7 @@ from .const import (
     RESTORE_INDEFINITE_HOURS,
     S_ALARMS_ON,
     S_LAST_FIRED,
+    S_NOTIFY_EVERY,
     S_OCCURRENCE,
     S_PENDING,
     S_PENDING_DETAIL,
@@ -764,6 +765,7 @@ class PersonController:
             "snooze_on": self.setting(S_SNOOZE_ON) is not False,
             "snooze_minutes": self.setting(S_SNOOZE_MINUTES),
             "snooze_limit": self.setting(S_SNOOZE_LIMIT),
+            "notify_every": self.setting(S_NOTIFY_EVERY),
             "condition_sets": self.condition_sets,
             "default_conditions": self.default_condition_ids,
             "devices": [d[DEV_ID] for d in self._ring_devices_enabled()],
@@ -1349,13 +1351,19 @@ class PersonController:
         alarm_sound: str | None,
         only_device: str | None = None,
         devices: list[dict[str, Any]] | None = None,
+        alarm_id: str | None = None,
     ) -> list[ringer.DevicePlan]:
         """The devices of a ring with their sounds, volume and repeat.
 
         ``devices``: an alarm's own list [{device, sound, volume}] (None: the person's enabled
         devices); a test of one device rings that device, even if it is off. A device's own
         sound in the alarm comes before the alarm's sound and v0.2's resolution.
+        A phone's Notify again (v0.6.1): the alarm's own choice, else the device's set repeat,
+        else the person's default.
         """
+        alarm = self.alarm(alarm_id) if alarm_id else None
+        notify_own = alarm.get("notify_every") if alarm is not None else None
+        notify_default = model.person_notify_every(self.setting(S_NOTIFY_EVERY))
         known = self.hub.sounds
         if alarm_sound not in known:  # random, or a sound removed from the hub
             alarm_sound = None
@@ -1393,6 +1401,8 @@ class PersonController:
                     sounds=sounds,
                     volume=float(own_volume) if own_volume is not None else self.device_volume(ref),
                     repeat=int(repeat) if repeat not in (None, "", 0) else 0,
+                    notify_own=notify_own,
+                    notify_default=notify_default,
                 )
             )
         return plans
@@ -1466,7 +1476,7 @@ class PersonController:
         alarm = None if is_test else self.alarm(alarm_id)
         settings = self.effective(alarm)
         devices = alarm.get("devices") if alarm is not None else None
-        plans = self.device_plans(alarm_sound, only_device, devices)
+        plans = self.device_plans(alarm_sound, only_device, devices, alarm_id if not is_test else None)
         if not plans:
             message = f"Nothing could ring for {self.name}'s {name} alarm: every device is off."
             _LOGGER.warning(message)
@@ -1592,7 +1602,7 @@ class PersonController:
         self._arm_deadline()
         self._ring_changed()
         _LOGGER.warning("%s: the %s alarm was ringing before a reload or restart; ringing again", self.name, ring.name)
-        await self._start_loop(self.device_plans(ring.alarm_sound, ring.only_device, ring.devices), duration)
+        await self._start_loop(self.device_plans(ring.alarm_sound, ring.only_device, ring.devices, ring.alarm), duration)
 
     @callback
     def _restore_ring(self) -> None:

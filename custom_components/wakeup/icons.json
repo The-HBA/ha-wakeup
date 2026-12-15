@@ -92,6 +92,9 @@
       "ring_duration": {
         "default": "mdi:timer"
       },
+      "notify_every": {
+        "default": "mdi:bell-ring"
+      },
       "ring_device_sound": {
         "default": "mdi:music-note"
       },

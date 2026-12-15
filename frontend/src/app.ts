@@ -20,6 +20,7 @@ import type {
   Repeat,
   RingMinutes,
   Snapshot,
+  NotifyEvery,
   SnoozeConfig,
   SoundsList,
   Targets,
@@ -112,6 +113,8 @@ export interface Draft {
   devices: AlarmDevice[] | null;
   ring_minutes: RingMinutes | null;
   snooze: SnoozeConfig | null;
+  /** v0.6.1: null: the person's Notify again. */
+  notify_every: NotifyEvery | null;
   actions: AlarmActionEntry[];
   sound: string;
   enabled: boolean;

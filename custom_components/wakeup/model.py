@@ -35,6 +35,10 @@ SNOOZE_COUNT_RANGE = (0, 10)
 FADE_MINUTES_MAX = 240
 RAMP_MINUTES_MAX = 240
 REPEATS = (*engine.REPEAT_DAYS, "custom")
+# Notify again (v0.6.1): a phone's next notification when the sound ends, or every N seconds.
+NOTIFY_SOUND = "sound"
+NOTIFY_SECONDS = (15, 300)
+NOTIFY_OPTIONS = [NOTIFY_SOUND, "15", "20", "30", "45", "60", "90", "120", "180", "240", "300"]
 NAME_MAX = 40  # a place's or a condition set's name
 PLACES_MAX = 20
 CONDITION_SETS_MAX = 30
@@ -84,7 +88,7 @@ FADE_DEFAULTS: dict[str, int] = {"start_pct": 1, "end_pct": 100, "start_kelvin":
 FADE_DEFAULT_MINUTES = 15
 
 # Fields of an alarm that use the person's default when None, in the order the view lists them.
-DEFAULT_FIELDS = ("ring_minutes", "snooze", "conditions", "devices")
+DEFAULT_FIELDS = ("ring_minutes", "snooze", "conditions", "devices", "notify_every")
 
 # Store values per person (entity-backed, RULES.md 5, Q4) and per alarm.
 PERSON_DEFAULTS: dict[str, Any] = {
@@ -93,6 +97,7 @@ PERSON_DEFAULTS: dict[str, Any] = {
     "snooze_on": True,
     "snooze_minutes": 5,
     "snooze_limit": 3,
+    "notify_every": NOTIFY_SOUND,
     "ring_when_unknown": True,
     "alarms_on": True,
 }
@@ -255,6 +260,7 @@ class Alarm(TypedDict):
     devices: list[AlarmDevice] | None
     ring_minutes: int | str | None
     snooze: Snooze | None
+    notify_every: NotRequired[int | str | None]  # v0.6.1: None: the person's
     actions: list[AlarmActionEntry]
 
 
@@ -971,6 +977,7 @@ def new_alarm(name: str, when: dict[str, Any], alarm_id: str | None = None) -> d
         "devices": None,
         "ring_minutes": None,
         "snooze": None,
+        "notify_every": None,
         "actions": [],
     }
 
@@ -1053,6 +1060,9 @@ def _alarm_body(alarm: Any, triggers: list[dict[str, Any]] | None) -> tuple[dict
             "minutes": _int(snooze_data.get("minutes"), f"{where} snooze minutes", *SNOOZE_MINUTES_RANGE),
             "count": _int(snooze_data.get("count"), f"{where} snooze count", *SNOOZE_COUNT_RANGE),
         }
+    notify_every = data.get("notify_every")
+    if notify_every is not None and notify_every != NOTIFY_SOUND:
+        notify_every = _notify_seconds(notify_every, where)
     ring_asleep = data.get("ring_asleep", True)
     if not isinstance(ring_asleep, bool):
         raise _fail(where, "ring_asleep must be true or false")
@@ -1067,6 +1077,7 @@ def _alarm_body(alarm: Any, triggers: list[dict[str, Any]] | None) -> tuple[dict
         "devices": devices,
         "ring_minutes": ring_minutes,
         "snooze": snooze,
+        "notify_every": notify_every,
     }
     return checked, data, where
 
@@ -1101,6 +1112,23 @@ def person_ring_minutes(value: Any) -> int | str:
     return minutes if minutes in RING_MINUTES else 30
 
 
+def _notify_seconds(value: Any, where: str) -> int:
+    low, high = NOTIFY_SECONDS
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise _fail(where, f"notify_every must be sound or {low} to {high} seconds")
+    return value
+
+
+def person_notify_every(value: Any) -> int | str:
+    """The person's Notify again store value as "sound" or seconds ("sound" when unreadable)."""
+    try:
+        seconds = int(str(value))
+    except ValueError:
+        return NOTIFY_SOUND
+    low, high = NOTIFY_SECONDS
+    return seconds if low <= seconds <= high else NOTIFY_SOUND
+
+
 def effective(alarm: dict[str, Any], person: dict[str, Any]) -> dict[str, Any]:
     """An alarm's settings with the person's defaults filled in where it says None.
 
@@ -1122,9 +1150,11 @@ def effective(alarm: dict[str, Any], person: dict[str, Any]) -> dict[str, Any]:
     if devices is None:
         devices = [{"device": d, "sound": None, "volume": None} for d in person.get("devices") or []]
     ring_minutes = alarm.get("ring_minutes")
+    notify_every = alarm.get("notify_every")
     return {
         "ring_minutes": person_ring_minutes(person.get("ring_duration")) if ring_minutes is None else ring_minutes,
         "snooze": copy.deepcopy(snooze),
+        "notify_every": person_notify_every(person.get("notify_every")) if notify_every is None else notify_every,
         "ring_asleep": alarm.get("ring_asleep", True) is not False,
         "extra": extra_conditions(alarm, person),
         "devices": copy.deepcopy(devices),

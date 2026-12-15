@@ -272,8 +272,14 @@ async function setTyped(app: WakeupApp, typed: string[]): Promise<void> {
   await app.call("wakeup/hub/update", { changes: { typed } });
 }
 
+/** The length of a sound only on the devices (v0.6.1: Notify again waits for it); null clears it. */
+async function setLength(app: WakeupApp, name: string, seconds: number | null): Promise<void> {
+  await app.call("wakeup/hub/update", { changes: { typed_seconds: { [name]: seconds } } });
+}
+
 function typedNames(app: WakeupApp, list: SoundsList): TemplateResult {
   const typed = app.snapshot?.hub.typed ?? list.typed;
+  const lengths = app.snapshot?.hub.typed_seconds ?? list.typed_seconds ?? {};
   const adding = app.ui.addTyped === true;
   const add = (input: HTMLInputElement | null | undefined): void => {
     const name = input?.value.trim();
@@ -288,24 +294,46 @@ function typedNames(app: WakeupApp, list: SoundsList): TemplateResult {
         : nothing,
     )}
     <div class="card pad">
-      <div class="chips">
-        ${typed.map(
-          (t) =>
-            html`<span class="rep">
-              ${t}
-              ${app.admin
-                ? html`<button
-                    class="x"
-                    aria-label="Remove ${t}"
-                    @click=${() => void setTyped(app, typed.filter((x) => x !== t))}
-                  >
-                    ${icon("close")}
-                  </button>`
-                : nothing}
-            </span>`,
-        )}
-        ${typed.length ? nothing : html`<span class="s">None yet.</span>`}
-      </div>
+      ${typed.length
+        ? html`<div class="typedrows">
+            ${typed.map((t) => {
+              const file = list.files.find((f) => f.name === t);
+              const known = file?.seconds ?? null;
+              return html`<div class="typedrow" data-typed=${t}>
+                <span class="pn">${t}</span>
+                ${known !== null
+                  ? html`<span class="s">${Math.round(known)} s (from the file in Home Assistant)</span>`
+                  : html`<label class="s typedlen">
+                      Length
+                      <input
+                        class="in num"
+                        type="number"
+                        min="1"
+                        max="3600"
+                        inputmode="numeric"
+                        placeholder="?"
+                        aria-label="Length of ${t} in seconds"
+                        .value=${String(lengths[t] ?? "")}
+                        ?disabled=${!app.admin}
+                        @change=${(e: Event) => {
+                          const v = parseInt((e.target as HTMLInputElement).value, 10);
+                          void setLength(app, t, v >= 1 && v <= 3600 ? v : null);
+                        }}
+                      />
+                      s
+                    </label>`}
+                ${app.admin
+                  ? html`<button class="x" aria-label="Remove ${t}" @click=${() => void setTyped(app, typed.filter((x) => x !== t))}>
+                      ${icon("close")}
+                    </button>`
+                  : nothing}
+              </div>`;
+            })}
+          </div>
+          <div class="s">
+            A phone set to notify again when the sound ends waits this long before the next notification; with no length, every 30 s.
+          </div>`
+        : html`<span class="s">None yet.</span>`}
       ${adding
         ? html`<div class="addline">
             <input

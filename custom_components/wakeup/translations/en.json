@@ -271,6 +271,22 @@
           "indefinite": "Until awake"
         }
       },
+      "notify_every": {
+        "name": "Notify again",
+        "state": {
+          "sound": "When the sound ends",
+          "15": "Every 15 seconds",
+          "20": "Every 20 seconds",
+          "30": "Every 30 seconds",
+          "45": "Every 45 seconds",
+          "60": "Every 60 seconds",
+          "90": "Every 90 seconds",
+          "120": "Every 120 seconds",
+          "180": "Every 180 seconds",
+          "240": "Every 240 seconds",
+          "300": "Every 300 seconds"
+        }
+      },
       "ring_device_sound": {
         "name": "{device} sound",
         "state": {

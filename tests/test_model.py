@@ -202,6 +202,7 @@ def test_a_new_alarm_uses_every_default():
         "devices": None,
         "ring_minutes": None,
         "snooze": None,
+        "notify_every": None,
         "actions": [],
     }
     assert model.validate_alarm(new, TRIGGERS, [LAMP]) == new
@@ -301,7 +302,7 @@ def test_effective_fills_the_persons_defaults():
         {"device": "dev2", "sound": None, "volume": None},
     ]
     assert eff["actions"] == [{"action": LAMP["id"], "offset": -15, "when": "asleep", "conditions": None}]
-    assert eff["defaults"] == ["ring_minutes", "snooze", "conditions", "devices"]
+    assert eff["defaults"] == ["ring_minutes", "snooze", "conditions", "devices", "notify_every"]
     eff = model.effective(alarm(conditions={"set": "h0m0h0m0"}), PERSON)
     assert eff["extra"] == [{"condition": "and", "conditions": [AT_HOME]}]
     assert "conditions" not in eff["defaults"]
@@ -315,10 +316,12 @@ def test_effective_keeps_the_alarms_own_values():
         snooze={"enabled": False, "minutes": 7, "count": 6},
         conditions={"condition": "and", "conditions": []},
         devices=[{"device": "dev2", "sound": "Rooster.mp3", "volume": None}],
+        notify_every=45,
         actions=[entry(COFFEE["id"], -5), entry("gone0000", 5)],
     )
     eff = model.effective(own, {**PERSON, "ring_duration": "indefinite"})
     assert eff["ring_minutes"] == "indefinite"
+    assert eff["notify_every"] == 45
     assert eff["snooze"] == {"enabled": False, "minutes": 7, "count": 6}
     assert eff["extra"] == [{"condition": "and", "conditions": []}]
     assert eff["devices"] == [{"device": "dev2", "sound": "Rooster.mp3", "volume": None}]

@@ -45,7 +45,7 @@ pytestmark = pytest.mark.usefixtures("base_states")
 
 # The contract: source-code/frontend/src/types.ts (Snapshot and Commands, v0.4 since P4.S4, v0.5 since P5.S5).
 SNAPSHOT = {"loaded", "version", "admin", "me", "hub", "appearance", "people", "failed"}
-HUB = {"sounds", "typed", "panel", "tts_engine", "media_ok", "home_zone", "triggers", "places", "time_zone", "see_everyone"}
+HUB = {"sounds", "typed", "typed_seconds", "panel", "tts_engine", "media_ok", "home_zone", "triggers", "places", "time_zone", "see_everyone"}
 ME = {"person", "setup", "see_everyone"}
 PLACE_VIEW = {"id", "name", "triggers", "people", "missing"}
 TRIGGER_VIEW = {"config", "name", "next", "estimated", "value", "error", "used_by"}
@@ -60,7 +60,7 @@ RING = {
     "snoozes_left", "snoozed_until", "snooze_minutes", "detail", "devices",
 }  # fmt: skip
 NEXT = {"time", "name", "kind", "trigger", "alarm_id", "estimated", "devices"}
-DEFAULTS = {"place", "ring_duration", "snooze_on", "snooze_minutes", "snooze_limit", "ring_when_unknown", "alarms_on"}
+DEFAULTS = {"place", "ring_duration", "snooze_on", "snooze_minutes", "snooze_limit", "notify_every", "ring_when_unknown", "alarms_on"}
 ALARM = {
     "config", "enabled", "time", "repeat", "days", "sound", "trigger", "offset", "effective", "next", "estimated",
     "asleep", "held", "error",  # held: v0.4 (P4.S3)
@@ -69,6 +69,7 @@ ALARM = {
 }  # fmt: skip
 EFFECTIVE = {
     "trigger", "trigger_name", "ring_minutes", "snooze", "devices_text", "ring_asleep", "conditions_text", "defaults", "actions",
+    "notify_every",  # v0.6.1
 }  # fmt: skip
 EFFECTIVE_ACTION = {"action", "name", "offset", "when", "conditions_text", "summary", "places"}
 ACTION_VIEW = {"config", "on", "summary", "used_by", "last"}
@@ -246,7 +247,7 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
     assert set(person["defaults"]) == DEFAULTS
     assert person["defaults"] == {
         "place": None, "ring_duration": "30", "snooze_on": True, "snooze_minutes": 5, "snooze_limit": 3,
-        "ring_when_unknown": True, "alarms_on": True,
+        "notify_every": "sound", "ring_when_unknown": True, "alarms_on": True,
     }  # fmt: skip
     assert person["place"] is None and person["sound_on"] == {}
     # The asleep sensors and the wake group, migrated (versions 3 and 4): the default set "Asleep", then
@@ -272,10 +273,11 @@ async def test_snapshot_keys_match_the_contract(hass, make_hub, hass_ws_client, 
         "trigger_name": None,
         "ring_minutes": 30,
         "snooze": {"enabled": True, "minutes": 5, "count": 3},
+        "notify_every": "sound",
         "devices_text": "Rings on all of Alex's devices",
         "ring_asleep": True,
         "conditions_text": "No extra conditions",
-        "defaults": ["ring_minutes", "snooze", "conditions", "devices"],
+        "defaults": ["ring_minutes", "snooze", "conditions", "devices", "notify_every"],
         "actions": [row["effective"]["actions"][0]],
     }
     (run,) = row["effective"]["actions"]
@@ -434,6 +436,7 @@ async def test_alarm_add_with_every_field(hass, hass_ws_client) -> None:
         "devices": [{"device": "ringscript", "sound": "a1.wav", "volume": 0.5}],
         "ring_minutes": 45,
         "snooze": {"enabled": True, "minutes": 7, "count": 6},
+        "notify_every": 30,
         "actions": [{"action": "lamp0001", "offset": -20}],  # when and conditions left out: null
         "sound": "a2.wav",
         "enabled": False,
@@ -444,7 +447,7 @@ async def test_alarm_add_with_every_field(hass, hass_ws_client) -> None:
     assert stored == {
         "id": alarm_id, "name": "Work", "when": clock("05:40"), "repeat": "custom", "days": [0, 6], "window": None,
         "ring_asleep": True, "conditions": FOCUS_SET, "devices": [{"device": "ringscript", "sound": "a1.wav", "volume": 0.5}],
-        "ring_minutes": 45, "snooze": {"enabled": True, "minutes": 7, "count": 6},
+        "ring_minutes": 45, "snooze": {"enabled": True, "minutes": 7, "count": 6}, "notify_every": 30,
         "actions": [{"action": "lamp0001", "offset": -20, "when": None, "conditions": None}],  # a version 4 entry
     }  # fmt: skip
     controller = entry.runtime_data.controllers[sid]

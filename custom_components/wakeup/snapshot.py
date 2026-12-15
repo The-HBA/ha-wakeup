@@ -226,6 +226,7 @@ def build_hub(hass: HomeAssistant, hub: WakeupHub | None, user: User | None = No
     return {
         "sounds": hub.sounds if hub else typed,
         "typed": typed,
+        "typed_seconds": hub.sound_seconds if hub else {},
         "panel": bool(options.get(CONF_PANEL, DEFAULT_PANEL)),
         "tts_engine": options.get(CONF_TTS_ENGINE) or None,
         "media_ok": hub is not None and hub.media_reason is None,
@@ -395,6 +396,7 @@ def _alarms(c: PersonController) -> list[dict[str, Any]]:
                     "trigger_name": c.hub.triggers.name(trigger) if trigger else None,
                     "ring_minutes": effective["ring_minutes"],
                     "snooze": effective["snooze"],
+                    "notify_every": effective["notify_every"],
                     "devices_text": devices_text(c, effective["devices"]),
                     "ring_asleep": effective["ring_asleep"],
                     "conditions_text": extra_conditions_text(c.hass, effective["extra"]),

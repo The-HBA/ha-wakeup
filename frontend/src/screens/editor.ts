@@ -32,7 +32,7 @@ import { entriesRight, entriesSummary, renderEntries } from "./entries";
 import { asleepNowText } from "./asleep";
 import { extraKind } from "../asleep";
 import { addNamedSet, openSet } from "./sets";
-import { isTimerConfig, resolveTrigger, ringMs, triggerById, triggerReads, triggers } from "../words";
+import { isTimerConfig, notifyChoices, notifyLabel, resolveTrigger, ringMs, triggerById, triggerReads, triggers } from "../words";
 import type { PickItem } from "../entity-picker";
 import { whenText } from "../format";
 import { runningEnds } from "../countdown";
@@ -75,6 +75,7 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
       devices: null,
       ring_minutes: null,
       snooze: null,
+      notify_every: null,
       actions: [],
       sound: "random",
       enabled: true,
@@ -103,6 +104,7 @@ export function draftFor(_app: WakeupApp, person: Person, alarmId: string | null
     devices: c.devices,
     ring_minutes: c.ring_minutes,
     snooze: c.snooze,
+    notify_every: c.notify_every ?? null,
     actions: c.actions.map((a) => ({ ...a })),
     sound: alarm.sound,
     enabled: alarm.enabled,
@@ -365,15 +367,39 @@ function usualSound(app: WakeupApp, d: Device): string | null {
   return sound === "random" ? "Random" : soundLabel(sound);
 }
 
-function soundChoices(app: WakeupApp, d: Device): { value: string; label: string }[] | null {
+/** The hub's sounds as select choices; a sound only on the devices says so. */
+function hubSoundChoices(app: WakeupApp): { value: string; label: string }[] {
+  const hub = app.snapshot?.hub;
+  const typed = new Set(hub?.typed ?? []);
+  return (hub?.sounds ?? []).map((s) => ({ value: s, label: typed.has(s) ? `${s} (on the devices)` : soundLabel(s) }));
+}
+
+/** A device's sound choices in this alarm (v0.6.1: one empty choice, no second "Random"): empty
+ * follows the alarm's sound, which is the device's usual sound when the alarm says Random. */
+function soundChoices(app: WakeupApp, d: Device, alarmSound: string): { value: string; label: string }[] | null {
   const usual = usualSound(app, d);
-  const empty = { value: "", label: usual ? `Device's usual sound (${usual})` : "Device's usual sound" };
-  if (isAlexaSound(d)) return [empty, ...ALEXA_SOUNDS.map((s) => ({ value: s.id, label: s.label }))];
+  const usualText = usual ? `Device's usual sound (${usual})` : "Device's usual sound";
+  if (isAlexaSound(d)) return [{ value: "", label: usualText }, ...ALEXA_SOUNDS.map((s) => ({ value: s.id, label: s.label }))];
   const way = d.config.way;
   const plays = way === "media" || way === "script" || (way === "phone" && d.os !== "android");
   if (!plays) return null;
-  const hub = app.snapshot?.hub;
-  return [empty, { value: "random", label: "Random" }, ...(hub?.sounds ?? []).map((s) => ({ value: s, label: soundLabel(s) }))];
+  // An alarm sound the hub no longer has rings as Random (controller.device_plans): the device's usual.
+  const follows = alarmSound !== "random" && (app.snapshot?.hub.sounds ?? []).includes(alarmSound);
+  const empty = { value: "", label: follows ? `Alarm's sound (${soundLabel(alarmSound)})` : usualText };
+  return [empty, ...hubSoundChoices(app)];
+}
+
+/** The alarm's sound (v0.6.1: here, not in Ring and snooze): for every device given none below. */
+function alarmSoundRow(app: WakeupApp, draft: Draft): TemplateResult {
+  const sounds = [{ value: "random", label: "Each device's usual sound" }, ...hubSoundChoices(app)];
+  if (!sounds.some((s) => s.value === draft.sound)) sounds.push({ value: draft.sound, label: `${soundLabel(draft.sound)} (missing)` });
+  return html`<div class="f">
+    <div class="row0">
+      <span class="pn keep">Sound</span>
+      ${select(draft.sound, sounds, (v) => set(app, { sound: v }), "Sound for every device")}
+    </div>
+    ${app.cols ? nothing : html`<div class="s">For every device below that has no sound of its own for this alarm.</div>`}
+  </div>`;
 }
 
 /** Rings on (DESIGN.md v0.4 13): each device's name on its own line, its sound select below it. */
@@ -396,11 +422,15 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
       : `Rings on ${names.length} devices: ${listWords(names)}.`;
   // Big screens (P5.S7): the devices not chosen are one row of chips, so the section stays short.
   const others = app.cols ? person.devices.filter((d) => !chosen.some((c) => c.device === d.id)) : [];
+  // Big screens (P5.S7, fits without scrolling): the alarm's sound sits in Ring and snooze, beside this column.
   return html`<div class="card form">
+    ${app.cols ? nothing : alarmSoundRow(app, draft)}
     ${person.devices.map((d) => {
       const pick = chosen.find((c) => c.device === d.id);
       if (!pick && app.cols) return nothing;
-      const sounds = soundChoices(app, d);
+      const sounds = soundChoices(app, d, draft.sound);
+      // A device sound of "random" (saved before v0.6.1) is the same as none: the empty choice.
+      const own = pick?.sound && pick.sound !== "random" ? pick.sound : "";
       return html`<div class="f devpick ${pick ? "" : "off"}">
         <div class="row0">
           <button
@@ -418,16 +448,14 @@ function ringsOn(app: WakeupApp, person: Person, draft: Draft): TemplateResult {
         ${pick
           ? sounds
             ? select(
-                pick.sound ?? "",
-                pick.sound && !sounds.some((s) => s.value === pick.sound)
-                  ? [...sounds, { value: pick.sound, label: `${soundLabel(pick.sound)} (missing)` }]
-                  : sounds,
+                own,
+                own && !sounds.some((s) => s.value === own) ? [...sounds, { value: own, label: `${soundLabel(own)} (missing)` }] : sounds,
                 (v) => set(app, { devices: chosen.map((c) => (c.device === d.id ? { ...c, sound: v || null } : c)) }),
                 `Sound on ${d.label}`,
               )
             : html`<span class="s">Plays the sound set on the device.</span>`
           : nothing}
-        ${pick && sounds && !pick.sound && usualSound(app, d) && !app.cols
+        ${pick && sounds && !own && !(app.snapshot?.hub.sounds ?? []).includes(draft.sound) && usualSound(app, d) && !app.cols
           ? html`<span class="s">Plays ${usualSound(app, d)}, the sound set for ${d.label} in Devices.</span>`
           : nothing}
         ${pick ? volumeRow(app, d, pick, (volume) => set(app, { devices: chosen.map((c) => (c.device === d.id ? { ...c, volume } : c)) })) : nothing}
@@ -513,7 +541,9 @@ function ringSummary(person: Person, draft: Draft): string {
   const snooze = draft.snooze ?? { enabled: d.snooze_on, minutes: d.snooze_minutes, count: d.snooze_limit };
   const ringText = ring === "indefinite" ? "Indefinite" : `${ring} min`;
   const snoozeText = snooze.enabled ? `snooze ${snooze.minutes} min × ${snooze.count}` : "no snooze";
-  return `${ringText} · ${snoozeText}${draft.ring_minutes === null && draft.snooze === null ? " (defaults)" : ""}`;
+  const notifyText = draft.notify_every !== null ? ` · ${notifyLabel(draft.notify_every).toLowerCase()}` : "";
+  const all = draft.ring_minutes === null && draft.snooze === null && draft.notify_every === null;
+  return `${ringText} · ${snoozeText}${notifyText}${all ? " (defaults)" : ""}`;
 }
 
 // ----- ring and snooze -----
@@ -529,13 +559,7 @@ function ringAndSnooze(app: WakeupApp, person: Person, draft: Draft): TemplateRe
   const snooze = draft.snooze ?? { enabled: d.snooze_on, minutes: d.snooze_minutes, count: d.snooze_limit };
   const setSnooze = (changes: Partial<typeof snooze>): void => set(app, { snooze: { ...snooze, ...changes } });
   const label = (v: RingMinutes): string => (v === "indefinite" ? "Indefinite" : `${v} min`);
-  const hub = app.snapshot?.hub;
-  const typed = new Set(hub?.typed ?? []);
-  const sounds = [
-    { value: "random", label: "Random" },
-    ...(hub?.sounds ?? []).map((s) => ({ value: s, label: typed.has(s) ? `${s} (on the devices)` : soundLabel(s) })),
-  ];
-  if (!sounds.some((s) => s.value === draft.sound)) sounds.push({ value: draft.sound, label: `${soundLabel(draft.sound)} (missing)` });
+  const notifyDefault = d.notify_every ?? "sound";
   return html`<div class="card form">
     <div class="f row0">
       <span class="pn">Ring for</span>
@@ -563,11 +587,19 @@ function ringAndSnooze(app: WakeupApp, person: Person, draft: Draft): TemplateRe
     ${draft.snooze !== null
       ? html`<div class="f"><button class="lnk inl" @click=${() => set(app, { snooze: null })}>Use ${possessive(person.name)} snooze defaults</button></div>`
       : nothing}
-    <div class="f row0">
-      <span class="pn">Sound</span>
-      ${select(draft.sound, sounds, (v) => set(app, { sound: v }), "Sound")}
+    <div class="f">
+      <div class="row0">
+        <span class="pn keep">Notify again</span>
+        ${select(
+          draft.notify_every === null ? "" : String(draft.notify_every),
+          [{ value: "", label: `${notifyLabel(notifyDefault)} (default)` }, ...notifyChoices()],
+          (v) => set(app, { notify_every: v === "" ? null : v === "sound" ? "sound" : parseInt(v, 10) }),
+          "Notify again",
+        )}
+      </div>
+      ${app.cols ? nothing : html`<div class="s">How often a phone gets the next notification while this alarm rings.</div>`}
     </div>
-    <div class="f s">Devices given their own sound above keep it.</div>
+    ${app.cols ? alarmSoundRow(app, draft) : nothing}
   </div>`;
 }
 
@@ -596,11 +628,18 @@ function fold(
       ${icon("down")}
     </button>`;
   }
-  return html`<div class="sec">
-      <button class="foldh" data-fold=${key} aria-expanded="true" aria-label="${title}: fold" @click=${flip}><h3>${title}</h3>${icon("up")}</button>
+  // Open (v0.6.1, the owner): the title stays inside the section's card, as when it is closed,
+  // never a heading on the page's background above it.
+  return html`<div class="card foldbox" data-open-section=${key}>
+    <div class="row foldtop">
+      <button class="rl rowbtn foldh" data-fold=${key} aria-expanded="true" aria-label="${title}: fold" @click=${flip}>
+        <span class="fh">${title}</span>
+      </button>
       ${right}
+      <button class="icon-only foldi" aria-hidden="true" tabindex="-1" @click=${flip}>${icon("up")}</button>
     </div>
-    ${body()}`;
+    ${body()}
+  </div>`;
 }
 
 // ----- rings only when: asleep beside the extra conditions (v0.5; review 54a, 4) -----
@@ -762,6 +801,7 @@ function changesOf(app: WakeupApp, draft: Draft): AllCommands["wakeup/alarm/upda
     devices: draft.devices,
     ring_minutes: draft.ring_minutes,
     snooze: draft.snooze,
+    notify_every: draft.notify_every,
     actions: draft.actions,
     sound: draft.sound,
   };

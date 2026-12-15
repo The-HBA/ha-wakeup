@@ -216,7 +216,7 @@ def test_every_alarm_is_kept_with_its_offsets_days_and_enabled():
     assert list(alarms) == [WORK, WEEKEND, NAP, "fajr", "dhuhr", "jummah"]
     fajr, dhuhr = trigger(plan, "Fajr")["id"], trigger(plan, "Dhuhr")["id"]
     all_actions = [{"action": a["id"], "offset": None} for a in alex["data"]["actions"]]
-    nulls = {"window": None, "conditions": None, "devices": None, "ring_minutes": None, "snooze": None}
+    nulls = {"window": None, "conditions": None, "devices": None, "ring_minutes": None, "snooze": None, "notify_every": None}
     assert alarms["fajr"] == {
         "id": "fajr",
         "name": "Fajr",

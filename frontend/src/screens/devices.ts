@@ -79,6 +79,9 @@ export function noVolumeText(d: Device): string {
 
 /** Seconds between notifications without a set repeat, and the words for it (Q18). */
 export function repeatInfo(app: WakeupApp, person: Person, d: Device): { seconds: number; why: string } {
+  // v0.6.1: the person's Notify again; an alarm can choose its own.
+  const every = app.val("notify_every", person.defaults.notify_every) ?? "sound";
+  if (every !== "sound") return { seconds: parseInt(every, 10) || 30, why: "Notify again in Settings" };
   if (isAndroid(d)) return { seconds: 30, why: "Android plays the sound set on the device" };
   const hub = app.snapshot?.hub;
   const sound = app.val(`ring_sound:${d.key}`, d.sound);
@@ -86,7 +89,8 @@ export function repeatInfo(app: WakeupApp, person: Person, d: Device): { seconds
   const pool = all.filter((s) => app.val(`sound_on:${s}`, person.sound_on[s] ?? true));
   const names = repeatSounds(sound, d.config.sounds ?? [], pool, all);
   const files = app.sounds?.files ?? [];
-  const seconds = autoRepeat(names.map((n) => files.find((f) => f.name === n)?.seconds ?? null));
+  const typed = hub?.typed_seconds ?? {};
+  const seconds = autoRepeat(names.map((n) => files.find((f) => f.name === n)?.seconds ?? typed[n] ?? null));
   const why =
     names.length === 1
       ? `the length of ${soundLabel(names[0])}`
@@ -528,7 +532,7 @@ export function renderNotifyForm(app: WakeupApp): TemplateResult {
       <span class="lbl">Repeat every</span>
       ${segments(
         [
-          { value: "auto", label: android ? "Every 30 s" : "Sound length" },
+          { value: "auto", label: "Default" },
           { value: "set", label: "Set time" },
         ],
         draft.repeat ? "set" : "auto",
@@ -541,11 +545,15 @@ export function renderNotifyForm(app: WakeupApp): TemplateResult {
               ${stepper(draft.repeat, "Seconds between notifications", 15, 300, 5, (v) => (app.notifyDraft = { ...draft, repeat: v }), "s")}
             </div>
             <div class="s">Each one replaces the last; on an iPhone that starts its sound again.</div>`
-        : android
-          ? html`<div class="s">A new notification every <b class="acc">30\u00a0s</b>: Android plays the sound set on the device.</div>`
+        : android || auto.why === "Notify again in Settings"
+          ? html`<div class="s">
+              A new notification every <b class="acc">${auto.seconds}\u00a0s</b>: ${auto.why}. Set by Notify again in Settings; an
+              alarm can choose its own.
+            </div>`
           : html`<div class="s">
               A new notification every <b class="acc">${auto.seconds}\u00a0s</b>: ${auto.why}, at least 30\u00a0s, so a
-              long sound is not cut by the next one.${d.os === null ? " Android phones: every 30\u00a0s." : ""}
+              long sound is not cut by the next one.${d.os === null ? " Android phones: every 30\u00a0s." : ""} Set by Notify again
+              in Settings; an alarm can choose its own.
             </div>`}
       <div class="f0 tw">
         <span class="lbl m0">Final note</span>

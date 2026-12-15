@@ -45,7 +45,11 @@ class DevicePlan:
     ref: str  # entity or device ID
     sounds: list[str]
     volume: float | None
-    repeat: int
+    repeat: int  # the device's set seconds between rounds (0: the way decides)
+    # A phone's Notify again (v0.6.1): the alarm's own choice (None: none) and the person's default,
+    # each "sound" (when the sound ends) or seconds.
+    notify_own: int | str | None = None
+    notify_default: int | str = "sound"
 
 
 @dataclass
@@ -189,6 +193,9 @@ class RingLoop:
                     volume=plan.volume,
                     repeat=plan.repeat,
                     hub_tts_engine=c.hub.tts_engine,
+                    notify_own=plan.notify_own,
+                    notify_default=plan.notify_default,
+                    sound_seconds=c.hub.sound_seconds,
                 )
             except Exception as err:  # every failure is recorded; the other devices go on
                 if not isinstance(err, target_lookup.TargetError):

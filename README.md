@@ -43,6 +43,10 @@ Wake-up is installed from the Home Assistant Marketplace (HACS) as a custom repo
 
 Manual installation: copy `custom_components/wakeup` into the `custom_components` folder of your configuration directory and restart Home Assistant.
 
+## Upgrading from 0.6
+
+Nothing to do: every alarm keeps its settings and the new **Notify again** starts at "When the sound ends", as 0.6 did. A phone whose sound is only on the phone still gets a notification every 30 seconds until you set that sound's length in **Devices > Sounds** (or upload the same file). One new entity: the select **Notify again** per person.
+
 ## Upgrading from 0.5
 
 Nothing to do: version 0.6 keeps the stored settings as they are (no migration), every alarm rings as before, and no entity is removed or renamed. New things appear only when you use them (a countdown, a timer trigger, a card). The stored format stays config entry version 5.1; countdowns and timer triggers are kinds 0.5 does not know, so delete them before going back to 0.5 (or restore a backup).
@@ -279,8 +283,8 @@ Each ring device has one way, chosen in the view (**Devices**) or in Reconfigure
 
 | Way | What happens | Repeats |
 |---|---|---|
-| Phone, iPhone | A critical alert (rings even when muted or in a focus) with the chosen sound and volume, with Snooze and Stop buttons (Snooze only while the alarm has snooze on and snoozes are left). With **Critical alert** off: a time-sensitive notification with the sound (no volume). | When the sound sent has played (at least 30 s), or every N seconds if set. |
-| Phone, Android | A high-priority notification on the alarm stream (rings in silent and vibrate mode), with Snooze and Stop buttons (as above). Optionally the alarm volume is set to full first ("Alarm volume to full", on by default), and the Wake-up view opens on the phone ("Sound and open the view", the default; or "Sound only"). With **Critical alert** off: a high-importance notification on the channel "Wake-up", without the alarm stream. | Every 30 s, or every N seconds if set. |
+| Phone, iPhone | A critical alert (rings even when muted or in a focus) with the chosen sound and volume, with Snooze and Stop buttons (Snooze only while the alarm has snooze on and snoozes are left). With **Critical alert** off: a time-sensitive notification with the sound (no volume). | As **Notify again** says: when the sound sent has played (at least 30 s; 30 s when its length is unknown), or every N seconds. |
+| Phone, Android | A high-priority notification on the alarm stream (rings in silent and vibrate mode), with Snooze and Stop buttons (as above). Optionally the alarm volume is set to full first ("Alarm volume to full", on by default), and the Wake-up view opens on the phone ("Sound and open the view", the default; or "Sound only"). With **Critical alert** off: a high-importance notification on the channel "Wake-up", without the alarm stream. | Every 30 s, or every N seconds when Notify again says so. |
 | Media player | Plays the sound from the Wake-up folder at the device's volume (as an announcement where the player supports it); the volume before the ring is set back at the end. | When the player stops playing, or every N seconds if set. |
 | TTS | Speaks a message on a media player, for example "Good morning {name}. It is {time}." (`{name}`, `{alarm}`, `{time}` are filled in). | Every 30 s. |
 | Siren | Turns the siren on, with a tone and volume where it supports them. | Turned on again if it went off. |
@@ -289,7 +293,7 @@ Each ring device has one way, chosen in the view (**Devices**) or in Reconfigure
 
 **Echo devices play Alexa's own sounds, not uploads.** With "Alexa sound" an Echo plays one of Amazon's built-in sounds (the view offers a list, for example a church bell or an alarm tone), chosen per device or per alarm; it cannot play a file from the Wake-up folder. If no Alexa sound is chosen, it plays a built-in church bell, so an Echo never stays silent.
 
-Each device also has a **name** (Wake-up's own label, set in the device's panel; Home Assistant's names are never changed; a person's phones without one are "All of Alex's devices"), a repeat interval ("Sound length" or a set time), a volume and, where the way plays a file, its own sound pool. Each alarm can set its own volume per device (iPhone critical alert, media player, TTS, Alexa, siren; Alexa's volume is set back at the end); a script always gets the device's volume. One failing device never stops the others; the sensor **Ring devices that rang** shows which devices rang and why one failed. If nothing could ring at all, Wake-up shows a notification in Home Assistant.
+Each device also has a **name** (Wake-up's own label, set in the device's panel; Home Assistant's names are never changed; a person's phones without one are "All of Alex's devices"), a repeat interval ("Default", which follows Notify again, or a set time), a volume and, where the way plays a file, its own sound pool. Each alarm can set its own volume per device (iPhone critical alert, media player, TTS, Alexa, siren; Alexa's volume is set back at the end); a script always gets the device's volume. One failing device never stops the others; the sensor **Ring devices that rang** shows which devices rang and why one failed. If nothing could ring at all, Wake-up shows a notification in Home Assistant.
 
 **Phone notifications** are set per device in the view: **Critical alert** (on by default), the **title** and **message** (`{alarm}`, `{time}` and `{person}` are filled in; defaults "{alarm}" and "Wake up, it is {time}"), the **buttons** (Snooze, Stop), and the **final note** with its two texts. The final note is a last note without sound when the ring ends ("Finally! Good morning." when the person woke up, "No response after {minutes} min" when the ring length ended); a snooze sends a note too ("Snoozed until 06:35, 2 left"). On Android the alarm notification is removed on stop and snooze.
 
@@ -314,13 +318,15 @@ Wake-up talks to phones through the Home Assistant Companion app. A phone is a r
 4. "Alarm volume to full" needs **Do Not Disturb access** (notification policy) on some phones; the phone asks the first time.
 5. Send a test (in the view as an admin: **Devices**, the phone, **Test this device**; or the person's **Test** button) and check that the phone rings while locked and in silent mode.
 
+**Notify again.** How often a phone gets the next notification while it rings: **When the sound ends** (the default) or every 15 seconds to 5 minutes. Each person sets the default in **Settings > Defaults for alarms** (also the select **Notify again**); each alarm can choose its own in **Ring and snooze**. An alarm's own choice comes first, then a device's set time (the device's panel), then the person's default. "When the sound ends" needs the sound's length: Wake-up reads it from the file in the Wake-up folder; for a sound only on the phones (added under "Sounds already on the devices"), set its **Length** there, or upload the same file too. Without a known length the phone gets a new notification every 30 seconds. Android phones play their own channel sound, so they keep 30 seconds unless a number is chosen.
+
 ## Sounds
 
-Sounds live in the folder `wakeup` of your local media (**Media > My media > wakeup**), created by Wake-up. In the view's **Sounds** (below the devices in the Devices tab) an admin uploads files (up to 20 MB, audio only), renames and deletes them; each sound shows its length and which devices can play it (media players: mp3, wav, ogg, flac, m4a; iPhones: wav, caf, aiff). Names already on the devices but not in the folder (for example `default`) are added in the hub setting "Sounds already on the devices".
+Sounds live in the folder `wakeup` of your local media (**Media > My media > wakeup**), created by Wake-up. In the view's **Sounds** (below the devices in the Devices tab) an admin uploads files (up to 20 MB, audio only), renames and deletes them; each sound shows its length and which devices can play it (media players: mp3, wav, ogg, flac, m4a; iPhones: wav, caf, aiff). Names already on the devices but not in the folder (for example `default`) are added in the hub setting "Sounds already on the devices", each with an optional length in seconds (see Notify again in [Phones](#phones)).
 
 A rename keeps the extension and updates every alarm, device and pool that uses the sound; names with `#` or `?` are refused (media players cannot fetch them). A rename is refused while an alarm rings. A deleted sound counts as `random` wherever it was chosen.
 
-Which sound rings: the device's sound chosen in the alarm (Rings on), else the alarm's sound, else the device's sound, else a random one from the device's pool, else from the person's pool (one switch per sound). Echo devices set to Alexa sound play Amazon's built-in sounds instead (see [Ways of alarming](#ways-of-alarming)).
+Which sound rings: the device's sound chosen in the alarm (Rings on), else the alarm's sound (**Sound** at the top of Rings on), else the device's sound, else a random one from the device's pool, else from the person's pool (one switch per sound). Echo devices set to Alexa sound play Amazon's built-in sounds instead (see [Ways of alarming](#ways-of-alarming)).
 
 Files are not converted on upload. For a file an iPhone cannot play (another format), an admin can make an **iPhone copy** in Sounds: a mono `.wav` of the whole sound, never cut, made with FFmpeg (the FFmpeg integration's binary, or `ffmpeg` on the path); without FFmpeg, convert it on a computer. The **?** in Sounds explains which device plays what.
 
@@ -341,6 +347,7 @@ Each person gets a device named "<person> wake-up". Entity IDs follow the device
 | button | Stop, Snooze, Test alarm, New alarm, Restore deleted alarm | Stop or snooze the current alarm, ring a one-minute test, add a clock alarm, bring back the newest deleted one. |
 | select | Place | The person's place (one option per place made in the Triggers tab, shown by name; renaming a place keeps the choice). After an upgrade from 0.2 it keeps the entity ID of the old City select. |
 | select | Ring duration | Default ring length: 5 to 60 minutes in 5-minute steps, or Indefinite. Default 30. |
+| select | Notify again | A phone's next notification while it rings: `sound` (when the sound ends, the default) or seconds (`15` to `300`); the default of every alarm that sets none. |
 | switch | Snooze | Default snooze on or off. |
 | number | Snooze length, Snoozes allowed | Default 5 minutes, at most 3 snoozes. |
 | switch | Alarms | Master switch (default on): off plans no alarm; the single alarm switches keep their state. |
@@ -625,6 +632,11 @@ Limits (the integration does all of these):
 The integration's diagnostics download (on the Wake-up entry) contains the options (with the triggers), the person sub-entries, the stored dashboard values and the planned schedule.
 
 ## Changelog
+
+**0.6.1** (2026-12-16)
+- Notify again: a phone's next notification when the sound ends or every 15 s to 5 min; the person's default in Settings (and the select **Notify again**), each alarm's own in Ring and snooze.
+- Sounds only on the devices can have a length (Devices > Sounds), so "when the sound ends" also works for them; before, such a sound repeated every 30 s.
+- The alarm editor: the alarm's sound is at the top of Rings on (it was in Ring and snooze), and a device's sound no longer offers a second "Random"; an open section keeps its title inside its card.
 
 **0.6.0** (2026-12-04)
 - Countdown alarms: a named alarm with minutes (1 to 720) that rings once after you switch it on (view, dashboard, automation or voice) and then switches off; + 5 min and Cancel on the next-alarm card with a live count; new countdowns "Always ring"; the entity `{alarm} minutes`; kept across a restart.

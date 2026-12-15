@@ -2128,6 +2128,70 @@ export const styles = css`
     width: var(--wk-icon-s);
     height: var(--wk-icon-s);
   }
+  /* v0.6.1: a label that never wraps beside its select */
+  .pn.keep {
+    flex: none;
+    white-space: nowrap;
+  }
+  /* v0.6.1: sounds only on the devices, each with its length. */
+  .typedrows {
+    display: flex;
+    flex-direction: column;
+    gap: var(--wk-s2);
+    margin-bottom: var(--wk-s2);
+  }
+  .typedrow {
+    display: flex;
+    align-items: center;
+    gap: var(--wk-s3);
+    min-height: var(--wk-touch);
+  }
+  .typedrow .pn {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .typedlen {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wk-s2);
+  }
+  .typedlen .in.num {
+    width: 5.5em;
+  }
+  /* v0.6.1: an open section is one card: its title row, then its body with the inner cards flat. */
+  .foldbox {
+    margin-top: var(--wk-s3);
+  }
+  .foldbox > .foldtop {
+    padding-top: var(--wk-s2);
+    padding-bottom: var(--wk-s2);
+    border-bottom: var(--wk-hair) solid var(--wk-divider);
+  }
+  .foldbox > .foldtop .foldh {
+    justify-content: center;
+    align-items: flex-start;
+    text-align: left;
+    color: inherit;
+  }
+  .foldbox > .foldtop .foldi {
+    flex: none;
+    color: var(--wk-text-2);
+    background: none;
+  }
+  .foldbox > .card {
+    box-shadow: none;
+    border-radius: 0;
+    background: transparent;
+    margin: 0;
+  }
+  .foldbox > .card + .card,
+  .foldbox > .card + .hint + .card {
+    border-top: var(--wk-hair) solid var(--wk-divider);
+  }
+  .foldbox > .hint {
+    margin: var(--wk-s2) var(--wk-s4) var(--wk-s3);
+  }
   .row.grp {
     padding-top: var(--wk-s2);
     padding-bottom: var(--wk-s1);

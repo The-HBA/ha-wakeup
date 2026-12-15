@@ -34,6 +34,7 @@ from .const import (
     CONF_RING_DEVICES,
     CONF_RINGING_FLAG,
     CONF_SNOOZE_TIMER,
+    CONF_SOUND_SECONDS,
     CONF_SOUNDS,
     CONF_TRIGGERS,
     CONF_TTS_ENGINE,
@@ -192,6 +193,13 @@ class WakeupHub:
     def typed_sounds(self) -> list[str]:
         """Sound names typed in the hub's options: sounds already on the phones."""
         return [s for s in (self.entry.options.get(CONF_SOUNDS) or []) if s]
+
+    @property
+    def sound_seconds(self) -> dict[str, int]:
+        """Lengths set for sounds only on the devices (v0.6.1)."""
+        lengths = self.entry.options.get(CONF_SOUND_SECONDS) or {}
+        typed = set(self.typed_sounds)  # a name removed in Configure drops its length too
+        return {k: v for k, v in lengths.items() if k in typed and isinstance(v, int) and not isinstance(v, bool) and v > 0}
 
     @property
     def sounds(self) -> list[str]:

@@ -1,6 +1,6 @@
 /** Lookups and words shared by the screens: triggers, actions and alarms in plain words. */
 import type { Draft, WakeupApp } from "./app";
-import type { ActionConfig, ActionKind, AlarmView, EventTriggerConfig, Person, PlaceView, TimerTriggerConfig, TriggerConfig, TriggerView, Weekday } from "./types";
+import type { ActionConfig, ActionKind, AlarmView, NotifyEvery, EventTriggerConfig, Person, PlaceView, TimerTriggerConfig, TriggerConfig, TriggerView, Weekday } from "./types";
 import type { IconName } from "./icons";
 import { entityName } from "./entity-picker";
 import { clock, daysOf, minutesText, offsetText, plural, two, weekdayOf } from "./format";
@@ -229,4 +229,18 @@ export function ringMs(app: WakeupApp, person: Person, draft: Draft): number | n
   let ms = same && saved.next ? Date.parse(saved.next) : Date.parse(trigger.next) + offset * MINUTE;
   while (ms < app.now) ms += DAY;
   return ms;
+}
+
+/** Notify again (v0.6.1): a phone's next notification when the sound ends, or every N seconds. */
+export const NOTIFY_SECONDS = [15, 20, 30, 45, 60, 90, 120, 180, 240, 300];
+
+export function notifyLabel(value: NotifyEvery | string): string {
+  const seconds = typeof value === "number" ? value : parseInt(value, 10);
+  if (value === "sound" || !seconds) return "When the sound ends";
+  return seconds % 60 === 0 ? `Every ${seconds / 60} min` : `Every ${seconds} s`;
+}
+
+/** The choices of a Notify again select; values are "sound" or seconds as text. */
+export function notifyChoices(): { value: string; label: string }[] {
+  return [{ value: "sound", label: notifyLabel("sound") }, ...NOTIFY_SECONDS.map((s) => ({ value: String(s), label: notifyLabel(s) }))];
 }

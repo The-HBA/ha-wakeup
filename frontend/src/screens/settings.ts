@@ -7,7 +7,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import type { WakeupApp } from "../app";
 import type { Accent, Appearance, Mode, PersonSettings, Person } from "../types";
 import { listWords, possessive } from "../format";
-import { heldIn, placeName } from "../words";
+import { heldIn, notifyChoices, placeName } from "../words";
 import { icon } from "../icons";
 import { section, segments, select, stepper, toggle } from "../ui";
 import { DEFAULT_HEX, HEX, SWATCHES } from "../theme";
@@ -100,6 +100,21 @@ export function renderSettings(app: WakeupApp, person: Person): TemplateResult {
         ? html`${stepRow(app, person, "snooze_minutes", "Snooze length", 1, 30, "min")}
           ${stepRow(app, person, "snooze_limit", "Snooze times", 0, 10, "")}`
         : nothing}
+      <div class="f">
+        <div class="row0">
+          <span class="pn">Notify again</span>
+          ${select(
+            value(app, person, "notify_every") ?? "sound",
+            notifyChoices(),
+            (v) => void app.setSettings({ notify_every: v }, "notify_every", v),
+            "Notify again",
+          )}
+        </div>
+        <div class="s">
+          How often a phone gets the next notification while an alarm rings. When the sound ends waits for its length (a sound on
+          the devices only: the length set in Devices, Sounds); a sound with no known length repeats every 30 s.
+        </div>
+      </div>
       ${switchRow(app, person, "alarms_on", `All of ${possessive(person.name)} alarms`)}
     </div>
     <div class="card sub" data-card="asleep">

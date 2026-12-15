@@ -70,6 +70,7 @@ from .const import (
     CONF_PLACES,
     CONF_RING_DEVICES,
     CONF_SEE_EVERYONE,
+    CONF_SOUND_SECONDS,
     CONF_SOUNDS,
     CONF_TRIGGERS,
     CONF_TTS_ENGINE,
@@ -308,6 +309,7 @@ PERSON_CHANGES = vol.Schema(
         vol.Optional("snooze_on"): bool,
         vol.Optional("snooze_minutes"): _whole(0, 30),
         vol.Optional("snooze_limit"): _whole(0, 10),
+        vol.Optional("notify_every"): vol.In(model.NOTIFY_OPTIONS),
         vol.Optional("ring_when_unknown"): bool,
         vol.Optional("alarms_on"): bool,
         vol.Optional("ring_on"): {str: bool},
@@ -345,6 +347,7 @@ DEVICE_CONFIG = vol.Schema(
 HUB_CHANGES = vol.Schema(
     {
         vol.Optional("typed"): [str],
+        vol.Optional("typed_seconds"): {str: vol.Any(None, _whole(1, 3600))},
         vol.Optional("panel"): bool,
         vol.Optional("tts_engine"): vol.Any(None, cv.entity_domain("tts")),
         vol.Optional("home_zone"): cv.entity_domain("zone"),
@@ -455,6 +458,7 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 ALARM_VALUES = {vol.Optional("enabled"): bool, vol.Optional("sound"): str}
 ALARM_KEYS = (
     "name", "when", "repeat", "days", "window", "ring_asleep", "conditions", "devices", "ring_minutes", "snooze", "actions",
+    "notify_every",
 )
 ALARM_SCHEMA = vol.Schema({**{vol.Optional(k): object for k in ALARM_KEYS}, **ALARM_VALUES})
 
@@ -954,6 +958,11 @@ async def ws_hub_update(hass: HomeAssistant, connection: websocket_api.ActiveCon
             if await hass.auth.async_get_user(user_id) is None:
                 raise _invalid(f"Unknown user {user_id}")
         options[CONF_SEE_EVERYONE] = users
+    if "typed" in changes or "typed_seconds" in changes:
+        # Lengths of sounds only on the devices (v0.6.1): kept for names still typed, set ones merged.
+        typed = {s.strip() for s in changes.get("typed", options.get(CONF_SOUNDS)) or [] if s and s.strip()}
+        lengths = {**(options.get(CONF_SOUND_SECONDS) or {}), **changes.get("typed_seconds", {})}
+        options[CONF_SOUND_SECONDS] = {k: int(v) for k, v in lengths.items() if k in typed and v}
     form = {
         CONF_SOUNDS: changes.get("typed", options.get(CONF_SOUNDS)),
         CONF_PANEL: changes.get("panel", hub.panel),
@@ -1345,6 +1354,7 @@ async def ws_sounds_list(
             "folder_id": sound_files.folder_id(hass) if reason is None else None,
             "files": files if reason is None and files is not None else [],
             "typed": hub.typed_sounds,
+            "typed_seconds": hub.sound_seconds,
             "sounds": hub.sounds,
             "types": dict(sound_files.CONTENT_TYPES),
             "ffmpeg_ok": await sound_files.async_ffmpeg_ok(hass),

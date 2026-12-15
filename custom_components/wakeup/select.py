@@ -1,4 +1,4 @@
-"""Selects: place, ring duration, per-device sound, per-alarm repeat, sound and trigger."""
+"""Selects: place, ring duration, notify again, per-device sound, per-alarm repeat, sound and trigger."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from .const import (
     ALARM_ID,
     DURATION_OPTIONS,
     REPEAT_OPTIONS,
+    S_NOTIFY_EVERY,
     S_PLACE,
     S_RING_DURATION,
     S_RING_SOUND,
@@ -35,7 +36,7 @@ async def async_setup_entry(
     """Add the selects of every person and alarm."""
     for subentry_id, c in entry.runtime_data.controllers.items():
         # "city": the v0.2 city select's key, so its unique and entity IDs are kept.
-        entities: list[SelectEntity] = [PlaceSelect(c, "city", translation_key="place"), DurationSelect(c, "ring_duration")]
+        entities: list[SelectEntity] = [PlaceSelect(c, "city", translation_key="place"), DurationSelect(c, "ring_duration"), NotifyEverySelect(c, "notify_every")]
         entities.extend(DeviceSoundSelect(c, device_ref(d)) for d in c.ring_devices)
         for alarm in c.alarms:
             entities.append(AlarmRepeatSelect(c, alarm))
@@ -84,6 +85,22 @@ class DurationSelect(WakeupEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Change it."""
         self.controller.async_set(S_RING_DURATION, option)
+
+
+class NotifyEverySelect(WakeupEntity, SelectEntity):
+    """Notify again (v0.6.1): a phone's next notification when the sound ends, or every N seconds;
+    the default of every alarm that sets none."""
+
+    _attr_options = model.NOTIFY_OPTIONS
+
+    @property
+    def current_option(self) -> str:
+        """The choice."""
+        return str(model.person_notify_every(self.controller.setting(S_NOTIFY_EVERY)))
+
+    async def async_select_option(self, option: str) -> None:
+        """Change it."""
+        self.controller.async_set(S_NOTIFY_EVERY, option)
 
 
 class _SoundSelect(WakeupEntity, SelectEntity):

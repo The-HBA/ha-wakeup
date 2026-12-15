@@ -160,13 +160,17 @@ def _require_state(hass: HomeAssistant, entity: str | None) -> str:
     return entity
 
 
-async def _sound_seconds(hass: HomeAssistant, name: str) -> float | None:
-    """The length of a sound in the Wake-up folder; None for a typed name or an unreadable file."""
+async def _sound_seconds(hass: HomeAssistant, name: str, typed: dict[str, int] | None = None) -> float | None:
+    """The length of a sound: its file in the Wake-up folder, else the length set for a sound only
+    on the devices (v0.6.1); None when neither is known."""
     path = sound_files.folder(hass)
-    if path is None or not sound_files.valid_name(name):
-        return None
-    file = path / name
-    return await hass.async_add_executor_job(lambda: audio.seconds(file) if file.is_file() else None)
+    seconds = None
+    if path is not None and sound_files.valid_name(name):
+        file = path / name
+        seconds = await hass.async_add_executor_job(lambda: audio.seconds(file) if file.is_file() else None)
+    if seconds is None and typed:
+        seconds = typed.get(name)
+    return seconds
 
 
 async def async_resolve(
@@ -179,8 +183,16 @@ async def async_resolve(
     volume: float | None,
     repeat: int,
     hub_tts_engine: str | None,
+    notify_own: int | str | None = None,
+    notify_default: int | str = "sound",
+    sound_seconds: dict[str, int] | None = None,
 ) -> list[ways.Target]:
-    """The targets of one ring device (not for the script way). Raises TargetError."""
+    """The targets of one ring device (not for the script way). Raises TargetError.
+
+    A phone's seconds between notifications (Notify again, v0.6.1): the alarm's own choice
+    (``notify_own``), else the device's ``repeat``, else ``notify_default``; "sound" waits for
+    the sound's length on an iPhone (Q18; at least 30 s, 30 when unknown), Android plays its own.
+    """
     way = device.get(DEV_WAY) or default_way_for(hass, device)
     label = device_label(hass, device)
     base = {
@@ -216,9 +228,11 @@ async def async_resolve(
         }
         sound = random.choice(sounds) if sounds else None
         notify = dict(device.get(DEV_NOTIFY) or {})
-        repeat_for = {}  # Q18: no set repeat: the sound's length (at least 30 s); Android plays its own
+        every = notify_own if notify_own is not None else (repeat or notify_default)
+        repeat = every if isinstance(every, int) and not isinstance(every, bool) else 0
+        repeat_for = {}  # Q18: when the sound ends: its length (at least 30 s); Android plays its own
         if not repeat:
-            seconds = await _sound_seconds(hass, sound) if sound else None
+            seconds = await _sound_seconds(hass, sound, sound_seconds) if sound else None
             repeat_for = {"ios": ways.phone_repeat(seconds), None: ways.phone_repeat(seconds)}
         targets = []
         missing = []
