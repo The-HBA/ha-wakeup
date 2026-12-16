@@ -254,7 +254,7 @@ export function renderEntryForm(app: WakeupApp): TemplateResult {
       ${segments(
         [
           { value: "before", label: "Before", disabled: event },
-          { value: "at", label: "At the alarm" },
+          { value: "at", label: "With the alarm" },
           { value: "after", label: "After" },
         ],
         event && side === "before" ? "at" : side,

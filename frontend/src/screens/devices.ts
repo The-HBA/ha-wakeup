@@ -326,6 +326,7 @@ export function renderDevices(app: WakeupApp, person: Person): TemplateResult {
     ${section(
       `Ring devices for ${person.name}`,
       app.mayChange(person) ? html`<button class="lnk" data-action="add-device" @click=${add}>+ Add a device</button>` : nothing,
+      "devices",
     )}
     ${person.devices.length
       ? html`<div class="card list2">${person.devices.map((d) => deviceRow(app, person, d))}</div>`

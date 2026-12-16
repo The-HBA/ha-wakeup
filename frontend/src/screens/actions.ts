@@ -57,7 +57,7 @@ export function renderActions(app: WakeupApp, person: Person): TemplateResult {
   </div>`;
   if (!places.length) {
     return html`
-      ${section(`${possessive(person.name)} actions`, add(null, "Add action"))}
+      ${section(`${possessive(person.name)} actions`, add(null, "Add action"), "actions")}
       <div class="card list2">${person.actions.map((a) => actionRow(app, person, a, admin, "every"))} ${person.actions.length ? nothing : empty}</div>
       ${hint}
     `;
@@ -68,6 +68,7 @@ export function renderActions(app: WakeupApp, person: Person): TemplateResult {
         ${section(
           g.place === here && g.place ? `${g.title} (${person.name} is here)` : g.title,
           add(g.place, g.place ? `Add action in ${g.title}` : "Add action for every place"),
+          `actions:${g.place ?? "every"}`,
         )}
         <div class="card list2">
           ${g.items.map((a) => actionRow(app, person, a, admin, g.place ?? "every"))}
@@ -474,5 +475,5 @@ export function renderPickAction(app: WakeupApp): TemplateResult {
       )}
       ${free.length ? nothing : html`<div class="row s">Every action is in this alarm already.</div>`}
     </div>
-    <div class="hint">New actions are made in the Actions tab. Each one comes in at the alarm; set its time next.</div>`;
+    <div class="hint">New actions are made in the Actions tab. Each one comes in with the alarm; set its time next.</div>`;
 }

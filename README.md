@@ -211,7 +211,7 @@ Each action has a switch **Action {action}** ("On for every alarm" or "Paused fo
 
 In the alarm editor, each of the alarm's actions has:
 
-- **Time:** minutes before (negative) or after the alarm, -720 to 720; default 0, at the alarm.
+- **Time:** Before, **With the alarm** (the default) or After, with minutes before (negative) or after the alarm, -720 to 720.
 - **Only when:** first, whether it waits for the alarm's own check: "Alex is asleep" (and the alarm's conditions hold; for an alarm that rings awake too, "This alarm's conditions hold" or "The alarm rang"), the default before and at the alarm, so an action before the alarm is skipped if the person is already awake and one after the alarm runs only if the alarm rang; or unticked, the default after the alarm, so the coffee maker runs even when the person woke early. Then its own conditions: none (the default), a saved condition, or its own, for example "Alex at home", so no lights in an empty house.
 
 So one action can run 30 minutes before a work alarm and at a weekend alarm, each with its own conditions. For an alarm on "When something happens", an action before the alarm runs when it rings. A fade without its own minutes fades over the time before the alarm (else 15 minutes).
@@ -632,6 +632,11 @@ Limits (the integration does all of these):
 The integration's diagnostics download (on the Wake-up entry) contains the options (with the triggers), the person sub-entries, the stored dashboard values and the planned schedule.
 
 ## Changelog
+
+**0.6.2** (2026-12-16)
+- The time boxes: a mouse wheel or trackpad steps one value per notch (a light trackpad scroll no longer spins), arrows above and below with a mouse or trackpad, and a haptic tick per step in the Companion app.
+- Actions: "At the alarm" is now **With the alarm**, and the setup flow starts new actions there; its actions page has an **Add to** *(the alarm's name)* button that lists each one, and **Clear** instead of "No more".
+- Section titles are the header of their card; on a phone a tap on a title folds the section (remembered on that device).
 
 **0.6.1** (2026-12-16)
 - Notify again: a phone's next notification when the sound ends or every 15 s to 5 min; the person's default in Settings (and the select **Notify again**), each alarm's own in Ring and snooze.

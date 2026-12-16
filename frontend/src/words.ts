@@ -104,9 +104,9 @@ export function whatOnly(view: { config: Pick<ActionConfig, "kind" | "fade">; su
   return text.replace(/(\d) (%|K|min)\b/g, "$1\u00a0$2").replace(/(\d) %/g, "$1\u00a0%");
 }
 
-/** "15 min before", "at the alarm", "30 min after". */
+/** "15 min before", "with the alarm", "30 min after". */
 export function actionTime(offset: number): string {
-  if (!offset) return "at the alarm";
+  if (!offset) return "with the alarm";
   return `${minutesText(offset)} ${offset < 0 ? "before" : "after"}`;
 }
 

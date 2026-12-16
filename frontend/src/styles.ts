@@ -218,6 +218,10 @@ export const styles = css`
     align-items: center;
     gap: var(--wk-s1);
   }
+  .links.su-add {
+    gap: var(--wk-s4);
+    margin-top: var(--wk-s2);
+  }
   .dot-sep {
     color: var(--wk-accent);
   }
@@ -1815,6 +1819,38 @@ export const styles = css`
     margin: 0;
     gap: var(--wk-s2);
   }
+  /* v0.6.2: a time box with arrows above and below for a mouse or trackpad (hidden on touch). */
+  .tcol {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .tarrow {
+    display: none;
+    width: var(--wk-box-w);
+    justify-content: center;
+    padding: var(--wk-s1) 0;
+    color: var(--wk-text-2);
+    border-radius: var(--wk-radius-s);
+  }
+  .tarrow:hover {
+    color: var(--wk-text);
+    background: var(--wk-surface-2);
+  }
+  .mouse-only {
+    display: none;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .tarrow {
+      display: flex;
+    }
+    .mouse-only {
+      display: block;
+    }
+    .touch-only {
+      display: none;
+    }
+  }
   .tbox.sm {
     width: var(--wk-box-s-w);
     height: var(--wk-box-s-h);
@@ -2311,6 +2347,64 @@ export const styles = css`
   }
   :host([cols]) .editor .ecol .sec {
     margin-top: var(--wk-s2);
+  }
+  /* v0.6.2: a section title followed by a card is that card's header, not text on the background. */
+  .sec:has(+ .card) {
+    margin: var(--wk-s4) 0 0;
+    min-height: 0;
+    padding: var(--wk-s2) var(--wk-s4);
+    background: var(--wk-surface);
+    border-radius: var(--wk-radius) var(--wk-radius) 0 0;
+    border-bottom: var(--wk-hair) solid var(--wk-divider);
+    box-shadow: var(--wk-shadow);
+  }
+  :host([cols]) .editor .ecol .sec:has(+ .card) {
+    margin-top: var(--wk-s2);
+  }
+  /* A section title folds its card on a phone (v0.6.2); big screens show every card. */
+  .sech {
+    flex: 1;
+    display: flex;
+  }
+  .secfold {
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--wk-s2);
+    flex: 1;
+    text-align: left;
+    color: inherit;
+  }
+  .secfold .ic {
+    width: var(--wk-icon-s);
+    height: var(--wk-icon-s);
+    color: var(--wk-text-2);
+    transform: rotate(180deg);
+    transition: transform 0.15s;
+  }
+  :host(:not([cols])) .sec:has(+ .card) .secfold {
+    min-height: var(--wk-touch);
+  }
+  .sec.closed .secfold .ic {
+    transform: none;
+  }
+  .sec:not(:has(+ .card)) .secfold .ic,
+  .sec:has(+ .card :is(.warn, .mrow, .warnbox)) .secfold .ic {
+    display: none;
+  }
+  .sec.closed:has(+ .card):not(:has(+ .card :is(.warn, .mrow, .warnbox))) {
+    border-radius: var(--wk-radius);
+    border-bottom: none;
+  }
+  .sec.closed + .card:not(:has(.warn, .mrow, .warnbox)) {
+    display: none;
+  }
+  .sec + .card {
+    margin-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
   }
   /* The devices not chosen: the label and its chips flow as one wrapping row. */
   .devmore {

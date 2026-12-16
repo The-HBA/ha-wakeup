@@ -7,7 +7,7 @@ import { styles } from "./styles";
 import { tokens } from "./theme";
 import { accentStyle } from "./theme";
 import { icon } from "./icons";
-import { avatar } from "./ui";
+import { avatar, setFolding } from "./ui";
 import type {
   AlarmActionEntry,
   AlarmDevice,
@@ -719,6 +719,7 @@ export class WakeupApp extends LitElement {
   // ----- rendering -----
 
   override render(): TemplateResult | typeof nothing {
+    setFolding(!this.cols); // sections fold only on a phone (v0.6.2)
     const snapshot = this.snapshot;
     const onlyRinging = this.config?.mode === "ringing";
     if (!snapshot) {

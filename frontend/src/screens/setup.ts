@@ -107,7 +107,7 @@ export function openSetup(app: WakeupApp): void {
     action: null,
     madeActions: [],
     placeName: null,
-    actWhen: "before",
+    actWhen: "at",
     actMinutes: 15,
   };
   app.closeSheet();
@@ -386,7 +386,7 @@ export async function addAnother(app: WakeupApp): Promise<void> {
   const ok = await saveAction(app).finally(() => set(app, { busy: false }));
   const flow = app.flow;
   if (!ok || !flow?.action) return;
-  set(app, { madeActions: [...flow.madeActions.filter((id) => id !== flow.action), flow.action], action: null, actWhen: "before", actMinutes: 15 });
+  set(app, { madeActions: [...flow.madeActions.filter((id) => id !== flow.action), flow.action], action: null, actWhen: "at", actMinutes: 15 });
   app.actDraft = { index: null, config: EMPTY_ACTION() };
 }
 
@@ -642,7 +642,7 @@ function pageDevices(app: WakeupApp): TemplateResult {
     await app.call("wakeup/devices/set", { person: person.id, devices });
   };
   const body = html`
-    ${section(`${possessive(person.name)} devices`)}
+    ${section(`${possessive(person.name)} devices`, nothing, "setup:devices")}
     <div class="card">
       ${person.devices.map((d) => {
         const key = `ring_on:${d.key}`;
@@ -699,7 +699,7 @@ function pageActions(app: WakeupApp): TemplateResult {
     .map((id) => ({ view: person?.actions.find((a) => a.config.id === id), entry: alarm?.config.actions.find((e) => e.action === id) }))
     .filter((m) => !!m.view);
   const body = html`${made.length
-      ? html`<div class="s">Made for ${alarm?.config.name || "your alarm"}:</div>
+      ? html`<div class="s">Added to ${alarm?.config.name || "your alarm"}:</div>
           <div class="card" data-made-actions>
             ${made.map(
               (m) => html`<div class="row"><span class="dk">${icon("check", "acc")}</span>
@@ -708,7 +708,7 @@ function pageActions(app: WakeupApp): TemplateResult {
           </div>`
       : nothing}
     <div class="form-sheet su-form">
-    <span class="lbl">${made.length ? "Another one (optional)" : `Add one to ${alarm?.config.name || "your alarm"} (optional)`}</span>
+    <span class="lbl">${made.length ? "Add another (optional)" : `Add one to ${alarm?.config.name || "your alarm"} (optional)`}</span>
     <wk-entity-picker label="Entity" placeholder="Search a lamp, the AC, a switch" .source=${app.states} .filter=${ACTIONABLE} .value=${entity}
       @picked=${(e: CustomEvent<{ value: string }>) => pick(e.detail.value)}></wk-entity-picker>
     ${entity && draft
@@ -717,7 +717,7 @@ function pageActions(app: WakeupApp): TemplateResult {
           ${segments(
             [
               { value: "before", label: "Before" },
-              { value: "at", label: "At the alarm" },
+              { value: "at", label: "With the alarm" },
               { value: "after", label: "After" },
             ],
             flow.actWhen,
@@ -728,22 +728,23 @@ function pageActions(app: WakeupApp): TemplateResult {
             ? nothing
             : html`<div class="f row0 tight"><span class="pn">${flow.actWhen === "before" ? "Before the alarm" : "After the alarm"}</span>
                 ${stepper(flow.actMinutes, "Minutes", 1, OFFSET_MAX, 5, (v) => set(app, { actMinutes: v }), "min")}</div>`}
-          <div class="links">
-            <button class="lnk" data-action="add-another" ?disabled=${flow.busy} @click=${() => void addAnother(app)}>${icon("plus")} Add another</button>
+          <div class="links su-add">
+            <button class="btn" data-action="add-another" ?disabled=${flow.busy} @click=${() => void addAnother(app)}>
+              ${icon("plus")} Add to ${alarm?.config.name || "the alarm"}
+            </button>
             <button class="lnk" data-action="clear-action" @click=${() => {
               app.actDraft = { index: null, config: EMPTY_ACTION() };
               set(app, { action: null });
-            }}>
-              ${made.length ? "No more" : "No action now"}
-            </button>
-          </div>`
+            }}>Clear</button>
+          </div>
+          <div class="s">Add it to list it above and fill in another; Next also adds the one in the form.</div>`
       : nothing}
     <div class="s">Not now is fine: the Actions tab is always there.</div>
   </div>`;
   return frame(
     app,
     "Actions",
-    "Actions run around the alarm: a lamp that fades on before it, the AC off at the alarm, the coffee maker after it. Each alarm sets when its actions run.",
+    "Actions run around the alarm: a lamp that fades on before it, the AC off with the alarm, the coffee maker after it. Each alarm sets when its actions run.",
     body,
   );
 }

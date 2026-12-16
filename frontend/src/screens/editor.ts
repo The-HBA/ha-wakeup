@@ -128,7 +128,8 @@ export function clockBoxes(
         (v) => change({ minute: v }),
       )}
     </div>
-    <div class="s c">Swipe up or down, or use the arrow keys, to change it.</div>`;
+    <div class="s c touch-only">Swipe up or down to change it.</div>
+    <div class="s c mouse-only">Scroll, click the arrows or use the arrow keys to change it.</div>`;
 }
 
 // ----- when: a trigger and its offset (DESIGN.md v0.4 12) -----
